@@ -23,6 +23,13 @@
 #ifdef USE_SYCL
 #include "sycl_score.h"
 #endif
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <stdint.h>
+
 #include "energy.h"
 
 #ifndef max
@@ -398,16 +405,204 @@ void gridbox_initialise()
 }
 
 /* initialise the grip maps from the file, elements are 0:C, 1:N, 2:O, 3:H, 4:S, 5:CA, 6:NA*/
+
+/* ------------------------------------------------------------------ *
+ * Shared grid maps                                                    *
+ *                                                                     *
+ * The engine loads nine AD grid maps of 484,575 doubles each, 34.9 MB *
+ * in total.  A docking run starts twenty of these processes at once,  *
+ * all from the same directory and all reading the same maps, so the   *
+ * machine ends up holding twenty identical copies and every core      *
+ * streams its own through a 35 MB L3.                                 *
+ *                                                                     *
+ * Putting them in one POSIX shared-memory segment leaves a single     *
+ * copy, which fits in L3 and stays there.  The first process to       *
+ * arrive fills the segment; the others attach and skip the parsing    *
+ * entirely.  A reference count lets the last one out unlink it, so    *
+ * nothing is left behind in /dev/shm.                                 *
+ *                                                                     *
+ * Any failure at all falls back to a private malloc, so map loading   *
+ * can never end up worse than it was.                                 *
+ * ------------------------------------------------------------------ */
+
+#define GRIDMAP_SHM_MAGIC 0x41444350u	/* "ADCP" */
+#define GRIDMAP_SHM_READY 0x52454459u	/* "REDY" */
+#define GRIDMAP_SHM_WAIT_MS 30000
+
+typedef struct {
+	uint32_t magic;
+	uint32_t ready;
+	int32_t	 ntypes;
+	int32_t	 NX, NY, NZ;
+	double	 centerX, centerY, centerZ;
+	double	 spacing;
+	int32_t	 refcount;
+	int32_t	 _pad;
+} gridmap_shm_hdr;
+
+static void  *g_gm_base	 = NULL;
+static size_t g_gm_size	 = 0;
+static char   g_gm_name[256] = "";
+static int    g_gm_creator = 0;
+static int    g_gm_ntypes  = 0;
+static size_t g_gm_permap  = 0;
+
+static uint32_t gm_hash(const char *s)
+{
+	uint32_t h = 2166136261u; /* FNV-1a */
+	while (*s) {
+		h ^= (unsigned char)*s++;
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static double *gm_slot(int atype)
+{
+	return (double *)((char *)g_gm_base + sizeof(gridmap_shm_hdr)) +
+	       (size_t)atype * g_gm_permap;
+}
+
+static void gm_detach(void)
+{
+	gridmap_shm_hdr *h = (gridmap_shm_hdr *)g_gm_base;
+	if (!g_gm_base)
+		return;
+	if (__atomic_sub_fetch(&h->refcount, 1, __ATOMIC_SEQ_CST) <= 0)
+		shm_unlink(g_gm_name);
+	munmap(g_gm_base, g_gm_size);
+	g_gm_base = NULL;
+}
+
+/* Returns 1 if this process must fill the maps, 0 if it attached to a
+   segment somebody else already filled, 0 if sharing is unavailable. */
+int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
+{
+	char key[768], cwd[512];
+	size_t permap, total;
+	gridmap_shm_hdr *h;
+	struct stat st;
+	void *p;
+	int fd, waited;
+
+	if (g_gm_base)
+		return g_gm_creator;
+	if (ntypes <= 0 || NX <= 0 || NY <= 0 || NZ <= 0)
+		return 0;
+	if (!getcwd(cwd, sizeof(cwd)))
+		cwd[0] = '\0';
+
+	/* The key must change whenever the maps change, so that a stale
+	   segment from an earlier agfr run can never be reused. */
+	memset(&st, 0, sizeof(st));
+	if (stat("rigidReceptor.C.map", &st) != 0)
+		memset(&st, 0, sizeof(st));
+	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld",
+		 cwd, NX, NY, NZ, g_map.centerX, g_map.centerY, g_map.centerZ,
+		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size);
+	snprintf(g_gm_name, sizeof(g_gm_name), "/adcp_grid_%08x", gm_hash(key));
+
+	permap = (size_t)NX * NY * NZ;
+	total  = sizeof(gridmap_shm_hdr) + (size_t)ntypes * permap * sizeof(double);
+
+	fd = shm_open(g_gm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (fd >= 0) {
+		if (ftruncate(fd, (off_t)total) != 0) {
+			close(fd);
+			shm_unlink(g_gm_name);
+			return 0;
+		}
+		p = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		close(fd);
+		if (p == MAP_FAILED) {
+			shm_unlink(g_gm_name);
+			return 0;
+		}
+		h	    = (gridmap_shm_hdr *)p;
+		memset(h, 0, sizeof(*h));
+		h->magic    = GRIDMAP_SHM_MAGIC;
+		h->ready    = 0;
+		h->ntypes   = ntypes;
+		h->NX	    = NX;
+		h->NY	    = NY;
+		h->NZ	    = NZ;
+		h->centerX  = g_map.centerX;
+		h->centerY  = g_map.centerY;
+		h->centerZ  = g_map.centerZ;
+		h->spacing  = g_map.spacing;
+		h->refcount = 1;
+		g_gm_base    = p;
+		g_gm_size    = total;
+		g_gm_creator = 1;
+		g_gm_ntypes  = ntypes;
+		g_gm_permap  = permap;
+		atexit(gm_detach);
+		fprintf(stderr, "grid maps: creating shared segment (%.1f MB)\n",
+			total / (1024.0 * 1024.0));
+		return 1;
+	}
+	if (errno != EEXIST)
+		return 0;
+
+	fd = shm_open(g_gm_name, O_RDWR, 0600);
+	if (fd < 0)
+		return 0;
+	p = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED)
+		return 0;
+
+	h = (gridmap_shm_hdr *)p;
+	for (waited = 0; waited < GRIDMAP_SHM_WAIT_MS; waited += 10) {
+		if (__atomic_load_n(&h->ready, __ATOMIC_ACQUIRE) == GRIDMAP_SHM_READY)
+			break;
+		usleep(10000);
+	}
+	if (__atomic_load_n(&h->ready, __ATOMIC_ACQUIRE) != GRIDMAP_SHM_READY ||
+	    h->magic != GRIDMAP_SHM_MAGIC || h->ntypes != ntypes ||
+	    h->NX != NX || h->NY != NY || h->NZ != NZ) {
+		munmap(p, total);
+		return 0;
+	}
+	__atomic_add_fetch(&h->refcount, 1, __ATOMIC_SEQ_CST);
+	g_gm_base    = p;
+	g_gm_size    = total;
+	g_gm_creator = 0;
+	g_gm_ntypes  = ntypes;
+	g_gm_permap  = permap;
+	atexit(gm_detach);
+	fprintf(stderr, "grid maps: attached to shared segment, skipping parse\n");
+	return 0;
+}
+
+void gridmap_shm_publish(void)
+{
+	if (g_gm_base && g_gm_creator)
+		__atomic_store_n(&((gridmap_shm_hdr *)g_gm_base)->ready,
+				 GRIDMAP_SHM_READY, __ATOMIC_RELEASE);
+}
+
 void gridmap_initialise(char *filename, int atype)
 {
 	FILE *gridmap_file = NULL;
-	gridmap_file	   = fopen(filename, "r");
+	double *curr_gridmap_values;
+
+	if (g_gm_base && atype >= 0 && atype < g_gm_ntypes) {
+		curr_gridmap_values	   = gm_slot(atype);
+		g_map.gridmapvalues[atype] = curr_gridmap_values;
+		if (!g_gm_creator)
+			return; /* already filled by the process that created it */
+	} else {
+		curr_gridmap_values = (double *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
+		g_map.gridmapvalues[atype] = curr_gridmap_values;
+	}
+
+	gridmap_file = fopen(filename, "r");
 	if (gridmap_file == NULL) {
 		stop("Missing gridmap_file.map file.");
 	}
 	char line[256];
-	int i			    = 0;
-	double *curr_gridmap_values = (double *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
+	int i = 0;
 	while (fgets(line, sizeof(line), gridmap_file)) {
 		if (i < 6) {
 			i++;
@@ -417,7 +612,6 @@ void gridmap_initialise(char *filename, int atype)
 		i++;
 	}
 	fclose(gridmap_file);
-	g_map.gridmapvalues[atype] = curr_gridmap_values;
 }
 
 /* initialise the tranpoints from the file, if no transpoints found, add the box center */

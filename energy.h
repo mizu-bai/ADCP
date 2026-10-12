@@ -65,6 +65,8 @@ void transpts_initialise();
 void ramaprob_initialise();
 
 void gridmap_initialise(char *, int);
+int  gridmap_shm_init(int, int, int, int);
+void gridmap_shm_publish(void);
 
 double gridenergy(double X, double Y, double Z, int i, double charge);
 

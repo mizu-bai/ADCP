@@ -893,6 +893,7 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 
 		transpts_initialise();
 		gridbox_initialise();
+		gridmap_shm_init(9, g_map.NX, g_map.NY, g_map.NZ);
 		/* elements are 0:C, 1:N, 2:O, 3:HD, 4:SA, 5:CA, 6:NA ,7:elec 8:desolv      */
 		gridmap_initialise("rigidReceptor.C.map", 0);
 		gridmap_initialise("rigidReceptor.N.map", 1);
@@ -912,6 +913,7 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 			gridmap_initialise("rigidReceptor.C.map", 6);
 		gridmap_initialise("rigidReceptor.e.map", 7);
 		gridmap_initialise("rigidReceptor.d.map", 8);
+		gridmap_shm_publish();
 #ifdef USE_SYCL
 		sycl_maps_upload(g_map.gridmapvalues, g_map.NX, g_map.NY, g_map.NZ,
 				 g_map.centerX, g_map.centerY, g_map.centerZ, g_map.spacing);
