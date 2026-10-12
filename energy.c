@@ -404,7 +404,7 @@ void gridmap_initialise(char *filename, int atype)
 	}
 	char line[256];
 	int i			    = 0;
-	double *curr_gridmap_values = malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
+	double *curr_gridmap_values = (double *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
 	while (fgets(line, sizeof(line), gridmap_file)) {
 		if (i < 6) {
 			i++;
@@ -429,9 +429,9 @@ void transpts_initialise()
 	if (g_map.transPtsCount == 0 || transpts_file == NULL) {
 		printf("no transpoints found \n");
 
-		g_map.Xpts	    = malloc(1 * sizeof(double));
-		g_map.Ypts	    = malloc(1 * sizeof(double));
-		g_map.Zpts	    = malloc(1 * sizeof(double));
+		g_map.Xpts	    = (double *)malloc(1 * sizeof(double));
+		g_map.Ypts	    = (double *)malloc(1 * sizeof(double));
+		g_map.Zpts	    = (double *)malloc(1 * sizeof(double));
 		g_map.Xpts[0]	    = g_map.centerX;
 		g_map.Ypts[0]	    = g_map.centerY;
 		g_map.Zpts[0]	    = g_map.centerZ;
@@ -439,9 +439,9 @@ void transpts_initialise()
 		fclose(transpts_file);
 		return;
 	}
-	g_map.Xpts = malloc(g_map.transPtsCount * sizeof(double));
-	g_map.Ypts = malloc(g_map.transPtsCount * sizeof(double));
-	g_map.Zpts = malloc(g_map.transPtsCount * sizeof(double));
+	g_map.Xpts = (double *)malloc(g_map.transPtsCount * sizeof(double));
+	g_map.Ypts = (double *)malloc(g_map.transPtsCount * sizeof(double));
+	g_map.Zpts = (double *)malloc(g_map.transPtsCount * sizeof(double));
 
 	while (fgets(line, sizeof(line), transpts_file)) {
 		char *pch;
@@ -475,9 +475,9 @@ void ramaprob_initialise()
 	}
 	char line[256];
 	int i = 0, j = 0;
-	g_map.ramaprob = malloc(32400 * sizeof(double));
-	g_map.alaprob  = malloc(32400 * sizeof(double));
-	g_map.glyprob  = malloc(32400 * sizeof(double));
+	g_map.ramaprob = (double *)malloc(32400 * sizeof(double));
+	g_map.alaprob  = (double *)malloc(32400 * sizeof(double));
+	g_map.glyprob  = (double *)malloc(32400 * sizeof(double));
 
 	while (fgets(line, sizeof(line), ramaprob_file)) {
 		char *pch;
@@ -1310,8 +1310,8 @@ double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *ch
 	vector ri, rc = {0.0, 0.0, 0.0};
 	vector d = {0.0, 0.0, 0.0};
 
-	vector *s_com	= malloc(sizeof(vector) * chain->NAA);
-	int *weights	= malloc(sizeof(int) * chain->NAA);
+	vector *s_com	= (vector *)malloc(sizeof(vector) * chain->NAA);
+	int *weights	= (int *)malloc(sizeof(int) * chain->NAA);
 	int totalweight = 0;
 	int state	= 0;
 	int count	= -1;
@@ -1433,8 +1433,12 @@ void normalizedVector(float *a, float *b, float *v)
 }
 
 //score side chain and also set gamma position
-float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, double coords[nbRot][nbAtoms][3], AA *a, int numRand)
+float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand)
 {
+	/* VLA pointer alias: keeps the body below unchanged, and lets callers
+	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
+	double (*coords)[3] = (double (*)[3])coords_;
+
 	int i, j;
 	float n; /* used to normalized vectors */
 	float sideChainCenter[3], bestSideChainCenter[3];
@@ -1448,8 +1452,8 @@ float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, doubl
 					   for (i=0; i<VAL.nbRot; i++) {
 					   printf("Rotamer %d\n", i);
 					   for (j=0; j<VAL.nbAtoms; j++) {
-					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[i][j][0],
-					   VAL.coords[i][j][1], VAL.coords[i][j][2]);
+					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
+					   VAL.coords[(i)*nbAtoms+(j)][1], VAL.coords[(i)*nbAtoms+(j)][2]);
 					   }
 					   }
 					   */
@@ -1512,9 +1516,9 @@ float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, doubl
 			sideChainCenter[2] = 0.0;
 			for (j = 0; j < nbAtoms; j++) {
 				//fprintf(stderr, "test type %i score %g \n", atypes[i], score);
-				tc[i][j][0] = mat[0][0] * coords[i][j][0] + mat[0][1] * coords[i][j][1] + mat[0][2] * coords[i][j][2] + mat[0][3];
-				tc[i][j][1] = mat[1][0] * coords[i][j][0] + mat[1][1] * coords[i][j][1] + mat[1][2] * coords[i][j][2] + mat[1][3];
-				tc[i][j][2] = mat[2][0] * coords[i][j][0] + mat[2][1] * coords[i][j][1] + mat[2][2] * coords[i][j][2] + mat[2][3];
+				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
+				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
+				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
 				//fprintf(stderr, "test type %i\n", atypes[i]);
 				if (atypes[j] != 3) {
 					sideChainCenter[0] += tc[i][j][0];
@@ -1589,8 +1593,12 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
 	return 0;
 }
 
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], int atypes[nbAtoms], double coords[nbRot][nbAtoms][3], AA *a, double *setCoords, int ind, int numRand)
+double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], int atypes[nbAtoms], void *coords_, AA *a, double *setCoords, int ind, int numRand)
 {
+	/* VLA pointer alias: keeps the body below unchanged, and lets callers
+	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
+	double (*coords)[3] = (double (*)[3])coords_;
+
 	int i, j;
 	double n; /* used to normalized vectors */
 	double sideChainCenter[3], bestSideChainCenter[3];
@@ -1604,8 +1612,8 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 					   for (i=0; i<VAL.nbRot; i++) {
 					   printf("Rotamer %d\n", i);
 					   for (j=0; j<VAL.nbAtoms; j++) {
-					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[i][j][0],
-					   VAL.coords[i][j][1], VAL.coords[i][j][2]);
+					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
+					   VAL.coords[(i)*nbAtoms+(j)][1], VAL.coords[(i)*nbAtoms+(j)][2]);
 					   }
 					   }
 					   */
@@ -1668,9 +1676,9 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 			sideChainCenter[2] = 0.0;
 			for (j = 0; j < nbAtoms; j++) {
 				//fprintf(stderr, "test type %i score %g \n", atypes[i], score);
-				tc[i][j][0] = mat[0][0] * coords[i][j][0] + mat[0][1] * coords[i][j][1] + mat[0][2] * coords[i][j][2] + mat[0][3];
-				tc[i][j][1] = mat[1][0] * coords[i][j][0] + mat[1][1] * coords[i][j][1] + mat[1][2] * coords[i][j][2] + mat[1][3];
-				tc[i][j][2] = mat[2][0] * coords[i][j][0] + mat[2][1] * coords[i][j][1] + mat[2][2] * coords[i][j][2] + mat[2][3];
+				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
+				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
+				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
 				//fprintf(stderr, "test type %i\n", atypes[i]);
 				if (atypes[j] != 3) { // ignore H atoms when calculating center of side chain
 					sideChainCenter[0] += tc[i][j][0];
@@ -2817,7 +2825,7 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 			   0.};
 
 	//do not change the original mod_params
-	model_params *mod_params = malloc(sizeof(model_params));
+	model_params *mod_params = (model_params *)malloc(sizeof(model_params));
 	model_params_copy(mod_params, &(sim_params->protein_model));
 
 	/* save the previous results into last */
@@ -2836,6 +2844,9 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		obj[3] = dfdx(chain, biasmap, hbond, &(mod_params->hbs), 0.01, mod_params);
 
 	/* bias potential */
+	/* C++: 这两个声明提到 goto 之前，避免跳越初始化 (语义不变) */
+	double val = 0.;
+	double dx  = 0.09;
 	if (biasmap->distb == NULL)
 		goto out;
 	/* gradient of energy derivative (likelihood) */
@@ -2881,8 +2892,6 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		obj[18] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_angle_cutoff), 0.05, mod_params);
 
 	/* global energy */
-	double val = 0.;
-	double dx  = 0.09;
 	if (sim_params->energy_probe_1_calc[19]) {
 		mod_params->srgy_param += dx;
 		val += global_energy(0, 0, chain, NULL, biasmap, mod_params);

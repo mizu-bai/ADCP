@@ -55,10 +55,10 @@ void param_initialise(simulation_params *obj)
 	obj->bstp		  = 1;
 	obj->intrvl		  = 16384;
 	obj->nswap_per_try	  = 16384;
-	obj->energy_gradient	  = malloc(36 * sizeof(double));
-	obj->energy_probe_1_this = malloc(36 * sizeof(double));
-	obj->energy_probe_1_last = malloc(36 * sizeof(double));
-	obj->energy_probe_1_calc = malloc(36 * sizeof(int));
+	obj->energy_gradient	  = (double *)malloc(36 * sizeof(double));
+	obj->energy_probe_1_this = (double *)malloc(36 * sizeof(double));
+	obj->energy_probe_1_last = (double *)malloc(36 * sizeof(double));
+	obj->energy_probe_1_calc = (int *)malloc(36 * sizeof(int));
 	int i;
 	for (i = 0; i < 36; i++) {
 		obj->energy_gradient[i]     = 0;
@@ -329,7 +329,7 @@ void model_param_initialise(model_params *obj)
 	//CAUTION!: aadict.c depends on params.c's model_params.  This means that
 	//    initialize_sidechain_properties will have to be called after all updates
 	//    of the vdW parameters; it can't be called from here, due to circular dependencies.
-	obj->sidechain_properties = calloc(31, sizeof(sidechain_properties_));
+	obj->sidechain_properties = (sidechain_properties_ *)calloc(31, sizeof(sidechain_properties_));
 	/* vdw parameters might have changed */
 	//initialize_sidechain_properties(this);
 }
@@ -468,9 +468,9 @@ void flex_params_initialise(FLEX_params *obj)
 	obj->flex_cmd		   = NULL;
 	obj->output_path	   = NULL;
 	obj->outputpdb_filename   = NULL;
-	obj->output_path	   = realloc(obj->output_path, DEFAULT_SHORT_STRING_LENGTH);
+	obj->output_path	   = (char *)realloc(obj->output_path, DEFAULT_SHORT_STRING_LENGTH);
 	strcpy(obj->output_path, "/tmp/");
-	obj->outputpdb_filename = realloc(obj->outputpdb_filename, DEFAULT_SHORT_STRING_LENGTH);
+	obj->outputpdb_filename = (char *)realloc(obj->outputpdb_filename, DEFAULT_SHORT_STRING_LENGTH);
 	strcpy(obj->outputpdb_filename, "out.pdb");
 	obj->fromnode			  = 7;
 	obj->tonode			  = 7;
@@ -725,7 +725,7 @@ void copy_string(char **const to, const char *const from)
 	} else {
 		//if (*to) free(*to); //this would crash things in model_params_copy
 		//fprintf(stderr,"string from: %s, of length %d.\n",from,(int)strlen(from));
-		*to = malloc((strlen(from) + 1) * sizeof(char));
+		*to = (char *)malloc((strlen(from) + 1) * sizeof(char));
 		if (*to == NULL)
 			stop("Unable to allocate memory in copy_string.");
 		strcpy(*to, from);
@@ -744,7 +744,7 @@ void model_params_copy(model_params *to, model_params *from)
 	copy_string(&(to->external_constrained_aalist_file2), from->external_constrained_aalist_file2);
 	/* sidechain_properties */
 	sidechain_properties_ *temp;
-	temp = malloc(sizeof(sidechain_properties_) * 31);
+	temp = (sidechain_properties_ *)malloc(sizeof(sidechain_properties_) * 31);
 	if (!temp)
 		stop("Unable to allocate temp memory in model_params_copy.");
 	to->sidechain_properties = temp;
@@ -753,7 +753,7 @@ void model_params_copy(model_params *to, model_params *from)
 	/* vdw cutoff matrices */
 	if (from->vdw_gamma_gamma_cutoff) {
 		double *temp1;
-		temp1 = malloc(sizeof(double) * 702);
+		temp1 = (double *)malloc(sizeof(double) * 702);
 		if (!temp1)
 			stop("Unable to allocate temp1 memory in model_params_copy.");
 		to->vdw_gamma_gamma_cutoff = temp1;
@@ -762,7 +762,7 @@ void model_params_copy(model_params *to, model_params *from)
 	}
 	if (from->vdw_gamma_nongamma_cutoff) {
 		double *temp2;
-		temp2 = malloc(sizeof(double) * 702);
+		temp2 = (double *)malloc(sizeof(double) * 702);
 		if (!temp2)
 			stop("Unable to allocate temp1 memory in model_params_copy.");
 		to->vdw_gamma_nongamma_cutoff = temp2;
@@ -791,26 +791,26 @@ void sim_params_copy(simulation_params *to, simulation_params *from)
 
 	//double arrays
 	double *temp = 0;
-	temp	     = malloc(sizeof(double) * 36);
+	temp	     = (double *)malloc(sizeof(double) * 36);
 	if (!temp)
 		stop("Unable to allocate temp memory in sim_params_copy.");
 	to->energy_gradient = temp;
 	memcpy(to->energy_gradient, from->energy_gradient, sizeof(double) * 36);
 
-	temp = malloc(sizeof(double) * 36);
+	temp = (double *)malloc(sizeof(double) * 36);
 	if (!temp)
 		stop("Unable to allocate temp memory in sim_params_copy.");
 	to->energy_probe_1_this = temp;
 	memcpy(to->energy_probe_1_this, from->energy_probe_1_this, sizeof(double) * 36);
 
-	temp = malloc(sizeof(double) * 36);
+	temp = (double *)malloc(sizeof(double) * 36);
 	if (!temp)
 		stop("Unable to allocate temp memory in sim_params_copy.");
 	to->energy_probe_1_last = temp;
 	memcpy(to->energy_probe_1_last, from->energy_probe_1_last, sizeof(double) * 36);
 
 	//integer arrays
-	int *temp2 = malloc(sizeof(int) * 36);
+	int *temp2 = (int *)malloc(sizeof(int) * 36);
 	if (!temp2)
 		stop("Unable to allocate temp memory2 in sim_params_copy.");
 	to->energy_probe_1_calc = temp2;
@@ -818,13 +818,13 @@ void sim_params_copy(simulation_params *to, simulation_params *from)
 
 	if (from->seq != NULL && from->sequence != NULL && from->MC_lookup_table != NULL && from->MC_lookup_table_n != NULL) {
 		int N = 4 * (from->NAA + strlen(from->sequence) - strlen(from->seq));
-		temp2 = malloc(sizeof(int) * N);
+		temp2 = (int *)malloc(sizeof(int) * N);
 		if (!temp2)
 			stop("Unable to allocate temp memory2 in sim_params_copy.");
 		to->MC_lookup_table = temp2;
 		memcpy(to->MC_lookup_table, from->MC_lookup_table, sizeof(int) * N);
 		//MC lookup table length
-		temp2 = malloc(sizeof(int) * 4);
+		temp2 = (int *)malloc(sizeof(int) * 4);
 		if (!temp2)
 			stop("Unable to allocate temp memory2 in sim_params_copy.");
 		to->MC_lookup_table_n = temp2;
@@ -1133,7 +1133,7 @@ void model_param_read(char *prm, /* input line */
 				&(obj->prt),
 				&(obj->bias_r_alpha),
 				&(obj->bias_r_beta))) > 0) {
-			obj->contact_map_file = realloc(obj->contact_map_file, DEFAULT_SHORT_STRING_LENGTH);
+			obj->contact_map_file = (char *)realloc(obj->contact_map_file, DEFAULT_SHORT_STRING_LENGTH);
 			strcpy(obj->contact_map_file, contact_map_file);
 			//		this->contact_map_file = contact_map_file;
 			explicit_contact_map_file = 1;
@@ -1226,7 +1226,7 @@ void model_param_read(char *prm, /* input line */
 		char fixed_file[256];
 		if ((k = sscanf(prm, "fixed=%255[^,]", fixed_file)) == 1) {
 			fprintf(stderr, "setting fixed amino acid list file %s\n", fixed_file);
-			obj->fixed_aalist_file = realloc(obj->fixed_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+			obj->fixed_aalist_file = (char *)realloc(obj->fixed_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
 			strcpy(obj->fixed_aalist_file, fixed_file);
 			found_param += 1;
 			start = strlen(fixed_file) + strlen("fixed=");
@@ -1248,7 +1248,7 @@ void model_param_read(char *prm, /* input line */
 				//stop("unimplemented");
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					obj->external_constrained_aalist_file = (char *)realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
 					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				}
 
@@ -1298,7 +1298,7 @@ void model_param_read(char *prm, /* input line */
 					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0]), &(obj->external_ztip)); //save r0, k into 1st vector element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					obj->external_constrained_aalist_file = (char *)realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
 					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				} else {
 					stop("conical potential needs 4 parameters (constraint list file,k,r0,ztip)");
@@ -1310,7 +1310,7 @@ void model_param_read(char *prm, /* input line */
 				//stop("unimplemented");
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					obj->external_constrained_aalist_file = (char *)realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
 					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				}
 			} else {
@@ -1331,7 +1331,7 @@ void model_param_read(char *prm, /* input line */
 					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0])); //save r0, k into 1st vector element
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
-					obj->external_constrained_aalist_file2 = realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
+					obj->external_constrained_aalist_file2 = (char *)realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
 					strcpy(obj->external_constrained_aalist_file2, constraint_file2);
 				}
 			} else if (obj->external_potential_type2 == 3) { /* conical potential */
@@ -1339,7 +1339,7 @@ void model_param_read(char *prm, /* input line */
 					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0]), &(obj->external_ztip2)); //save r0, k into 1st vector element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
-					obj->external_constrained_aalist_file2 = realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
+					obj->external_constrained_aalist_file2 = (char *)realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
 					strcpy(obj->external_constrained_aalist_file2, constraint_file2);
 				} else {
 					stop("conical potential needs 4 parameters (constraint list file,k,r0,ztip)");

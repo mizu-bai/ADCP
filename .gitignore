@@ -1,0 +1,6 @@
+adcp_Linux-x86_64
+adcp_cpp
+adcp_mpi
+*.o
+*.out
+*.pdb

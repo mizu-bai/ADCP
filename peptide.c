@@ -930,7 +930,7 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
 
 	//sim_params->NAA = NAA;
 	chain->Nchains	= next_chain_id;
-	chain->xaa_prev = malloc((next_chain_id + 1) * sizeof(triplet));
+	chain->xaa_prev = (triplet *)malloc((next_chain_id + 1) * sizeof(triplet));
 
 	/* parse the string */
 	for (i = 0; str_without_separator[i] != '\0'; i++) {
@@ -1997,7 +1997,7 @@ int pdbin(Chain *chain, simulation_params *sim_params, FILE *infile)
 
 	/* scan the PDB-like input from infile, and allocate the memory */
 
-	Chain *tempchain    = malloc(sizeof(Chain));
+	Chain *tempchain    = (Chain *)malloc(sizeof(Chain));
 	tempchain->NAA	    = 0;
 	tempchain->Nchains  = 0;
 	tempchain->aa	    = NULL;

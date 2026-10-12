@@ -72,8 +72,8 @@ void vectorProduct(float *a, float *b, float *c);
 void normalizedVector(float *a, float *b, float *v);
 
 int checkClash(double x, double y, double z, double *setCoords, int ind);
-float scoreSideChain(int nbRot, int nbAtoms, double *acharges, int *aTypes, double coords[nbRot][nbAtoms][3], AA *a, int numRand);
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], int atypes[nbAtoms], double coords[nbRot][nbAtoms][3], AA *a, double *setCoords, int ind, int numRand);
+float scoreSideChain(int nbRot, int nbAtoms, double *acharges, int *aTypes, void *coords, AA *a, int numRand);
+double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], int atypes[nbAtoms], void *coords, AA *a, double *setCoords, int ind, int numRand);
 
 double ramabias(AA *, AA *, AA *);
 

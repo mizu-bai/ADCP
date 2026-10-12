@@ -280,8 +280,8 @@ void initialize_displacement(Chain *chain, Biasmap *biasmap, simulation_params *
 		}
 	}
 
-	int *G_to_delete  = malloc(chain_init.NAA * sizeof(int));
-	int *G2_to_delete = malloc(chain_init.NAA * sizeof(int));
+	int *G_to_delete  = (int *)malloc(chain_init.NAA * sizeof(int));
+	int *G2_to_delete = (int *)malloc(chain_init.NAA * sizeof(int));
 	for (int i = 0; i < chain_init.NAA; i++) {
 		G_to_delete[i]	= 0;
 		G2_to_delete[i] = 0;
@@ -1302,7 +1302,7 @@ void phipsi(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 		subtract(can, chain->aa[i].n, chain->aa[i].ca);
 		tau = M_180_PI * angle(cac, can);
 
-		omega = (chain->aa[i].etc & CIS) ? "  0" : "180";
+		omega = (chain->aa[i].etc & CIS) ? (char *)"  0" : (char *)"180";
 
 		if (chain->aa[i].etc & CB_) {
 			cb_ca_angle = M_180_PI * half_cb_ca_ha_angle(&(chain->aa[i]));

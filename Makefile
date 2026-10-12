@@ -1,51 +1,44 @@
-ALL = adcp_Linux-x86_64
+# ADCP -- AutoDock CrankPep
+#
+#   make            C99 build (reference implementation, default)
+#   make peptcpp    C++17 build (SYCL port groundwork)
+#   make peptmpi    MPI parallel-tempering build (needs an MPI compiler)
+#   make clean
+#
+# The C++17 build is verified to be bit-for-bit identical to the C99 build
+# (identical ATOM records and identical reported energies), which requires:
+#   -ffp-model=precise -ffp-contract=off   no reassociation / no FMA contraction
+#   -nostdinc++                            use glibc math.h, not libstdc++'s,
+#                                          so sqrt(float) resolves to sqrt(double)
+#                                          exactly as it does in C
+#   -Wno-c++11-narrowing                   keep C's implicit double->float
+#                                          conversions in braced initialisers
 
-# The MPI / parallel-tempering build is OPT-IN:  make peptmpi
-# It used to be appended to ALL automatically whenever mpicc was on the PATH,
-# but there was no rule for it, so `make` failed outright on any machine that
-# had MPI installed.  random16.c is only needed by that build.
-MPI_TARGET = peptmpi
-MPICC ?= mpicc
-MPILDFLAGS ?= -lm
-
-OS = $(shell uname -s)
-CFLAGS = -std=c99 -O2
-CPP=g++
-CPPFLAGS = -Wall -O2
-OPENMPFLAGS = -fopenmp
-LDFLAGS = -lm
-LDFLAGS_DEBUG = -lm
-
-ifeq ($(OS), Linux)
-	CFLAGS = -std=c99 -Wall -O2
-	CFLAGS_DEBUG = -std=c99 -Wall -O0 -g -DDEBUG
-endif
-
-ifeq ($(OS), Darwin)
-	CFLAGS = -std=c99 -Wall -O2
-	CFLAGS_DEBUG = -std=c99 -Wall -O0 -g -arch i386 -DDEBUG
-endif
-
-ifeq ($(OS), SunOS)
-	CFLAGS = -xO2
-	MPICC = mpcc
-	MPILDFLAGS = -lmpi -lm
-endif
+CC       = gcc
+CXX      = icpx
+MPICC    = mpicc
+CFLAGS   ?= -std=c99 -O2
+CXXFLAGS ?= -std=c++17 -O2 -Wno-c++11-narrowing -ffp-model=precise -ffp-contract=off -nostdinc++
+LDLIBS    = -lm
 
 SERIAL_SRC = nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c \
              probe.c rotation.c vector.c params.c error.c checkpoint_io.c \
              vdw.c canonicalAA.c
-MPI_SRC = $(SERIAL_SRC) random16.c
+MPI_SRC    = $(SERIAL_SRC) random16.c
 
-all : $(ALL)
+all : adcp_Linux-x86_64
 
-#serial peptide program (MC, nested sampling)
+# serial peptide program (MC, nested sampling)
 adcp_Linux-x86_64 : $(SERIAL_SRC)
-	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@ -g
+	$(CC) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-#parallel tempering; needs an MPI compiler and mpi.h
-$(MPI_TARGET) : $(MPI_SRC)
-	$(MPICC) $(CFLAGS) -DPARALLEL $^ $(MPILDFLAGS) -o $@ -g
+# C++17 build -- identical numerics, groundwork for the SYCL port
+peptcpp : $(SERIAL_SRC)
+	$(CXX) $(CXXFLAGS) $^ $(LDLIBS) -o adcp_cpp
+
+# parallel tempering; needs an MPI compiler and mpi.h
+peptmpi : $(MPI_SRC)
+	$(MPICC) $(CFLAGS) -DPARALLEL $^ $(LDLIBS) -o adcp_mpi
 
 clean :
-	$(RM) $(ALL) $(MPI_TARGET) $(TOOLS)
+	$(RM) adcp_Linux-x86_64 adcp_cpp adcp_mpi
