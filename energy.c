@@ -2807,7 +2807,7 @@ static double global_dfdx(Chain *chain, Biasmap *biasmap, double (*fx)(Biasmap *
    avoid %g end %e here, bc hates exponential notation */
 void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_params)
 {
-	double this[36] = {0., 0., 0., 0., 0.,
+	double obj[36] = {0., 0., 0., 0., 0.,
 			   0., 0., 0., 0., 0.,
 			   0., 0., 0., 0., 0.,
 			   0., 0., 0., 0., 0.,
@@ -2827,58 +2827,58 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 
 	/* hydrogen bonds */
 	if (sim_params->energy_probe_1_calc[0])
-		this[0] = dfdx(chain, biasmap, hbond, &(mod_params->hboh2), 0.07, mod_params);
+		obj[0] = dfdx(chain, biasmap, hbond, &(mod_params->hboh2), 0.07, mod_params);
 	if (sim_params->energy_probe_1_calc[1])
-		this[1] = dfdx(chain, biasmap, hbond, &(mod_params->hbohn), 0.02, mod_params);
+		obj[1] = dfdx(chain, biasmap, hbond, &(mod_params->hbohn), 0.02, mod_params);
 	if (sim_params->energy_probe_1_calc[2])
-		this[2] = dfdx(chain, biasmap, hbond, &(mod_params->hbcoh), 0.02, mod_params);
+		obj[2] = dfdx(chain, biasmap, hbond, &(mod_params->hbcoh), 0.02, mod_params);
 	if (sim_params->energy_probe_1_calc[3])
-		this[3] = dfdx(chain, biasmap, hbond, &(mod_params->hbs), 0.01, mod_params);
+		obj[3] = dfdx(chain, biasmap, hbond, &(mod_params->hbs), 0.01, mod_params);
 
 	/* bias potential */
 	if (biasmap->distb == NULL)
 		goto out;
 	/* gradient of energy derivative (likelihood) */
 	if (sim_params->energy_probe_1_calc[4])
-		this[4] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_beta), 0.01, mod_params);
+		obj[4] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_beta), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[5])
-		this[5] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_alpha), 0.01, mod_params);
+		obj[5] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_alpha), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[6])
-		this[6] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_3), 0.01, mod_params);
+		obj[6] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_3), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[7])
-		this[7] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_4), 0.01, mod_params);
+		obj[7] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_4), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[8])
-		this[8] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_beta), 0.01, mod_params);
+		obj[8] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_beta), 0.01, mod_params);
 
 	/* hydrophobicity */
 	if (sim_params->energy_probe_1_calc[9])
-		this[9] = dfdx(chain, biasmap, hydrophobic, &(mod_params->kauzmann_param), 0.01, mod_params);
+		obj[9] = dfdx(chain, biasmap, hydrophobic, &(mod_params->kauzmann_param), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[10])
-		this[10] = dfdx(chain, biasmap, hydrophobic, &(mod_params->hydrophobic_cutoff_range), 0.07, mod_params);
+		obj[10] = dfdx(chain, biasmap, hydrophobic, &(mod_params->hydrophobic_cutoff_range), 0.07, mod_params);
 
 	/* electrostatics */
 	if (sim_params->energy_probe_1_calc[11])
-		this[11] = dfdx(chain, biasmap, electrostatic, &(mod_params->recip_dielectric_param), 0.01, mod_params);
+		obj[11] = dfdx(chain, biasmap, electrostatic, &(mod_params->recip_dielectric_param), 0.01, mod_params);
 
 	/* bias potential */
 	if (sim_params->energy_probe_1_calc[12])
-		this[12] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_alpha), 0.01, mod_params);
+		obj[12] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_alpha), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[13])
-		this[13] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_beta), 0.01, mod_params);
+		obj[13] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_beta), 0.01, mod_params);
 
 	/* electrostatics */
 	if (sim_params->energy_probe_1_calc[14])
-		this[14] = dfdx(chain, biasmap, electrostatic, &(mod_params->debye_length_param), 0.01, mod_params);
+		obj[14] = dfdx(chain, biasmap, electrostatic, &(mod_params->debye_length_param), 0.01, mod_params);
 
 	/* side chain hydrogen bonds */
 	if (sim_params->energy_probe_1_calc[15])
-		this[15] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_s2b), 0.01, mod_params);
+		obj[15] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_s2b), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[16])
-		this[16] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_b2s), 0.01, mod_params);
+		obj[16] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_b2s), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[17])
-		this[17] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_s2s), 0.01, mod_params);
+		obj[17] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_strength_s2s), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[18])
-		this[18] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_angle_cutoff), 0.05, mod_params);
+		obj[18] = dfdx(chain, biasmap, sidechain_hbond, &(mod_params->sidechain_hbond_angle_cutoff), 0.05, mod_params);
 
 	/* global energy */
 	double val = 0.;
@@ -2890,7 +2890,7 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		val -= global_energy(0, 0, chain, NULL, biasmap, mod_params);
 		mod_params->srgy_param += dx;
 
-		this[19] = 0.5 * val / dx;
+		obj[19] = 0.5 * val / dx;
 	}
 
 	if (sim_params->energy_probe_1_calc[20]) {
@@ -2900,44 +2900,44 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		mod_params->srgy_offset -= 2. * dx;
 		val -= global_energy(0, 0, chain, NULL, biasmap, mod_params);
 		mod_params->srgy_offset += dx;
-		this[20] = 0.5 * val / dx;
+		obj[20] = 0.5 * val / dx;
 	}
 
 	/* atomic radii of LJ vdW potential */
 	if (sim_params->energy_probe_1_calc[21])
-		this[21] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rca), 0.01, mod_params);
+		obj[21] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rca), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[22])
-		this[22] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rcb), 0.01, mod_params);
+		obj[22] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rcb), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[23])
-		this[23] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rc), 0.01, mod_params);
+		obj[23] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rc), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[24])
-		this[24] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rn), 0.01, mod_params);
+		obj[24] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rn), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[25])
-		this[25] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->ro), 0.01, mod_params);
+		obj[25] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->ro), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[26])
-		this[26] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rs), 0.01, mod_params);
+		obj[26] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->rs), 0.01, mod_params);
 
 	/* stress */
 	if (sim_params->energy_probe_1_calc[27])
-		this[27] = intraresidual_dfdx(chain, biasmap, stress, &(mod_params->stress_k), 1.0, mod_params);
+		obj[27] = intraresidual_dfdx(chain, biasmap, stress, &(mod_params->stress_k), 1.0, mod_params);
 
 	/* depth of LJ vdW potential */
 	if (sim_params->energy_probe_1_calc[28])
-		this[28] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_ca), 0.001, mod_params);
+		obj[28] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_ca), 0.001, mod_params);
 	if (mod_params->vdw_uniform_depth) {
 		for (int i = 29; i <= 33; i++)
-			this[i] = 0;
+			obj[i] = 0;
 	} else {
 		if (sim_params->energy_probe_1_calc[29])
-			this[29] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_cb), 0.001, mod_params);
+			obj[29] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_cb), 0.001, mod_params);
 		if (sim_params->energy_probe_1_calc[30])
-			this[30] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_c), 0.001, mod_params);
+			obj[30] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_c), 0.001, mod_params);
 		if (sim_params->energy_probe_1_calc[31])
-			this[31] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_n), 0.001, mod_params);
+			obj[31] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_n), 0.001, mod_params);
 		if (sim_params->energy_probe_1_calc[32])
-			this[32] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_o), 0.001, mod_params);
+			obj[32] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_o), 0.001, mod_params);
 		if (sim_params->energy_probe_1_calc[33])
-			this[33] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_s), 0.001, mod_params);
+			obj[33] = global_dfdx(chain, biasmap, all_vdw, &(mod_params->vdw_depth_s), 0.001, mod_params);
 	}
 
 	/* secondary radius of gyration global energy */
@@ -2950,7 +2950,7 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		val -= global_energy(0, 0, chain, NULL, biasmap, mod_params);
 		mod_params->hphobic_srgy_param += dx;
 
-		this[34] = 0.5 * val / dx;
+		obj[34] = 0.5 * val / dx;
 	}
 
 	if (sim_params->energy_probe_1_calc[35]) {
@@ -2961,7 +2961,7 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		mod_params->hphobic_srgy_offset -= 2. * dx;
 		val -= global_energy(0, 0, chain, NULL, biasmap, mod_params);
 		mod_params->hphobic_srgy_offset += dx;
-		this[35] = 0.5 * val / dx;
+		obj[35] = 0.5 * val / dx;
 	}
 
 	// If the hydrophobic potential form is 1/dist, more parameters need optimising)
@@ -2974,7 +2974,7 @@ out:
 
 	/* save these results into this and calculate the gradient */
 	for (int i = 0; i < 36; i++) {
-		sim_params->energy_probe_1_this[i] = this[i];
+		sim_params->energy_probe_1_this[i] = obj[i];
 		sim_params->energy_gradient[i]	   = sim_params->energy_probe_1_this[i] - sim_params->energy_probe_1_last[i];
 		//    fprintf(sim_params->outfile,"%f ", sim_params->energy_gradient[i]);
 	}

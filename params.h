@@ -343,20 +343,20 @@ typedef struct {
 } simulation_params;
 
 /* initialising and finalising */
-void param_initialise(simulation_params *this);
-void param_finalise(simulation_params *this);
-void model_param_initialise(model_params *this);
-void model_param_finalise(model_params *this);
+void param_initialise(simulation_params *obj);
+void param_finalise(simulation_params *obj);
+void model_param_initialise(model_params *obj);
+void model_param_finalise(model_params *obj);
 
-void flex_params_initialise(FLEX_params *this);
-void flex_params_finalise(FLEX_params *this);
-void flex_setup_command(FLEX_params *this);
+void flex_params_initialise(FLEX_params *obj);
+void flex_params_finalise(FLEX_params *obj);
+void flex_setup_command(FLEX_params *obj);
 
-void vdw_param_zero(model_params *this);
+void vdw_param_zero(model_params *obj);
 
 /* CD learnt default parameters */
-void set_lj_default_params(model_params *this);
-void set_hard_cutoff_default_params(model_params *this);
+void set_lj_default_params(model_params *obj);
+void set_hard_cutoff_default_params(model_params *obj);
 
 /* copying */
 void sim_params_copy(simulation_params *to, simulation_params *from);
@@ -365,12 +365,12 @@ void flex_params_copy(FLEX_params *to, FLEX_params *from);
 void copy_string(char **const to, const char *const from);
 
 /* reading in and processing input */
-void model_param_read(char *prm, model_params *this, FLEX_params *nma_params);
-int flex_param_read(char *prm, FLEX_params *this);
-void vdw_param_calculate(model_params *this);
+void model_param_read(char *prm, model_params *obj, FLEX_params *nma_params);
+int flex_param_read(char *prm, FLEX_params *obj);
+void vdw_param_calculate(model_params *obj);
 
 /* printing */
 void print_vdw_cutoff_distances(model_params *mod_params, FILE *outfile);
-void model_param_print(model_params this, FILE *outfile);
-void param_print(simulation_params this, FILE *outfile);
-void flex_param_print(FLEX_params this, FILE *outfile);
+void model_param_print(model_params obj, FILE *outfile);
+void param_print(simulation_params obj, FILE *outfile);
+void flex_param_print(FLEX_params obj, FILE *outfile);

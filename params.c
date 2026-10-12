@@ -19,190 +19,190 @@
 
 /* initialising simulation parameters (including model parameters) */
 /* default values should be set here */
-void param_initialise(simulation_params *this)
+void param_initialise(simulation_params *obj)
 {
 	/* general simulation */
-	this->infile			= stdin;
-	this->outfile			= stdout;
-	this->infile_name		= NULL;
-	this->outfile_name		= NULL;
-	this->pace			= 0;
-	this->stretch			= 16;
-	this->tmask			= 0x0;
-	this->seed			= 0;
-	this->prm			= NULL;
-	this->acceptance_rate		= 0.5;
-	this->amplitude			= -0.1;
-	this->keep_amplitude_fixed	= 0;
-	this->acceptance		= 1.0;
-	this->accept_counter		= 0;
-	this->reject_counter		= 0;
-	this->acceptance_rate_tolerance = 0.03;
-	this->amplitude_changing_factor = 0.9;
-	this->number_initial_MC		= 0;
-	this->MC_lookup_table		= NULL; //lookup table for random moves
-	this->MC_lookup_table_n		= NULL; //number of valid elements in the lookup table for random moves
+	obj->infile			= stdin;
+	obj->outfile			= stdout;
+	obj->infile_name		= NULL;
+	obj->outfile_name		= NULL;
+	obj->pace			= 0;
+	obj->stretch			= 16;
+	obj->tmask			= 0x0;
+	obj->seed			= 0;
+	obj->prm			= NULL;
+	obj->acceptance_rate		= 0.5;
+	obj->amplitude			= -0.1;
+	obj->keep_amplitude_fixed	= 0;
+	obj->acceptance		= 1.0;
+	obj->accept_counter		= 0;
+	obj->reject_counter		= 0;
+	obj->acceptance_rate_tolerance = 0.03;
+	obj->amplitude_changing_factor = 0.9;
+	obj->number_initial_MC		= 0;
+	obj->MC_lookup_table		= NULL; //lookup table for random moves
+	obj->MC_lookup_table_n		= NULL; //number of valid elements in the lookup table for random moves
 	/* peptide */
-	this->seq      = NULL;
-	this->sequence = NULL;
-	this->NAA      = 0;
-	this->Nchains  = 0;
+	obj->seq      = NULL;
+	obj->sequence = NULL;
+	obj->NAA      = 0;
+	obj->Nchains  = 0;
 	/* thermodynamic beta */
-	this->thermobeta	  = 0;
-	this->lowtemp		  = 0;
-	this->beta1		  = 1;
-	this->beta2		  = 0;
-	this->bstp		  = 1;
-	this->intrvl		  = 16384;
-	this->nswap_per_try	  = 16384;
-	this->energy_gradient	  = malloc(36 * sizeof(double));
-	this->energy_probe_1_this = malloc(36 * sizeof(double));
-	this->energy_probe_1_last = malloc(36 * sizeof(double));
-	this->energy_probe_1_calc = malloc(36 * sizeof(int));
+	obj->thermobeta	  = 0;
+	obj->lowtemp		  = 0;
+	obj->beta1		  = 1;
+	obj->beta2		  = 0;
+	obj->bstp		  = 1;
+	obj->intrvl		  = 16384;
+	obj->nswap_per_try	  = 16384;
+	obj->energy_gradient	  = malloc(36 * sizeof(double));
+	obj->energy_probe_1_this = malloc(36 * sizeof(double));
+	obj->energy_probe_1_last = malloc(36 * sizeof(double));
+	obj->energy_probe_1_calc = malloc(36 * sizeof(int));
 	int i;
 	for (i = 0; i < 36; i++) {
-		this->energy_gradient[i]     = 0;
-		this->energy_probe_1_this[i] = 0;
-		this->energy_probe_1_last[i] = 0;
-		this->energy_probe_1_calc[i] = 1;
+		obj->energy_gradient[i]     = 0;
+		obj->energy_probe_1_this[i] = 0;
+		obj->energy_probe_1_last[i] = 0;
+		obj->energy_probe_1_calc[i] = 1;
 	}
 	/* nested sampling */
-	this->NS	 = 0;
-	this->iter	 = 0;
-	this->iter_start = 0;
-	this->iter_max	 = 1000;
-	this->logLstar	 = DBL_MAX;
-	this->logZ	 = -DBL_MAX;
-	this->logfactor	 = 1;
-	this->alpha	 = 1;
-	this->logX	 = 0;
-	this->logX_start = 0;
-	this->Delta_logX = 0;
-	this->log_DeltaX = 0;
-	this->H		 = 0;
-	this->N		 = 0;
+	obj->NS	 = 0;
+	obj->iter	 = 0;
+	obj->iter_start = 0;
+	obj->iter_max	 = 1000;
+	obj->logLstar	 = DBL_MAX;
+	obj->logZ	 = -DBL_MAX;
+	obj->logfactor	 = 1;
+	obj->alpha	 = 1;
+	obj->logX	 = 0;
+	obj->logX_start = 0;
+	obj->Delta_logX = 0;
+	obj->log_DeltaX = 0;
+	obj->H		 = 0;
+	obj->N		 = 0;
 
 	/* checkpointing */
-	this->num_NS_per_checkpoint   = 0;
-	this->checkpoint_filename     = NULL;
-	this->checkpoint_file	      = NULL;
-	this->checkpoint_counter      = 0;
-	this->restart_from_checkpoint = 0;
-	this->checkpoint	      = 0;
+	obj->num_NS_per_checkpoint   = 0;
+	obj->checkpoint_filename     = NULL;
+	obj->checkpoint_file	      = NULL;
+	obj->checkpoint_counter      = 0;
+	obj->restart_from_checkpoint = 0;
+	obj->checkpoint	      = 0;
 
-	model_param_initialise(&(this->protein_model));
-	flex_params_initialise(&(this->flex_params));
+	model_param_initialise(&(obj->protein_model));
+	flex_params_initialise(&(obj->flex_params));
 }
 
 /* finalising simulation parameters (including model parameters) */
 /* default values should be set here */
-void param_finalise(simulation_params *this)
+void param_finalise(simulation_params *obj)
 {
 	/* general simulation */
 
-	if (this->infile && this->infile != stdin) {
-		fclose(this->infile);
-		this->infile = NULL;
+	if (obj->infile && obj->infile != stdin) {
+		fclose(obj->infile);
+		obj->infile = NULL;
 	}
 
-	if (this->outfile && this->outfile != stdout) {
-		fclose(this->outfile);
-		this->outfile = NULL;
+	if (obj->outfile && obj->outfile != stdout) {
+		fclose(obj->outfile);
+		obj->outfile = NULL;
 	}
 
-	if (this->infile_name)
-		free(this->infile_name);
-	if (this->outfile_name)
-		free(this->outfile_name);
+	if (obj->infile_name)
+		free(obj->infile_name);
+	if (obj->outfile_name)
+		free(obj->outfile_name);
 
-	this->pace    = 0;
-	this->stretch = 0;
-	this->tmask   = 0x0;
-	this->seed    = 0;
+	obj->pace    = 0;
+	obj->stretch = 0;
+	obj->tmask   = 0x0;
+	obj->seed    = 0;
 
-	if (this->prm)
-		free(this->prm);
+	if (obj->prm)
+		free(obj->prm);
 
-	this->acceptance_rate		= 0.;
-	this->amplitude			= 0.;
-	this->keep_amplitude_fixed	= 0;
-	this->acceptance		= 0.;
-	this->accept_counter		= 0;
-	this->reject_counter		= 0;
-	this->acceptance_rate_tolerance = 0;
-	this->amplitude_changing_factor = 0;
-	this->number_initial_MC		= 0;
-	if (this->MC_lookup_table)
-		free(this->MC_lookup_table);
-	if (this->MC_lookup_table_n)
-		free(this->MC_lookup_table_n);
+	obj->acceptance_rate		= 0.;
+	obj->amplitude			= 0.;
+	obj->keep_amplitude_fixed	= 0;
+	obj->acceptance		= 0.;
+	obj->accept_counter		= 0;
+	obj->reject_counter		= 0;
+	obj->acceptance_rate_tolerance = 0;
+	obj->amplitude_changing_factor = 0;
+	obj->number_initial_MC		= 0;
+	if (obj->MC_lookup_table)
+		free(obj->MC_lookup_table);
+	if (obj->MC_lookup_table_n)
+		free(obj->MC_lookup_table_n);
 
 	/* peptide */
 
-	if (this->seq)
-		free(this->seq);
-	if (this->sequence)
-		free(this->sequence);
-	this->NAA     = 0;
-	this->Nchains = 0;
+	if (obj->seq)
+		free(obj->seq);
+	if (obj->sequence)
+		free(obj->sequence);
+	obj->NAA     = 0;
+	obj->Nchains = 0;
 	/* thermodynamic beta */
-	this->thermobeta    = 0;
-	this->lowtemp	    = 0;
-	this->beta1	    = 0;
-	this->beta2	    = 0;
-	this->bstp	    = 0;
-	this->intrvl	    = 0;
-	this->nswap_per_try = 0;
-	if (this->energy_gradient)
-		free(this->energy_gradient);
-	if (this->energy_probe_1_calc)
-		free(this->energy_probe_1_calc);
-	if (this->energy_probe_1_this)
-		free(this->energy_probe_1_this);
-	if (this->energy_probe_1_last)
-		free(this->energy_probe_1_last);
+	obj->thermobeta    = 0;
+	obj->lowtemp	    = 0;
+	obj->beta1	    = 0;
+	obj->beta2	    = 0;
+	obj->bstp	    = 0;
+	obj->intrvl	    = 0;
+	obj->nswap_per_try = 0;
+	if (obj->energy_gradient)
+		free(obj->energy_gradient);
+	if (obj->energy_probe_1_calc)
+		free(obj->energy_probe_1_calc);
+	if (obj->energy_probe_1_this)
+		free(obj->energy_probe_1_this);
+	if (obj->energy_probe_1_last)
+		free(obj->energy_probe_1_last);
 	/* nested sampling */
-	this->NS	 = 0;
-	this->iter	 = 0;
-	this->iter_start = 0;
-	this->iter_max	 = 0;
-	this->logLstar	 = 0;
-	this->logZ	 = 0;
-	this->logfactor	 = 0;
-	this->alpha	 = 0;
-	this->logX	 = 0;
-	this->logX_start = 0;
-	this->Delta_logX = 0;
-	this->log_DeltaX = 0;
-	this->H		 = 0;
-	this->N		 = 0;
+	obj->NS	 = 0;
+	obj->iter	 = 0;
+	obj->iter_start = 0;
+	obj->iter_max	 = 0;
+	obj->logLstar	 = 0;
+	obj->logZ	 = 0;
+	obj->logfactor	 = 0;
+	obj->alpha	 = 0;
+	obj->logX	 = 0;
+	obj->logX_start = 0;
+	obj->Delta_logX = 0;
+	obj->log_DeltaX = 0;
+	obj->H		 = 0;
+	obj->N		 = 0;
 
 	/* checkpointing */
-	this->num_NS_per_checkpoint = 0;
-	if (this->checkpoint_filename)
-		free(this->checkpoint_filename);
-	if (this->checkpoint_file) {
-		fclose(this->checkpoint_file);
-		this->checkpoint_file = NULL;
+	obj->num_NS_per_checkpoint = 0;
+	if (obj->checkpoint_filename)
+		free(obj->checkpoint_filename);
+	if (obj->checkpoint_file) {
+		fclose(obj->checkpoint_file);
+		obj->checkpoint_file = NULL;
 	}
-	this->checkpoint_counter      = 0;
-	this->restart_from_checkpoint = 0;
-	this->checkpoint	      = 0;
+	obj->checkpoint_counter      = 0;
+	obj->restart_from_checkpoint = 0;
+	obj->checkpoint	      = 0;
 
-	model_param_finalise(&(this->protein_model));
-	flex_params_finalise(&(this->flex_params));
+	model_param_finalise(&(obj->protein_model));
+	flex_params_finalise(&(obj->flex_params));
 }
 
 /* initialise model parameters */
-void model_param_initialise(model_params *this)
+void model_param_initialise(model_params *obj)
 {
 	/* gamma atoms */
-	this->fixit		       = 1;
-	this->use_gamma_atoms	       = LINUS_GAMMA;
-	this->use_original_gamma_atoms = 1;
-	this->use_3_states	       = 1;
-	this->fix_chi_angles	       = 0;
-	this->fix_CA_atoms	       = 0;
+	obj->fixit		       = 1;
+	obj->use_gamma_atoms	       = LINUS_GAMMA;
+	obj->use_original_gamma_atoms = 1;
+	obj->use_3_states	       = 1;
+	obj->fix_chi_angles	       = 0;
+	obj->fix_CA_atoms	       = 0;
 	/* atomic radii */
 	/* radii from Ward et al, 1999 */
 	// rca = 1.75, rcb = 1.75, rc = 1.65, rn = 1.55, ro = 1.40;
@@ -211,70 +211,70 @@ void model_param_initialise(model_params *this)
 	// rs = 1.8 from wikipedia I'm sorry ,NB
 	/* LINUS */
 	// rca = 1.85, rcb = 2.0, rc = 1.85, rn = 1.75, ro = 1.6, rs = 2.0;
-	this->rca	     = 2.43;
-	this->rcb	     = 1.97;
-	this->rc	     = 1.82;
-	this->rn	     = 1.74;
-	this->ro	     = 1.98;
-	this->rs	     = 3.10;
-	this->rring	     = 2.00;
-	this->vdw_depth_ca   = 0.018;
-	this->vdw_depth_cb   = 0.018;
-	this->vdw_depth_c    = 0.018;
-	this->vdw_depth_n    = 0.018;
-	this->vdw_depth_o    = 0.018;
-	this->vdw_depth_s    = 0.018;
-	this->vdw_depth_ring = 0.2;
+	obj->rca	     = 2.43;
+	obj->rcb	     = 1.97;
+	obj->rc	     = 1.82;
+	obj->rn	     = 1.74;
+	obj->ro	     = 1.98;
+	obj->rs	     = 3.10;
+	obj->rring	     = 2.00;
+	obj->vdw_depth_ca   = 0.018;
+	obj->vdw_depth_cb   = 0.018;
+	obj->vdw_depth_c    = 0.018;
+	obj->vdw_depth_n    = 0.018;
+	obj->vdw_depth_o    = 0.018;
+	obj->vdw_depth_s    = 0.018;
+	obj->vdw_depth_ring = 0.2;
 
 	/* The vdW cutoff distances have to be calculated later, because
      the cutoff calculating routine depends on vdw.c */
-	this->vdw_gamma_gamma_cutoff	      = NULL;
-	this->vdw_gamma_nongamma_cutoff	      = NULL;
-	this->vdw_backbone_cutoff	      = 500;
-	this->vdw_use_extended_cutoff	      = 0;
-	this->vdw_extended_cutoff	      = DEFAULT_EXTENDED_VDW_CUTOFF_GAMMA;
-	this->vdw_potential		      = LJ_VDW_POTENTIAL;
-	this->vdw_function		      = NULL;
-	this->vdw_clash_energy_at_hard_cutoff = 30; //default value for LJ
-	this->vdw_lj_neighbour_hard	      = 0;
-	this->vdw_lj_hbonded_hard	      = 0;
+	obj->vdw_gamma_gamma_cutoff	      = NULL;
+	obj->vdw_gamma_nongamma_cutoff	      = NULL;
+	obj->vdw_backbone_cutoff	      = 500;
+	obj->vdw_use_extended_cutoff	      = 0;
+	obj->vdw_extended_cutoff	      = DEFAULT_EXTENDED_VDW_CUTOFF_GAMMA;
+	obj->vdw_potential		      = LJ_VDW_POTENTIAL;
+	obj->vdw_function		      = NULL;
+	obj->vdw_clash_energy_at_hard_cutoff = 30; //default value for LJ
+	obj->vdw_lj_neighbour_hard	      = 0;
+	obj->vdw_lj_hbonded_hard	      = 0;
 
-	this->rel_vdw_cutoff	= 2.0;
-	this->vdw_uniform_depth = 0;
-	vdw_param_zero(this);
-	vdw_param_calculate(this);
+	obj->rel_vdw_cutoff	= 2.0;
+	obj->vdw_uniform_depth = 0;
+	vdw_param_zero(obj);
+	vdw_param_calculate(obj);
 
 	/* stress */
-	this->stress_k	   = 98.;
-	this->stress_angle = 1.20427718387608740808;
+	obj->stress_k	   = 98.;
+	obj->stress_angle = 1.20427718387608740808;
 
 	/* hydrogen bond */
-	this->hboh2 = 4.04;
-	this->hbohn = 0.928;
-	this->hbcoh = 0.772;
+	obj->hboh2 = 4.04;
+	obj->hbohn = 0.928;
+	obj->hbcoh = 0.772;
 	//this->hboh_decay_width = 1.0;
 	//this->hbohn_decay_width = 0.1;
 	//this->hbcoh_decay_width = 0.1;
-	this->hbs = 4.98;
+	obj->hbs = 4.98;
 	/* contact parameters */
-	this->touch2 = 38.44;
-	this->part   = 1.0;
-	this->split  = -1.0;
-	this->sts    = 0.0;
+	obj->touch2 = 38.44;
+	obj->part   = 1.0;
+	obj->split  = -1.0;
+	obj->sts    = 0.0;
 	/* biasing force constants */
-	this->contact_map_file	 = NULL;
-	this->bias_eta_beta	 = 3.7;
-	this->bias_eta_alpha	 = 15.3;
-	this->bias_kappa_alpha_3 = 0.0;
-	this->bias_kappa_alpha_4 = 0.0;
-	this->bias_kappa_beta	 = 0.85;
-	this->prt		 = 1.;
-	this->bias_r_alpha	 = 5.39;
-	this->bias_r_beta	 = 5.39;
+	obj->contact_map_file	 = NULL;
+	obj->bias_eta_beta	 = 3.7;
+	obj->bias_eta_alpha	 = 15.3;
+	obj->bias_kappa_alpha_3 = 0.0;
+	obj->bias_kappa_alpha_4 = 0.0;
+	obj->bias_kappa_beta	 = 0.85;
+	obj->prt		 = 1.;
+	obj->bias_r_alpha	 = 5.39;
+	obj->bias_r_beta	 = 5.39;
 	/* hydrophobicity */
-	this->kauzmann_param		 = 0.122;
-	this->hydrophobic_cutoff_range	 = 2.8;
-	this->hydrophobic_min_separation = 2;
+	obj->kauzmann_param		 = 0.122;
+	obj->hydrophobic_cutoff_range	 = 2.8;
+	obj->hydrophobic_min_separation = 2;
 	// 1/dist potential form
 	//this->hydrophobic_min_cutoff = 2.0;
 	//this->hydrophobic_max_cutoff = 8.0;
@@ -283,306 +283,306 @@ void model_param_initialise(model_params *this)
 	//this->hydrophobic_r = 6.0;
 	//this->hydrophobic_half_delta = 2.0;
 	/* electrostatics */
-	this->recip_dielectric_param	   = 0.;
-	this->debye_length_param	   = 0.;
-	this->electrostatic_min_separation = 2;
+	obj->recip_dielectric_param	   = 0.;
+	obj->debye_length_param	   = 0.;
+	obj->electrostatic_min_separation = 2;
 	/* side chain hydrogen bond parameters */
-	this->sidechain_hbond_strength_s2b   = 0.;
-	this->sidechain_hbond_strength_b2s   = 0.;
-	this->sidechain_hbond_strength_s2s   = 0.;
-	this->sidechain_hbond_cutoff	     = 0.;
-	this->sidechain_hbond_decay_width    = 0.;
-	this->sidechain_hbond_min_separation = 2;
-	this->sidechain_hbond_angle_cutoff   = -1.;
+	obj->sidechain_hbond_strength_s2b   = 0.;
+	obj->sidechain_hbond_strength_b2s   = 0.;
+	obj->sidechain_hbond_strength_s2s   = 0.;
+	obj->sidechain_hbond_cutoff	     = 0.;
+	obj->sidechain_hbond_decay_width    = 0.;
+	obj->sidechain_hbond_min_separation = 2;
+	obj->sidechain_hbond_angle_cutoff   = -1.;
 	/* secondary radius of gyration */
-	this->srgy_param	  = 0.0;
-	this->srgy_offset	  = 0.0;
-	this->hphobic_srgy_param  = 0.0;
-	this->hphobic_srgy_offset = 0.0;
+	obj->srgy_param	  = 0.0;
+	obj->srgy_offset	  = 0.0;
+	obj->hphobic_srgy_param  = 0.0;
+	obj->hphobic_srgy_offset = 0.0;
 	/*sbond */
-	this->Sbond_strength	    = 0;
-	this->Sbond_distance	    = 2.2;
-	this->Sbond_cutoff	    = 0.2;
-	this->Sbond_dihedral_cutoff = 0.35;
+	obj->Sbond_strength	    = 0;
+	obj->Sbond_distance	    = 2.2;
+	obj->Sbond_cutoff	    = 0.2;
+	obj->Sbond_dihedral_cutoff = 0.35;
 
 	/* fixed amino acids */
-	this->fixed_aalist_file = NULL;
+	obj->fixed_aalist_file = NULL;
 
 	/* external potential */
-	this->external_potential_type = 0;
+	obj->external_potential_type = 0;
 	for (int i = 0; i < 3; i++) {
-		this->external_direction[i] = EXTERNAL_NONE;
-		this->external_k[i]	    = 0.0;
-		this->external_r0[i]	    = 0.0;
+		obj->external_direction[i] = EXTERNAL_NONE;
+		obj->external_k[i]	    = 0.0;
+		obj->external_r0[i]	    = 0.0;
 	}
-	this->external_ztip		       = 0.0;
-	this->external_constrained_aalist_file = NULL;
-	this->external_potential_type2	       = 0;
+	obj->external_ztip		       = 0.0;
+	obj->external_constrained_aalist_file = NULL;
+	obj->external_potential_type2	       = 0;
 	for (int i = 0; i < 3; i++) {
-		this->external_direction2[i] = EXTERNAL_NONE;
-		this->external_k2[i]	     = 0.0;
-		this->external_r02[i]	     = 0.0;
+		obj->external_direction2[i] = EXTERNAL_NONE;
+		obj->external_k2[i]	     = 0.0;
+		obj->external_r02[i]	     = 0.0;
 	}
-	this->external_ztip2			= 0.0;
-	this->external_constrained_aalist_file2 = NULL;
+	obj->external_ztip2			= 0.0;
+	obj->external_constrained_aalist_file2 = NULL;
 
 	//CAUTION!: aadict.c depends on params.c's model_params.  This means that
 	//    initialize_sidechain_properties will have to be called after all updates
 	//    of the vdW parameters; it can't be called from here, due to circular dependencies.
-	this->sidechain_properties = calloc(31, sizeof(sidechain_properties_));
+	obj->sidechain_properties = calloc(31, sizeof(sidechain_properties_));
 	/* vdw parameters might have changed */
 	//initialize_sidechain_properties(this);
 }
 
 /* finalise model parameters */
-void model_param_finalise(model_params *this)
+void model_param_finalise(model_params *obj)
 {
 	/* gamma atoms */
-	this->use_gamma_atoms	       = 0;
-	this->use_original_gamma_atoms = 0;
-	this->use_3_states	       = 0;
-	this->fix_chi_angles	       = 0;
-	this->fix_CA_atoms	       = 0;
+	obj->use_gamma_atoms	       = 0;
+	obj->use_original_gamma_atoms = 0;
+	obj->use_3_states	       = 0;
+	obj->fix_chi_angles	       = 0;
+	obj->fix_CA_atoms	       = 0;
 	/* atomic radii */
-	this->rca	     = 0.;
-	this->rcb	     = 0.;
-	this->rc	     = 0.;
-	this->rn	     = 0.;
-	this->ro	     = 0.;
-	this->rs	     = 0.;
-	this->rring	     = 0.;
-	this->vdw_depth_ca   = 0.;
-	this->vdw_depth_cb   = 0.;
-	this->vdw_depth_c    = 0.;
-	this->vdw_depth_n    = 0.;
-	this->vdw_depth_o    = 0.;
-	this->vdw_depth_s    = 0.;
-	this->vdw_depth_ring = 0.;
-	vdw_param_zero(this);
-	if (this->vdw_gamma_gamma_cutoff)
-		free(this->vdw_gamma_gamma_cutoff);
-	if (this->vdw_gamma_nongamma_cutoff)
-		free(this->vdw_gamma_nongamma_cutoff);
-	this->vdw_backbone_cutoff	      = 0;
-	this->vdw_use_extended_cutoff	      = 0;
-	this->vdw_extended_cutoff	      = 0;
-	this->vdw_potential		      = 0;
-	this->vdw_function		      = NULL;
-	this->vdw_clash_energy_at_hard_cutoff = 0;
-	this->vdw_lj_neighbour_hard	      = 0;
-	this->vdw_lj_hbonded_hard	      = 0;
+	obj->rca	     = 0.;
+	obj->rcb	     = 0.;
+	obj->rc	     = 0.;
+	obj->rn	     = 0.;
+	obj->ro	     = 0.;
+	obj->rs	     = 0.;
+	obj->rring	     = 0.;
+	obj->vdw_depth_ca   = 0.;
+	obj->vdw_depth_cb   = 0.;
+	obj->vdw_depth_c    = 0.;
+	obj->vdw_depth_n    = 0.;
+	obj->vdw_depth_o    = 0.;
+	obj->vdw_depth_s    = 0.;
+	obj->vdw_depth_ring = 0.;
+	vdw_param_zero(obj);
+	if (obj->vdw_gamma_gamma_cutoff)
+		free(obj->vdw_gamma_gamma_cutoff);
+	if (obj->vdw_gamma_nongamma_cutoff)
+		free(obj->vdw_gamma_nongamma_cutoff);
+	obj->vdw_backbone_cutoff	      = 0;
+	obj->vdw_use_extended_cutoff	      = 0;
+	obj->vdw_extended_cutoff	      = 0;
+	obj->vdw_potential		      = 0;
+	obj->vdw_function		      = NULL;
+	obj->vdw_clash_energy_at_hard_cutoff = 0;
+	obj->vdw_lj_neighbour_hard	      = 0;
+	obj->vdw_lj_hbonded_hard	      = 0;
 
 	/* stress */
-	this->stress_k	   = 0.;
-	this->stress_angle = 0.;
+	obj->stress_k	   = 0.;
+	obj->stress_angle = 0.;
 
 	/* hydrogen bond */
-	this->hboh2 = 0.;
-	this->hbohn = 0.;
-	this->hbcoh = 0.;
+	obj->hboh2 = 0.;
+	obj->hbohn = 0.;
+	obj->hbcoh = 0.;
 	//this->hboh_decay_width = 0.;
 	//this->hbohn_decay_width = 0.;
 	//this->hbcoh_decay_width = 0.;
-	this->hbs = 0.;
+	obj->hbs = 0.;
 	/* contact parameters */
-	this->touch2 = 0.;
-	this->part   = 0.;
-	this->split  = 0.;
-	this->sts    = 0.;
+	obj->touch2 = 0.;
+	obj->part   = 0.;
+	obj->split  = 0.;
+	obj->sts    = 0.;
 	/* biasing force constants */
-	if (this->contact_map_file)
-		free(this->contact_map_file);
-	this->bias_eta_beta	 = 0.;
-	this->bias_eta_alpha	 = 0.;
-	this->bias_kappa_alpha_3 = 0.;
-	this->bias_kappa_alpha_4 = 0.;
-	this->bias_kappa_beta	 = 0.;
-	this->prt		 = 0.;
-	this->bias_r_alpha	 = 0.;
-	this->bias_r_beta	 = 0.;
+	if (obj->contact_map_file)
+		free(obj->contact_map_file);
+	obj->bias_eta_beta	 = 0.;
+	obj->bias_eta_alpha	 = 0.;
+	obj->bias_kappa_alpha_3 = 0.;
+	obj->bias_kappa_alpha_4 = 0.;
+	obj->bias_kappa_beta	 = 0.;
+	obj->prt		 = 0.;
+	obj->bias_r_alpha	 = 0.;
+	obj->bias_r_beta	 = 0.;
 	/* hydrophobicity */
-	this->kauzmann_param		 = 0.;
-	this->hydrophobic_cutoff_range	 = 0.;
-	this->hydrophobic_min_separation = 0;
+	obj->kauzmann_param		 = 0.;
+	obj->hydrophobic_cutoff_range	 = 0.;
+	obj->hydrophobic_min_separation = 0;
 	//this->hydrophobic_min_cutoff = 0.;
 	//this->hydrophobic_max_cutoff = 0.;
 	//this->hydrophobic_max_Eshift = 0.;
 	//this->hydrophobic_r = 0.;
 	//this->hydrophobic_half_delta = 0.;
 	/* electrostatics */
-	this->recip_dielectric_param	   = 0.;
-	this->debye_length_param	   = 0.;
-	this->electrostatic_min_separation = 0;
+	obj->recip_dielectric_param	   = 0.;
+	obj->debye_length_param	   = 0.;
+	obj->electrostatic_min_separation = 0;
 	/* side chain hydrogen bond parameters */
-	this->sidechain_hbond_strength_s2b   = 0.;
-	this->sidechain_hbond_strength_b2s   = 0.;
-	this->sidechain_hbond_strength_s2s   = 0.;
-	this->sidechain_hbond_cutoff	     = 0.;
-	this->sidechain_hbond_decay_width    = 0.;
-	this->sidechain_hbond_min_separation = 0;
-	this->sidechain_hbond_angle_cutoff   = -0.;
+	obj->sidechain_hbond_strength_s2b   = 0.;
+	obj->sidechain_hbond_strength_b2s   = 0.;
+	obj->sidechain_hbond_strength_s2s   = 0.;
+	obj->sidechain_hbond_cutoff	     = 0.;
+	obj->sidechain_hbond_decay_width    = 0.;
+	obj->sidechain_hbond_min_separation = 0;
+	obj->sidechain_hbond_angle_cutoff   = -0.;
 	/* secondary radius of gyration */
-	this->srgy_param	  = 0.;
-	this->srgy_offset	  = 0.;
-	this->hphobic_srgy_param  = 0.;
-	this->hphobic_srgy_offset = 0.;
+	obj->srgy_param	  = 0.;
+	obj->srgy_offset	  = 0.;
+	obj->hphobic_srgy_param  = 0.;
+	obj->hphobic_srgy_offset = 0.;
 
 	/* fixed amino acids */
-	if (this->fixed_aalist_file)
-		free(this->fixed_aalist_file);
+	if (obj->fixed_aalist_file)
+		free(obj->fixed_aalist_file);
 
 	/*optimizing strategy*/
-	this->opt		    = 0;
-	this->opt_totE_weight	    = 1.0;
-	this->opt_firstlastE_weight = 0.0;
-	this->opt_extE_weight	    = 0.0;
+	obj->opt		    = 0;
+	obj->opt_totE_weight	    = 1.0;
+	obj->opt_firstlastE_weight = 0.0;
+	obj->opt_extE_weight	    = 0.0;
 
 	/* external potential */
-	this->external_potential_type = 0;
+	obj->external_potential_type = 0;
 	for (int i = 0; i < 3; i++) {
-		this->external_direction[i] = EXTERNAL_NONE;
-		this->external_k[i]	    = 0.0;
-		this->external_r0[i]	    = 0.0;
+		obj->external_direction[i] = EXTERNAL_NONE;
+		obj->external_k[i]	    = 0.0;
+		obj->external_r0[i]	    = 0.0;
 	}
-	this->external_ztip = 0.0;
-	if (this->external_constrained_aalist_file)
-		free(this->external_constrained_aalist_file);
+	obj->external_ztip = 0.0;
+	if (obj->external_constrained_aalist_file)
+		free(obj->external_constrained_aalist_file);
 	/* external potential #2 */
-	this->external_potential_type2 = 0;
+	obj->external_potential_type2 = 0;
 	for (int i = 0; i < 3; i++) {
-		this->external_direction2[i] = EXTERNAL_NONE;
-		this->external_k2[i]	     = 0.0;
-		this->external_r02[i]	     = 0.0;
+		obj->external_direction2[i] = EXTERNAL_NONE;
+		obj->external_k2[i]	     = 0.0;
+		obj->external_r02[i]	     = 0.0;
 	}
-	this->external_ztip2 = 0.0;
-	if (this->external_constrained_aalist_file2)
-		free(this->external_constrained_aalist_file2);
+	obj->external_ztip2 = 0.0;
+	if (obj->external_constrained_aalist_file2)
+		free(obj->external_constrained_aalist_file2);
 
-	if (this->sidechain_properties)
-		free(this->sidechain_properties);
+	if (obj->sidechain_properties)
+		free(obj->sidechain_properties);
 }
 
-void flex_params_initialise(FLEX_params *this)
+void flex_params_initialise(FLEX_params *obj)
 {
-	this->number_of_processors = 0;
-	this->flex_cmd		   = NULL;
-	this->output_path	   = NULL;
-	this->outputpdb_filename   = NULL;
-	this->output_path	   = realloc(this->output_path, DEFAULT_SHORT_STRING_LENGTH);
-	strcpy(this->output_path, "/tmp/");
-	this->outputpdb_filename = realloc(this->outputpdb_filename, DEFAULT_SHORT_STRING_LENGTH);
-	strcpy(this->outputpdb_filename, "out.pdb");
-	this->fromnode			  = 7;
-	this->tonode			  = 7;
-	this->step			  = 0.01;
-	this->freq			  = 100;
-	this->totalconf			  = 100;
-	this->flex_dir			  = NULL;
-	this->filenames_to_read_in	  = NULL;
-	this->size_of_filename_to_read_in = 0;
-	this->hstrength_cutoff		  = 1.0;
-	this->only_bias_hbonds		  = 0;
+	obj->number_of_processors = 0;
+	obj->flex_cmd		   = NULL;
+	obj->output_path	   = NULL;
+	obj->outputpdb_filename   = NULL;
+	obj->output_path	   = realloc(obj->output_path, DEFAULT_SHORT_STRING_LENGTH);
+	strcpy(obj->output_path, "/tmp/");
+	obj->outputpdb_filename = realloc(obj->outputpdb_filename, DEFAULT_SHORT_STRING_LENGTH);
+	strcpy(obj->outputpdb_filename, "out.pdb");
+	obj->fromnode			  = 7;
+	obj->tonode			  = 7;
+	obj->step			  = 0.01;
+	obj->freq			  = 100;
+	obj->totalconf			  = 100;
+	obj->flex_dir			  = NULL;
+	obj->filenames_to_read_in	  = NULL;
+	obj->size_of_filename_to_read_in = 0;
+	obj->hstrength_cutoff		  = 1.0;
+	obj->only_bias_hbonds		  = 0;
 
-	this->acceptance_rate_aim	= 0.5;
-	this->acceptance_rate_tolerance = 0.03;
-	this->flex_changing_factor	= 0.8;
+	obj->acceptance_rate_aim	= 0.5;
+	obj->acceptance_rate_tolerance = 0.03;
+	obj->flex_changing_factor	= 0.8;
 
-	this->MCiter = 5000;
+	obj->MCiter = 5000;
 }
 
-void flex_params_finalise(FLEX_params *this)
+void flex_params_finalise(FLEX_params *obj)
 {
-	this->number_of_processors = 0;
-	this->fromnode		   = 7;
-	this->tonode		   = 7;
-	if (this->output_path) {
-		free(this->output_path);
-		this->output_path = NULL;
+	obj->number_of_processors = 0;
+	obj->fromnode		   = 7;
+	obj->tonode		   = 7;
+	if (obj->output_path) {
+		free(obj->output_path);
+		obj->output_path = NULL;
 	}
-	if (this->outputpdb_filename) {
-		free(this->outputpdb_filename);
-		this->outputpdb_filename = NULL;
+	if (obj->outputpdb_filename) {
+		free(obj->outputpdb_filename);
+		obj->outputpdb_filename = NULL;
 	}
-	if (this->flex_cmd) {
-		free(this->flex_cmd);
-		this->flex_cmd = NULL;
+	if (obj->flex_cmd) {
+		free(obj->flex_cmd);
+		obj->flex_cmd = NULL;
 	}
-	if (this->flex_dir) {
-		free(this->flex_dir);
-		this->flex_dir = NULL;
+	if (obj->flex_dir) {
+		free(obj->flex_dir);
+		obj->flex_dir = NULL;
 	}
-	this->step	= 0.01;
-	this->freq	= 100;
-	this->totalconf = 100;
+	obj->step	= 0.01;
+	obj->freq	= 100;
+	obj->totalconf = 100;
 
-	if (this->size_of_filename_to_read_in != 0) {
+	if (obj->size_of_filename_to_read_in != 0) {
 		int i;
-		for (i = 0; i < this->size_of_filename_to_read_in; i++) {
-			if (this->filenames_to_read_in[i]) {
-				free(this->filenames_to_read_in[i]);
-				this->filenames_to_read_in[i] = NULL;
+		for (i = 0; i < obj->size_of_filename_to_read_in; i++) {
+			if (obj->filenames_to_read_in[i]) {
+				free(obj->filenames_to_read_in[i]);
+				obj->filenames_to_read_in[i] = NULL;
 			}
 		}
-		free(this->filenames_to_read_in);
-		this->filenames_to_read_in	  = NULL;
-		this->size_of_filename_to_read_in = 0;
+		free(obj->filenames_to_read_in);
+		obj->filenames_to_read_in	  = NULL;
+		obj->size_of_filename_to_read_in = 0;
 	}
 
-	this->hstrength_cutoff = 1.0;
-	this->only_bias_hbonds = 0;
+	obj->hstrength_cutoff = 1.0;
+	obj->only_bias_hbonds = 0;
 
-	this->acceptance_rate_aim	= 0.1;
-	this->acceptance_rate_tolerance = 0.03;
-	this->flex_changing_factor	= 0.8;
+	obj->acceptance_rate_aim	= 0.1;
+	obj->acceptance_rate_tolerance = 0.03;
+	obj->flex_changing_factor	= 0.8;
 }
 
 /* vdW depths and shifts at the cutoffs for the atomic pairs */
-void vdw_param_zero(model_params *this)
+void vdw_param_zero(model_params *obj)
 {
 	/* depths */
 
-	this->vdw_depth_ca_ca = 0;
-	this->vdw_depth_cb_cb = 0;
-	this->vdw_depth_c_c   = 0;
-	this->vdw_depth_n_n   = 0;
-	this->vdw_depth_o_o   = 0;
+	obj->vdw_depth_ca_ca = 0;
+	obj->vdw_depth_cb_cb = 0;
+	obj->vdw_depth_c_c   = 0;
+	obj->vdw_depth_n_n   = 0;
+	obj->vdw_depth_o_o   = 0;
 
-	this->vdw_depth_ca_cb = 0;
-	this->vdw_depth_ca_c  = 0;
-	this->vdw_depth_ca_n  = 0;
-	this->vdw_depth_ca_o  = 0;
+	obj->vdw_depth_ca_cb = 0;
+	obj->vdw_depth_ca_c  = 0;
+	obj->vdw_depth_ca_n  = 0;
+	obj->vdw_depth_ca_o  = 0;
 
-	this->vdw_depth_cb_c = 0;
-	this->vdw_depth_cb_n = 0;
-	this->vdw_depth_cb_o = 0;
+	obj->vdw_depth_cb_c = 0;
+	obj->vdw_depth_cb_n = 0;
+	obj->vdw_depth_cb_o = 0;
 
-	this->vdw_depth_c_n = 0;
-	this->vdw_depth_c_o = 0;
+	obj->vdw_depth_c_n = 0;
+	obj->vdw_depth_c_o = 0;
 
-	this->vdw_depth_n_o = 0;
+	obj->vdw_depth_n_o = 0;
 
 	/* shifts */
-	this->vdw_shift = 0;
+	obj->vdw_shift = 0;
 
-	this->vdw_Eshift_ca_ca = 0;
-	this->vdw_Eshift_cb_cb = 0;
-	this->vdw_Eshift_c_c   = 0;
-	this->vdw_Eshift_n_n   = 0;
-	this->vdw_Eshift_o_o   = 0;
+	obj->vdw_Eshift_ca_ca = 0;
+	obj->vdw_Eshift_cb_cb = 0;
+	obj->vdw_Eshift_c_c   = 0;
+	obj->vdw_Eshift_n_n   = 0;
+	obj->vdw_Eshift_o_o   = 0;
 
-	this->vdw_Eshift_ca_cb = 0;
-	this->vdw_Eshift_ca_c  = 0;
-	this->vdw_Eshift_ca_n  = 0;
-	this->vdw_Eshift_ca_o  = 0;
+	obj->vdw_Eshift_ca_cb = 0;
+	obj->vdw_Eshift_ca_c  = 0;
+	obj->vdw_Eshift_ca_n  = 0;
+	obj->vdw_Eshift_ca_o  = 0;
 
-	this->vdw_Eshift_cb_c = 0;
-	this->vdw_Eshift_cb_n = 0;
-	this->vdw_Eshift_cb_o = 0;
+	obj->vdw_Eshift_cb_c = 0;
+	obj->vdw_Eshift_cb_n = 0;
+	obj->vdw_Eshift_cb_o = 0;
 
-	this->vdw_Eshift_c_n = 0;
-	this->vdw_Eshift_c_o = 0;
+	obj->vdw_Eshift_c_n = 0;
+	obj->vdw_Eshift_c_o = 0;
 
-	this->vdw_Eshift_n_o = 0;
+	obj->vdw_Eshift_n_o = 0;
 }
 
 /***********************************************************/
@@ -592,11 +592,11 @@ void vdw_param_zero(model_params *this)
 /* Set CD learnt values as default for all parameters learnt
    when using the LJ vdW interaction potential */
 /* TODO: update parameters */
-void set_lj_default_params(model_params *this)
+void set_lj_default_params(model_params *obj)
 {
 	/* The vdW cutoff distances have to be calculated later, because
      the cutoff calculating routine depends on vdw.c */
-	this->vdw_potential = LJ_VDW_POTENTIAL;
+	obj->vdw_potential = LJ_VDW_POTENTIAL;
 
 	/* vdW  */
 	/* atomic radii */
@@ -607,41 +607,41 @@ void set_lj_default_params(model_params *this)
 	// rs = 1.8 from wikipedia I'm sorry ,NB
 	/* LINUS */
 	// rca = 1.85, rcb = 2.0, rc = 1.85, rn = 1.75, ro = 1.6, rs = 2.0;
-	this->rca	   = 2.43;
-	this->rcb	   = 1.97;
-	this->rc	   = 1.82;
-	this->rn	   = 1.74;
-	this->ro	   = 1.98;
-	this->rs	   = 3.10;
-	this->vdw_depth_ca = 0.018;
-	this->vdw_depth_cb = 0.018;
-	this->vdw_depth_c  = 0.018;
-	this->vdw_depth_n  = 0.018;
-	this->vdw_depth_o  = 0.018;
-	this->vdw_depth_s  = 0.018;
+	obj->rca	   = 2.43;
+	obj->rcb	   = 1.97;
+	obj->rc	   = 1.82;
+	obj->rn	   = 1.74;
+	obj->ro	   = 1.98;
+	obj->rs	   = 3.10;
+	obj->vdw_depth_ca = 0.018;
+	obj->vdw_depth_cb = 0.018;
+	obj->vdw_depth_c  = 0.018;
+	obj->vdw_depth_n  = 0.018;
+	obj->vdw_depth_o  = 0.018;
+	obj->vdw_depth_s  = 0.018;
 
-	vdw_param_zero(this);
-	vdw_param_calculate(this);
+	vdw_param_zero(obj);
+	vdw_param_calculate(obj);
 
-	this->vdw_clash_energy_at_hard_cutoff = 30; //default value for LJ
+	obj->vdw_clash_energy_at_hard_cutoff = 30; //default value for LJ
 
 	/* stress */
-	this->stress_k = 98.;
+	obj->stress_k = 98.;
 
 	/* hydrogen bond */
-	this->hboh2 = 4.04;
-	this->hbohn = 0.928;
-	this->hbcoh = 0.772;
-	this->hbs   = 4.98;
+	obj->hboh2 = 4.04;
+	obj->hbohn = 0.928;
+	obj->hbcoh = 0.772;
+	obj->hbs   = 4.98;
 
 	/* biasing force constants */
-	this->bias_eta_beta   = 3.7;
-	this->bias_eta_alpha  = 15.3;
-	this->bias_kappa_beta = 0.85;
-	this->bias_r_beta     = 5.39;
+	obj->bias_eta_beta   = 3.7;
+	obj->bias_eta_alpha  = 15.3;
+	obj->bias_kappa_beta = 0.85;
+	obj->bias_r_beta     = 5.39;
 
 	/* hydrophobicity */
-	this->kauzmann_param = 0.122;
+	obj->kauzmann_param = 0.122;
 	//this->hydrophobic_cutoff_range = 2.8;
 	//this->hydrophobic_min_separation = 2;
 
@@ -653,11 +653,11 @@ void set_lj_default_params(model_params *this)
 /* Set CD learnt values as default for all parameters learnt
    when using the hard cutoff vdW interaction potential */
 /* TODO: update parameters */
-void set_hard_cutoff_default_params(model_params *this)
+void set_hard_cutoff_default_params(model_params *obj)
 {
 	/* The vdW cutoff distances have to be calculated later, because
      the cutoff calculating routine depends on vdw.c */
-	this->vdw_potential = HARD_CUTOFF_VDW_POTENTIAL;
+	obj->vdw_potential = HARD_CUTOFF_VDW_POTENTIAL;
 
 	/* vdW  */
 	/* atomic radii */
@@ -668,42 +668,42 @@ void set_hard_cutoff_default_params(model_params *this)
 	// rs = 1.8 from wikipedia I'm sorry ,NB
 	/* LINUS */
 	// rca = 1.85, rcb = 2.0, rc = 1.85, rn = 1.75, ro = 1.6, rs = 2.0;
-	this->rca	   = 1.57;
-	this->rcb	   = 1.57;
-	this->rc	   = 1.42;
-	this->rn	   = 1.29;
-	this->ro	   = 1.29;
-	this->rs	   = 2.00;
-	this->vdw_depth_ca = 0;
-	this->vdw_depth_cb = 0;
-	this->vdw_depth_c  = 0;
-	this->vdw_depth_n  = 0;
-	this->vdw_depth_o  = 0;
-	this->vdw_depth_s  = 0;
+	obj->rca	   = 1.57;
+	obj->rcb	   = 1.57;
+	obj->rc	   = 1.42;
+	obj->rn	   = 1.29;
+	obj->ro	   = 1.29;
+	obj->rs	   = 2.00;
+	obj->vdw_depth_ca = 0;
+	obj->vdw_depth_cb = 0;
+	obj->vdw_depth_c  = 0;
+	obj->vdw_depth_n  = 0;
+	obj->vdw_depth_o  = 0;
+	obj->vdw_depth_s  = 0;
 
-	vdw_param_zero(this);
-	vdw_param_calculate(this);
+	vdw_param_zero(obj);
+	vdw_param_calculate(obj);
 
-	this->vdw_clash_energy_at_hard_cutoff = 10.4; //default value for LJ
+	obj->vdw_clash_energy_at_hard_cutoff = 10.4; //default value for LJ
 
 	/* stress */
-	this->stress_k = 90.;
+	obj->stress_k = 90.;
 
 	/* hydrogen bond */
-	this->hboh2 = 4.05;
-	this->hbohn = 0.930;
-	this->hbcoh = 0.770;
-	this->hbs   = 4.95;
+	obj->hboh2 = 4.05;
+	obj->hbohn = 0.930;
+	obj->hbcoh = 0.770;
+	obj->hbs   = 4.95;
 
 	/* biasing force constants */
-	this->bias_eta_beta   = 4.5;
-	this->bias_eta_alpha  = 18;
-	this->bias_kappa_beta = 0.8;
-	this->prt	      = 1.;
-	this->bias_r_beta     = 5.65;
+	obj->bias_eta_beta   = 4.5;
+	obj->bias_eta_alpha  = 18;
+	obj->bias_kappa_beta = 0.8;
+	obj->prt	      = 1.;
+	obj->bias_r_beta     = 5.65;
 
 	/* hydrophobicity */
-	this->kauzmann_param = 0.13;
+	obj->kauzmann_param = 0.13;
 	//this->hydrophobic_cutoff_range = 2.8;
 	//this->hydrophobic_min_separation = 2;
 
@@ -863,32 +863,32 @@ void flex_params_copy(FLEX_params *to, FLEX_params *from)
 /****                 READING  ROUTINES                 ****/
 /***********************************************************/
 
-void flex_setup_command(FLEX_params *this)
+void flex_setup_command(FLEX_params *obj)
 {
-	if (this->size_of_filename_to_read_in > 0) {
+	if (obj->size_of_filename_to_read_in > 0) {
 		int f;
-		for (f = 0; f < this->size_of_filename_to_read_in; f++) {
-			free(this->filenames_to_read_in[f]);
+		for (f = 0; f < obj->size_of_filename_to_read_in; f++) {
+			free(obj->filenames_to_read_in[f]);
 		}
-		free(this->filenames_to_read_in);
-		this->filenames_to_read_in = NULL;
+		free(obj->filenames_to_read_in);
+		obj->filenames_to_read_in = NULL;
 	}
 
-	this->size_of_filename_to_read_in = 0;
-	this->mode			  = this->fromnode + (int)(rand() / (double)RAND_MAX * (this->tonode - this->fromnode + 1)) % (this->tonode - this->fromnode + 1);
+	obj->size_of_filename_to_read_in = 0;
+	obj->mode			  = obj->fromnode + (int)(rand() / (double)RAND_MAX * (obj->tonode - obj->fromnode + 1)) % (obj->tonode - obj->fromnode + 1);
 	//for(mode = this->fromnode; mode <= this->tonode; mode++){
-	this->freq = this->totalconf / 2 + (int)(rand() / (double)RAND_MAX * (this->totalconf / 2)) % (this->totalconf / 2);
+	obj->freq = obj->totalconf / 2 + (int)(rand() / (double)RAND_MAX * (obj->totalconf / 2)) % (obj->totalconf / 2);
 	//for(freq = this->freq; freq <= this->totalconf; freq+=this->freq){
 	//this->freq
 
-	this->size_of_filename_to_read_in += 2;
-	this->filenames_to_read_in					  = (char **)realloc(this->filenames_to_read_in, sizeof(char *) * this->size_of_filename_to_read_in);
-	this->filenames_to_read_in[this->size_of_filename_to_read_in - 1] = NULL;
-	this->filenames_to_read_in[this->size_of_filename_to_read_in - 2] = NULL;
-	this->filenames_to_read_in[this->size_of_filename_to_read_in - 1] = (char *)malloc(sizeof(char) * DEFAULT_LONG_STRING_LENGTH);
-	this->filenames_to_read_in[this->size_of_filename_to_read_in - 2] = (char *)malloc(sizeof(char) * DEFAULT_LONG_STRING_LENGTH);
-	sprintf(this->filenames_to_read_in[this->size_of_filename_to_read_in - 2], "%sRuns/Mode%02d-pos/out_froda_%08d.pdb", this->output_path, this->mode, this->freq);
-	sprintf(this->filenames_to_read_in[this->size_of_filename_to_read_in - 1], "%sRuns/Mode%02d-neg/out_froda_%08d.pdb", this->output_path, this->mode, this->freq);
+	obj->size_of_filename_to_read_in += 2;
+	obj->filenames_to_read_in					  = (char **)realloc(obj->filenames_to_read_in, sizeof(char *) * obj->size_of_filename_to_read_in);
+	obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 1] = NULL;
+	obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 2] = NULL;
+	obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 1] = (char *)malloc(sizeof(char) * DEFAULT_LONG_STRING_LENGTH);
+	obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 2] = (char *)malloc(sizeof(char) * DEFAULT_LONG_STRING_LENGTH);
+	sprintf(obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 2], "%sRuns/Mode%02d-pos/out_froda_%08d.pdb", obj->output_path, obj->mode, obj->freq);
+	sprintf(obj->filenames_to_read_in[obj->size_of_filename_to_read_in - 1], "%sRuns/Mode%02d-neg/out_froda_%08d.pdb", obj->output_path, obj->mode, obj->freq);
 
 	//}
 
@@ -896,66 +896,66 @@ void flex_setup_command(FLEX_params *this)
 
 	//fprintf(stdout,"Mode: %d Freq %d\n",mode,freq); fflush(stdout);
 
-	if (this->flex_cmd) {
-		free(this->flex_cmd);
-		this->flex_cmd = NULL;
+	if (obj->flex_cmd) {
+		free(obj->flex_cmd);
+		obj->flex_cmd = NULL;
 	}
-	this->flex_cmd = (char *)malloc(sizeof(char) * 1000);
-	sprintf(this->flex_cmd, "%s%s %s %s %d %d %lf %d %d %s", this->flex_dir, "flex_script.sh ", this->output_path, this->outputpdb_filename, this->mode, this->mode, this->step, this->freq, this->freq, this->flex_dir);
+	obj->flex_cmd = (char *)malloc(sizeof(char) * 1000);
+	sprintf(obj->flex_cmd, "%s%s %s %s %d %d %lf %d %d %s", obj->flex_dir, "flex_script.sh ", obj->output_path, obj->outputpdb_filename, obj->mode, obj->mode, obj->step, obj->freq, obj->freq, obj->flex_dir);
 }
 
 /* read in model parameters */
-int flex_param_read(char *prm, FLEX_params *this)
+int flex_param_read(char *prm, FLEX_params *obj)
 {
 	char outdir_string[256] = "";
 	char flex_dir[256]	= "";
-	int k			= sscanf(prm, "FLEX=%d,%d,%d,%d,%255[^,],%255[^,],%lf,%lf,%lf", &(this->number_of_processors), &(this->totalconf), &(this->fromnode), &(this->tonode), outdir_string, flex_dir, &(this->acceptance_rate_aim), &(this->hstrength_cutoff), &(this->step));
+	int k			= sscanf(prm, "FLEX=%d,%d,%d,%d,%255[^,],%255[^,],%lf,%lf,%lf", &(obj->number_of_processors), &(obj->totalconf), &(obj->fromnode), &(obj->tonode), outdir_string, flex_dir, &(obj->acceptance_rate_aim), &(obj->hstrength_cutoff), &(obj->step));
 
 	int returnval = 5;
 
 	//if(this->number_of_processors == 0) return 4;
-	if (this->hstrength_cutoff > 1.0 || this->hstrength_cutoff <= 0.0) {
+	if (obj->hstrength_cutoff > 1.0 || obj->hstrength_cutoff <= 0.0) {
 		stop("FLEX hbond strength cutoff must be in (0,1]\n");
 	}
-	if (this->fromnode < 7 || this->tonode < 7) {
+	if (obj->fromnode < 7 || obj->tonode < 7) {
 		stop("Error: node numbers for FLEX must be at least 7\n");
 	}
-	this->flex_dir = (char *)malloc(sizeof(char) * DEFAULT_SHORT_STRING_LENGTH);
+	obj->flex_dir = (char *)malloc(sizeof(char) * DEFAULT_SHORT_STRING_LENGTH);
 
-	if (this->totalconf == 0)
+	if (obj->totalconf == 0)
 		stop("Error totalconf = 0\n");
 
 	if (k >= 5) {
-		sprintf(this->output_path, "%s", outdir_string);
+		sprintf(obj->output_path, "%s", outdir_string);
 		returnval += strlen(outdir_string);
 
-		for (int digit = 1; digit <= this->totalconf; digit *= 10) {
+		for (int digit = 1; digit <= obj->totalconf; digit *= 10) {
 			returnval++;
 		}
-		for (int digit = 1; digit <= this->fromnode; digit *= 10) {
+		for (int digit = 1; digit <= obj->fromnode; digit *= 10) {
 			returnval++;
 		}
-		for (int digit = 1; digit <= this->tonode; digit *= 10) {
+		for (int digit = 1; digit <= obj->tonode; digit *= 10) {
 			returnval++;
 		}
-		for (int digit = 1; digit <= this->number_of_processors; digit *= 10) {
+		for (int digit = 1; digit <= obj->number_of_processors; digit *= 10) {
 			returnval++;
 		}
 
 		returnval += 4;
 	}
 	if (k >= 6) {
-		strcpy(this->flex_dir, flex_dir);
+		strcpy(obj->flex_dir, flex_dir);
 		returnval += strlen(flex_dir) + 1;
 	}
 
-	flex_setup_command(this);
+	flex_setup_command(obj);
 
 	return returnval;
 }
 
 void model_param_read(char *prm, /* input line */
-		      model_params *this, FLEX_params *nma_params)
+		      model_params *obj, FLEX_params *nma_params)
 {
 	int k;
 	int start;
@@ -979,10 +979,10 @@ void model_param_read(char *prm, /* input line */
 		/* backbone H-bond */
 		k = sscanf(prm, "Hbond=%lf,%lf,%lf,%lf",
 			   //k=sscanf(prm, "Hbond=%lf,%lf,%lf,%lf,%lf,%lf,%lf",
-			   &(this->hboh2),
-			   &(this->hbohn),
-			   &(this->hbcoh),
-			   &(this->hbs) /*,
+			   &(obj->hboh2),
+			   &(obj->hbohn),
+			   &(obj->hbcoh),
+			   &(obj->hbs) /*,
 		&(this->hboh_decay_width),
 		&(this->hbohn_decay_width),
 		&(this->hbcoh_decay_width) */
@@ -995,10 +995,10 @@ void model_param_read(char *prm, /* input line */
 
 		/* optimizing strategy*/
 		k = sscanf(prm, "Opt=%d,%lf,%lf,%lf",
-			   &(this->opt),
-			   &(this->opt_totE_weight),
-			   &(this->opt_extE_weight),
-			   &(this->opt_firstlastE_weight));
+			   &(obj->opt),
+			   &(obj->opt_totE_weight),
+			   &(obj->opt_extE_weight),
+			   &(obj->opt_firstlastE_weight));
 		//fprintf(stderr,"Read in %d optimizing strategy totE %g.\n", this->opt, this->opt_totE_weight);
 
 		if (k > 0) {
@@ -1008,10 +1008,10 @@ void model_param_read(char *prm, /* input line */
 
 		/* contact parameters */
 		k = sscanf(prm, "Contact=%lf,%lf,%lf,%lf",
-			   &(this->touch2),
-			   &(this->part),
-			   &(this->split),
-			   &(this->sts));
+			   &(obj->touch2),
+			   &(obj->part),
+			   &(obj->split),
+			   &(obj->sts));
 		//fprintf(stderr,"Read in %d contact params.\n",k);
 		if (k > 0) {
 			found_param += 1;
@@ -1022,26 +1022,26 @@ void model_param_read(char *prm, /* input line */
 		/* gamma atoms of the model */
 		k = sscanf(prm, "Gamma=%255[^,],%d,%d,%d,%d",
 			   gamma_string,
-			   &(this->use_original_gamma_atoms),
-			   &(this->use_3_states),
-			   &(this->fix_chi_angles),
-			   &(this->fix_CA_atoms));
+			   &(obj->use_original_gamma_atoms),
+			   &(obj->use_3_states),
+			   &(obj->fix_chi_angles),
+			   &(obj->fix_CA_atoms));
 		//fprintf(stderr,"Read in %d gamma params.\n",k);
 		if (k > 0) {
 			//		fprintf(stderr,"The gamma string is %s.\n",gamma_string);
 			if (strcmp(gamma_string, "NONE") == 0) {
-				this->use_gamma_atoms = NO_GAMMA;
+				obj->use_gamma_atoms = NO_GAMMA;
 			} else if (strcmp(gamma_string, "LINUS_GAMMA") == 0) {
-				this->use_gamma_atoms = LINUS_GAMMA;
+				obj->use_gamma_atoms = LINUS_GAMMA;
 			} else if (strcmp(gamma_string, "CORRECT_GAMMA") == 0) {
-				this->use_gamma_atoms = CORRECT_GAMMA;
+				obj->use_gamma_atoms = CORRECT_GAMMA;
 			} else if (strcmp(gamma_string, "CORRECT_KMQR_GAMMA") == 0) {
-				this->use_gamma_atoms = CORRECT_KMQR_GAMMA;
+				obj->use_gamma_atoms = CORRECT_KMQR_GAMMA;
 			} else {
 				sprintf(error_string, "Unknown value for gamma model (%s).  It must be one of NONE, LINUS_GAMMA, CORRECT_GAMMA and CORRECT_KMQR_GAMMA.", gamma_string);
 				stop(error_string);
 			}
-			if (this->use_gamma_atoms == NO_GAMMA) {
+			if (obj->use_gamma_atoms == NO_GAMMA) {
 				fprintf(stderr, "WARNING! Not using gamma atoms.\n");
 				fprintf(stderr, "WARNING! If you want to set an extended cutoff value for this model to make it faster, do not forget to specify if in the VDW=... parameters, otherwise the default value for the gamma atom including model will be used.\n");
 			}
@@ -1054,40 +1054,40 @@ void model_param_read(char *prm, /* input line */
 		char potential_string[256];
 		k = sscanf(prm, "VDW=%255[^,],%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%d,%d,%lf,%lf",
 			   potential_string,
-			   &(this->rca),
-			   &(this->rcb),
-			   &(this->rc),
-			   &(this->rn),
-			   &(this->ro),
-			   &(this->rs),
-			   &(this->rel_vdw_cutoff),
-			   &(this->vdw_depth_ca),
-			   &(this->vdw_depth_cb),
-			   &(this->vdw_depth_c),
-			   &(this->vdw_depth_n),
-			   &(this->vdw_depth_o),
-			   &(this->vdw_depth_s),
-			   &(this->vdw_uniform_depth),
-			   &(this->vdw_use_extended_cutoff),
-			   &(this->vdw_extended_cutoff),
-			   &(this->vdw_clash_energy_at_hard_cutoff));
+			   &(obj->rca),
+			   &(obj->rcb),
+			   &(obj->rc),
+			   &(obj->rn),
+			   &(obj->ro),
+			   &(obj->rs),
+			   &(obj->rel_vdw_cutoff),
+			   &(obj->vdw_depth_ca),
+			   &(obj->vdw_depth_cb),
+			   &(obj->vdw_depth_c),
+			   &(obj->vdw_depth_n),
+			   &(obj->vdw_depth_o),
+			   &(obj->vdw_depth_s),
+			   &(obj->vdw_uniform_depth),
+			   &(obj->vdw_use_extended_cutoff),
+			   &(obj->vdw_extended_cutoff),
+			   &(obj->vdw_clash_energy_at_hard_cutoff));
 		if (k > 0) {
 			//fprintf(stderr,"%s\n",potential_string);
 			if (strcmp(potential_string, "hard_cutoff") == 0) {
-				this->vdw_potential = HARD_CUTOFF_VDW_POTENTIAL;
+				obj->vdw_potential = HARD_CUTOFF_VDW_POTENTIAL;
 				//set defaults for the hard cutoff model
 				if (k < 18)
-					this->vdw_clash_energy_at_hard_cutoff = 10.4;
+					obj->vdw_clash_energy_at_hard_cutoff = 10.4;
 				if (k < 14) {
-					this->vdw_depth_ca = 0;
-					this->vdw_depth_cb = 0;
-					this->vdw_depth_c  = 0;
-					this->vdw_depth_n  = 0;
-					this->vdw_depth_o  = 0;
-					this->vdw_depth_s  = 0;
+					obj->vdw_depth_ca = 0;
+					obj->vdw_depth_cb = 0;
+					obj->vdw_depth_c  = 0;
+					obj->vdw_depth_n  = 0;
+					obj->vdw_depth_o  = 0;
+					obj->vdw_depth_s  = 0;
 				}
 			} else if (strcmp(potential_string, "lj") == 0) {
-				this->vdw_potential = LJ_VDW_POTENTIAL;
+				obj->vdw_potential = LJ_VDW_POTENTIAL;
 			} else {
 				sprintf(error_string, "Unknown value for vdW potential model (%s).  It must be one of hard_cutoff and lj.", potential_string);
 				stop(error_string);
@@ -1096,7 +1096,7 @@ void model_param_read(char *prm, /* input line */
 			start = strlen(potential_string) + 4;
 		}
 
-		vdw_param_calculate(this);
+		vdw_param_calculate(obj);
 		//CAUTION!: aadict.c depends on params.c's model_params.  This means that
 		//    initialize_sidechain_properties will have to be called after all updates
 		//    of the vdW parameters; it can't be called from here, due to circular dependencies.
@@ -1114,8 +1114,8 @@ void model_param_read(char *prm, /* input line */
 
 		/* stress */
 		k = sscanf(prm, "Stress=%lf,%lf",
-			   &(this->stress_k),
-			   &(this->stress_angle));
+			   &(obj->stress_k),
+			   &(obj->stress_angle));
 		if (k > 0) {
 			found_param += 1;
 			start = 7;
@@ -1125,16 +1125,16 @@ void model_param_read(char *prm, /* input line */
 		char contact_map_file[256];
 		if ((k = sscanf(prm, "Bias=%255[^,],%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf",
 				contact_map_file,
-				&(this->bias_eta_beta),
-				&(this->bias_eta_alpha),
-				&(this->bias_kappa_alpha_3),
-				&(this->bias_kappa_alpha_4),
-				&(this->bias_kappa_beta),
-				&(this->prt),
-				&(this->bias_r_alpha),
-				&(this->bias_r_beta))) > 0) {
-			this->contact_map_file = realloc(this->contact_map_file, DEFAULT_SHORT_STRING_LENGTH);
-			strcpy(this->contact_map_file, contact_map_file);
+				&(obj->bias_eta_beta),
+				&(obj->bias_eta_alpha),
+				&(obj->bias_kappa_alpha_3),
+				&(obj->bias_kappa_alpha_4),
+				&(obj->bias_kappa_beta),
+				&(obj->prt),
+				&(obj->bias_r_alpha),
+				&(obj->bias_r_beta))) > 0) {
+			obj->contact_map_file = realloc(obj->contact_map_file, DEFAULT_SHORT_STRING_LENGTH);
+			strcpy(obj->contact_map_file, contact_map_file);
 			//		this->contact_map_file = contact_map_file;
 			explicit_contact_map_file = 1;
 
@@ -1158,9 +1158,9 @@ void model_param_read(char *prm, /* input line */
 		//	&(this->hydrophobic_half_delta));
 		// Linear decay potential form (default)
 		k = sscanf(prm, "Hydrophobic=%lf,%d,%lf",
-			   &(this->kauzmann_param),
-			   &(this->hydrophobic_min_separation),
-			   &(this->hydrophobic_cutoff_range));
+			   &(obj->kauzmann_param),
+			   &(obj->hydrophobic_min_separation),
+			   &(obj->hydrophobic_cutoff_range));
 		//fprintf(stderr,"Read in %d hydrophobic params.\n",k);
 		if (k > 0) {
 			found_param += 1;
@@ -1168,7 +1168,7 @@ void model_param_read(char *prm, /* input line */
 		}
 
 		k = sscanf(prm, "Fixit=%d",
-			   &(this->fixit));
+			   &(obj->fixit));
 		if (k > 0) {
 			found_param += 1;
 			start = 6;
@@ -1176,9 +1176,9 @@ void model_param_read(char *prm, /* input line */
 
 		/* electrostatic parameters */
 		k = sscanf(prm, "Elec=%lf,%lf,%d",
-			   &(this->recip_dielectric_param),
-			   &(this->debye_length_param),
-			   &(this->electrostatic_min_separation));
+			   &(obj->recip_dielectric_param),
+			   &(obj->debye_length_param),
+			   &(obj->electrostatic_min_separation));
 		//fprintf(stderr,"Read in %d electrostatic params.\n",k);
 		if (k > 0) {
 			found_param += 1;
@@ -1187,12 +1187,12 @@ void model_param_read(char *prm, /* input line */
 
 		/* side chain hydrogen bond parameters */
 		k = sscanf(prm, "SchHbond=%lf,%lf,%lf,%lf,%lf,%d",
-			   &(this->sidechain_hbond_strength_s2b),
-			   &(this->sidechain_hbond_strength_b2s),
-			   &(this->sidechain_hbond_strength_s2s),
-			   &(this->sidechain_hbond_angle_cutoff),
-			   &(this->sidechain_hbond_decay_width),
-			   &(this->sidechain_hbond_min_separation));
+			   &(obj->sidechain_hbond_strength_s2b),
+			   &(obj->sidechain_hbond_strength_b2s),
+			   &(obj->sidechain_hbond_strength_s2s),
+			   &(obj->sidechain_hbond_angle_cutoff),
+			   &(obj->sidechain_hbond_decay_width),
+			   &(obj->sidechain_hbond_min_separation));
 		//fprintf(stderr,"Read in %d sidechain h-bond params.\n",k);
 		if (k > 0) {
 			found_param += 1;
@@ -1201,10 +1201,10 @@ void model_param_read(char *prm, /* input line */
 
 		/* secondary radius of gyration parameters */
 		k = sscanf(prm, "Rgyr=%lf,%lf,%lf,%lf",
-			   &(this->srgy_param),
-			   &(this->srgy_offset),
-			   &(this->hphobic_srgy_param),
-			   &(this->hphobic_srgy_offset));
+			   &(obj->srgy_param),
+			   &(obj->srgy_offset),
+			   &(obj->hphobic_srgy_param),
+			   &(obj->hphobic_srgy_offset));
 		//fprintf(stderr,"Read in %d secondary radius of gyration params.\n",k);
 		if (k > 0) {
 			found_param += 1;
@@ -1213,10 +1213,10 @@ void model_param_read(char *prm, /* input line */
 
 		/* S-S bond */
 		k = sscanf(prm, "SSbond=%lf,%lf,%lf,%lf",
-			   &(this->Sbond_strength),
-			   &(this->Sbond_distance),
-			   &(this->Sbond_cutoff),
-			   &(this->Sbond_dihedral_cutoff));
+			   &(obj->Sbond_strength),
+			   &(obj->Sbond_distance),
+			   &(obj->Sbond_cutoff),
+			   &(obj->Sbond_dihedral_cutoff));
 		if (k > 0) {
 			found_param += 1;
 			start = 7;
@@ -1226,8 +1226,8 @@ void model_param_read(char *prm, /* input line */
 		char fixed_file[256];
 		if ((k = sscanf(prm, "fixed=%255[^,]", fixed_file)) == 1) {
 			fprintf(stderr, "setting fixed amino acid list file %s\n", fixed_file);
-			this->fixed_aalist_file = realloc(this->fixed_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
-			strcpy(this->fixed_aalist_file, fixed_file);
+			obj->fixed_aalist_file = realloc(obj->fixed_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+			strcpy(obj->fixed_aalist_file, fixed_file);
 			found_param += 1;
 			start = strlen(fixed_file) + strlen("fixed=");
 		}
@@ -1237,81 +1237,81 @@ void model_param_read(char *prm, /* input line */
 		int ydir = 0;
 		int zdir = 0;
 		char constraint_file[256];
-		k = sscanf(prm, "external=%d", &(this->external_potential_type));
+		k = sscanf(prm, "external=%d", &(obj->external_potential_type));
 		if (k > 0) {
 			fprintf(stderr, "found external potential parameters %d \n", k);
 			int l;
-			if (this->external_potential_type == 1) {
+			if (obj->external_potential_type == 1) {
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf",
-					   &(this->external_potential_type), constraint_file, &(this->external_k[0]), &(this->external_r0[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vector element
 				fprintf(stderr, "found external potential parameters %d \n", l);
 				//stop("unimplemented");
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					this->external_constrained_aalist_file = realloc(this->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
-					strcpy(this->external_constrained_aalist_file, constraint_file);
+					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				}
 
-			} else if (this->external_potential_type == 2) { /* unimplemented */
+			} else if (obj->external_potential_type == 2) { /* unimplemented */
 				stop("unimplemented");
 				l = sscanf(prm + 9, "%d,%d,%lf,%lf,%d,%lf,%lf,%d,%lf,%lf",
-					   &(this->external_potential_type), &xdir, &(this->external_k[0]), &(this->external_r0[0]),
-					   &ydir, &(this->external_k[1]), &(this->external_r0[1]),
-					   &zdir, &(this->external_k[2]), &(this->external_r0[2]));
+					   &(obj->external_potential_type), &xdir, &(obj->external_k[0]), &(obj->external_r0[0]),
+					   &ydir, &(obj->external_k[1]), &(obj->external_r0[1]),
+					   &zdir, &(obj->external_k[2]), &(obj->external_r0[2]));
 				if (l > 0) {
 					/* check x direction */
 					if (xdir == -1)
-						this->external_direction[0] = EXTERNAL_NEGATIVE;
+						obj->external_direction[0] = EXTERNAL_NEGATIVE;
 					else if (xdir == 1)
-						this->external_direction[0] = EXTERNAL_POSITIVE;
+						obj->external_direction[0] = EXTERNAL_POSITIVE;
 					else if (xdir == 2)
-						this->external_direction[0] = EXTERNAL_POSNEG;
+						obj->external_direction[0] = EXTERNAL_POSNEG;
 					else if (xdir == 0)
-						this->external_direction[0] = EXTERNAL_NONE;
+						obj->external_direction[0] = EXTERNAL_NONE;
 					else
 						stop("external direction has to be one of -1(negative), 0(none), 1(positive) or 2 (positive and negative)");
 					/* check y direction */
 					if (ydir == -1)
-						this->external_direction[1] = EXTERNAL_NEGATIVE;
+						obj->external_direction[1] = EXTERNAL_NEGATIVE;
 					else if (ydir == 1)
-						this->external_direction[1] = EXTERNAL_POSITIVE;
+						obj->external_direction[1] = EXTERNAL_POSITIVE;
 					else if (ydir == 2)
-						this->external_direction[1] = EXTERNAL_POSNEG;
+						obj->external_direction[1] = EXTERNAL_POSNEG;
 					else if (ydir == 0)
-						this->external_direction[1] = EXTERNAL_NONE;
+						obj->external_direction[1] = EXTERNAL_NONE;
 					else
 						stop("external direction has to be one of -1(negative), 0(none), 1(positive) or 2 (positive and negative)");
 					/* check z direction */
 					if (zdir == -1)
-						this->external_direction[2] = EXTERNAL_NEGATIVE;
+						obj->external_direction[2] = EXTERNAL_NEGATIVE;
 					else if (zdir == 1)
-						this->external_direction[2] = EXTERNAL_POSITIVE;
+						obj->external_direction[2] = EXTERNAL_POSITIVE;
 					else if (zdir == 2)
-						this->external_direction[2] = EXTERNAL_POSNEG;
+						obj->external_direction[2] = EXTERNAL_POSNEG;
 					else if (zdir == 0)
-						this->external_direction[2] = EXTERNAL_NONE;
+						obj->external_direction[2] = EXTERNAL_NONE;
 					else
 						stop("external direction has to be one of -1(negative), 0(none), 1(positive) or 2 (positive and negative)");
 				}
-			} else if (this->external_potential_type == 3) { /* conical potential */
+			} else if (obj->external_potential_type == 3) { /* conical potential */
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf,%lf",
-					   &(this->external_potential_type), constraint_file, &(this->external_k[0]), &(this->external_r0[0]), &(this->external_ztip)); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0]), &(obj->external_ztip)); //save r0, k into 1st vector element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					this->external_constrained_aalist_file = realloc(this->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
-					strcpy(this->external_constrained_aalist_file, constraint_file);
+					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				} else {
 					stop("conical potential needs 4 parameters (constraint list file,k,r0,ztip)");
 				}
-			} else if (this->external_potential_type == 5) {
+			} else if (obj->external_potential_type == 5) {
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf",
-					   &(this->external_potential_type), constraint_file, &(this->external_k[0]), &(this->external_r0[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vector element
 				fprintf(stderr, "found external potential parameters %d \n", l);
 				//stop("unimplemented");
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
-					this->external_constrained_aalist_file = realloc(this->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
-					strcpy(this->external_constrained_aalist_file, constraint_file);
+					obj->external_constrained_aalist_file = realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
+					strcpy(obj->external_constrained_aalist_file, constraint_file);
 				}
 			} else {
 				stop("unknown external potential type, has to be 1 (cylindrical around z) or 3 (conical around z).");
@@ -1322,30 +1322,30 @@ void model_param_read(char *prm, /* input line */
 		}
 		/* external potential 2 */
 		char constraint_file2[256];
-		k = sscanf(prm, "external2=%d", &(this->external_potential_type2));
+		k = sscanf(prm, "external2=%d", &(obj->external_potential_type2));
 		if (k > 0) {
-			fprintf(stderr, "found external2 potential parameters %d\n", this->external_potential_type2);
+			fprintf(stderr, "found external2 potential parameters %d\n", obj->external_potential_type2);
 			int l;
-			if (this->external_potential_type2 == 1) {
+			if (obj->external_potential_type2 == 1) {
 				l = sscanf(prm + 10, "%d,%255[^,],%lf,%lf",
-					   &(this->external_potential_type2), constraint_file2, &(this->external_k2[0]), &(this->external_r02[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0])); //save r0, k into 1st vector element
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
-					this->external_constrained_aalist_file2 = realloc(this->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
-					strcpy(this->external_constrained_aalist_file2, constraint_file2);
+					obj->external_constrained_aalist_file2 = realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
+					strcpy(obj->external_constrained_aalist_file2, constraint_file2);
 				}
-			} else if (this->external_potential_type2 == 3) { /* conical potential */
+			} else if (obj->external_potential_type2 == 3) { /* conical potential */
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf,%lf",
-					   &(this->external_potential_type2), constraint_file2, &(this->external_k2[0]), &(this->external_r02[0]), &(this->external_ztip2)); //save r0, k into 1st vector element
+					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0]), &(obj->external_ztip2)); //save r0, k into 1st vector element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
-					this->external_constrained_aalist_file2 = realloc(this->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
-					strcpy(this->external_constrained_aalist_file2, constraint_file2);
+					obj->external_constrained_aalist_file2 = realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
+					strcpy(obj->external_constrained_aalist_file2, constraint_file2);
 				} else {
 					stop("conical potential needs 4 parameters (constraint list file,k,r0,ztip)");
 				}
-			} else if (this->external_potential_type2 == 4) {
-				l = sscanf(prm + 10, "%d,%255[^,],%lf,%lf", &(this->external_potential_type2), constraint_file2, &(this->external_k2[0]), &(this->external_r02[0]));
+			} else if (obj->external_potential_type2 == 4) {
+				l = sscanf(prm + 10, "%d,%255[^,],%lf,%lf", &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0]));
 				fprintf(stderr, "setting cyclic peptide %s \n", constraint_file2);
 			} else {
 				stop("unknown external2 potential type, has to be 1.");
@@ -1395,118 +1395,118 @@ void model_param_read(char *prm, /* input line */
 
 /* calculating vdW depths and shifts at the cutoffs for the atomic pairs,
    not to have to recalculate on the fly */
-void vdw_param_calculate(model_params *this)
+void vdw_param_calculate(model_params *obj)
 {
 	/* depths */
 
 	// quick check that nothing is negative
-	if (this->vdw_depth_ca < 0)
-		this->vdw_depth_ca = 0;
-	if (this->vdw_depth_cb < 0)
-		this->vdw_depth_cb = 0;
-	if (this->vdw_depth_c < 0)
-		this->vdw_depth_c = 0;
-	if (this->vdw_depth_n < 0)
-		this->vdw_depth_n = 0;
-	if (this->vdw_depth_o < 0)
-		this->vdw_depth_o = 0;
-	if (this->vdw_depth_s < 0)
-		this->vdw_depth_s = 0;
+	if (obj->vdw_depth_ca < 0)
+		obj->vdw_depth_ca = 0;
+	if (obj->vdw_depth_cb < 0)
+		obj->vdw_depth_cb = 0;
+	if (obj->vdw_depth_c < 0)
+		obj->vdw_depth_c = 0;
+	if (obj->vdw_depth_n < 0)
+		obj->vdw_depth_n = 0;
+	if (obj->vdw_depth_o < 0)
+		obj->vdw_depth_o = 0;
+	if (obj->vdw_depth_s < 0)
+		obj->vdw_depth_s = 0;
 
-	if (this->vdw_uniform_depth) {
-		this->vdw_depth_ca_sqrt = this->vdw_depth_cb_sqrt =
-			this->vdw_depth_c_sqrt =
-				this->vdw_depth_n_sqrt =
-					this->vdw_depth_o_sqrt =
-						this->vdw_depth_s_sqrt = sqrt(this->vdw_depth_ca);
-		this->vdw_depth_ca_ca				       = this->vdw_depth_cb_cb =
-			this->vdw_depth_c_c =
-				this->vdw_depth_n_n =
-					this->vdw_depth_o_o =
-						this->vdw_depth_ca_cb =
-							this->vdw_depth_ca_c =
-								this->vdw_depth_ca_n =
-									this->vdw_depth_ca_o =
+	if (obj->vdw_uniform_depth) {
+		obj->vdw_depth_ca_sqrt = obj->vdw_depth_cb_sqrt =
+			obj->vdw_depth_c_sqrt =
+				obj->vdw_depth_n_sqrt =
+					obj->vdw_depth_o_sqrt =
+						obj->vdw_depth_s_sqrt = sqrt(obj->vdw_depth_ca);
+		obj->vdw_depth_ca_ca				       = obj->vdw_depth_cb_cb =
+			obj->vdw_depth_c_c =
+				obj->vdw_depth_n_n =
+					obj->vdw_depth_o_o =
+						obj->vdw_depth_ca_cb =
+							obj->vdw_depth_ca_c =
+								obj->vdw_depth_ca_n =
+									obj->vdw_depth_ca_o =
 
-										this->vdw_depth_cb_c =
-											this->vdw_depth_cb_n =
-												this->vdw_depth_cb_o =
+										obj->vdw_depth_cb_c =
+											obj->vdw_depth_cb_n =
+												obj->vdw_depth_cb_o =
 
-													this->vdw_depth_c_n =
-														this->vdw_depth_c_o =
+													obj->vdw_depth_c_n =
+														obj->vdw_depth_c_o =
 
-															this->vdw_depth_n_o = this->vdw_depth_ca;
+															obj->vdw_depth_n_o = obj->vdw_depth_ca;
 		/* shifts */
 
-		double shift	= pow(1 / this->rel_vdw_cutoff, 12) - 2 * pow(1 / this->rel_vdw_cutoff, 6);
-		this->vdw_shift = shift;
+		double shift	= pow(1 / obj->rel_vdw_cutoff, 12) - 2 * pow(1 / obj->rel_vdw_cutoff, 6);
+		obj->vdw_shift = shift;
 
-		this->vdw_Eshift_ca_ca = this->vdw_Eshift_cb_cb =
-			this->vdw_Eshift_c_c =
-				this->vdw_Eshift_n_n =
-					this->vdw_Eshift_o_o =
-						this->vdw_Eshift_ca_cb =
-							this->vdw_Eshift_ca_c =
-								this->vdw_Eshift_ca_n =
-									this->vdw_Eshift_ca_o =
-										this->vdw_Eshift_cb_c =
-											this->vdw_Eshift_cb_n =
-												this->vdw_Eshift_cb_o =
-													this->vdw_Eshift_c_n =
-														this->vdw_Eshift_c_o =
-															this->vdw_Eshift_n_o = this->vdw_depth_ca_ca * shift;
+		obj->vdw_Eshift_ca_ca = obj->vdw_Eshift_cb_cb =
+			obj->vdw_Eshift_c_c =
+				obj->vdw_Eshift_n_n =
+					obj->vdw_Eshift_o_o =
+						obj->vdw_Eshift_ca_cb =
+							obj->vdw_Eshift_ca_c =
+								obj->vdw_Eshift_ca_n =
+									obj->vdw_Eshift_ca_o =
+										obj->vdw_Eshift_cb_c =
+											obj->vdw_Eshift_cb_n =
+												obj->vdw_Eshift_cb_o =
+													obj->vdw_Eshift_c_n =
+														obj->vdw_Eshift_c_o =
+															obj->vdw_Eshift_n_o = obj->vdw_depth_ca_ca * shift;
 	} else {
-		this->vdw_depth_ca_sqrt = sqrt(this->vdw_depth_ca);
-		this->vdw_depth_cb_sqrt = sqrt(this->vdw_depth_cb);
-		this->vdw_depth_c_sqrt	= sqrt(this->vdw_depth_c);
-		this->vdw_depth_n_sqrt	= sqrt(this->vdw_depth_n);
-		this->vdw_depth_o_sqrt	= sqrt(this->vdw_depth_o);
-		this->vdw_depth_s_sqrt	= sqrt(this->vdw_depth_s);
+		obj->vdw_depth_ca_sqrt = sqrt(obj->vdw_depth_ca);
+		obj->vdw_depth_cb_sqrt = sqrt(obj->vdw_depth_cb);
+		obj->vdw_depth_c_sqrt	= sqrt(obj->vdw_depth_c);
+		obj->vdw_depth_n_sqrt	= sqrt(obj->vdw_depth_n);
+		obj->vdw_depth_o_sqrt	= sqrt(obj->vdw_depth_o);
+		obj->vdw_depth_s_sqrt	= sqrt(obj->vdw_depth_s);
 
-		this->vdw_depth_ca_ca = this->vdw_depth_ca;
-		this->vdw_depth_cb_cb = this->vdw_depth_cb;
-		this->vdw_depth_c_c   = this->vdw_depth_c;
-		this->vdw_depth_n_n   = this->vdw_depth_n;
-		this->vdw_depth_o_o   = this->vdw_depth_o;
+		obj->vdw_depth_ca_ca = obj->vdw_depth_ca;
+		obj->vdw_depth_cb_cb = obj->vdw_depth_cb;
+		obj->vdw_depth_c_c   = obj->vdw_depth_c;
+		obj->vdw_depth_n_n   = obj->vdw_depth_n;
+		obj->vdw_depth_o_o   = obj->vdw_depth_o;
 
-		this->vdw_depth_ca_cb = sqrt(this->vdw_depth_ca * this->vdw_depth_cb);
-		this->vdw_depth_ca_c  = sqrt(this->vdw_depth_ca * this->vdw_depth_c);
-		this->vdw_depth_ca_n  = sqrt(this->vdw_depth_ca * this->vdw_depth_n);
-		this->vdw_depth_ca_o  = sqrt(this->vdw_depth_ca * this->vdw_depth_o);
+		obj->vdw_depth_ca_cb = sqrt(obj->vdw_depth_ca * obj->vdw_depth_cb);
+		obj->vdw_depth_ca_c  = sqrt(obj->vdw_depth_ca * obj->vdw_depth_c);
+		obj->vdw_depth_ca_n  = sqrt(obj->vdw_depth_ca * obj->vdw_depth_n);
+		obj->vdw_depth_ca_o  = sqrt(obj->vdw_depth_ca * obj->vdw_depth_o);
 
-		this->vdw_depth_cb_c = sqrt(this->vdw_depth_cb * this->vdw_depth_c);
-		this->vdw_depth_cb_n = sqrt(this->vdw_depth_cb * this->vdw_depth_n);
-		this->vdw_depth_cb_o = sqrt(this->vdw_depth_cb * this->vdw_depth_o);
+		obj->vdw_depth_cb_c = sqrt(obj->vdw_depth_cb * obj->vdw_depth_c);
+		obj->vdw_depth_cb_n = sqrt(obj->vdw_depth_cb * obj->vdw_depth_n);
+		obj->vdw_depth_cb_o = sqrt(obj->vdw_depth_cb * obj->vdw_depth_o);
 
-		this->vdw_depth_c_n = sqrt(this->vdw_depth_c * this->vdw_depth_n);
-		this->vdw_depth_c_o = sqrt(this->vdw_depth_c * this->vdw_depth_o);
+		obj->vdw_depth_c_n = sqrt(obj->vdw_depth_c * obj->vdw_depth_n);
+		obj->vdw_depth_c_o = sqrt(obj->vdw_depth_c * obj->vdw_depth_o);
 
-		this->vdw_depth_n_o = sqrt(this->vdw_depth_n * this->vdw_depth_o);
+		obj->vdw_depth_n_o = sqrt(obj->vdw_depth_n * obj->vdw_depth_o);
 
 		/* shifts */
 
-		double shift	= pow(1 / this->rel_vdw_cutoff, 12) - 2 * pow(1 / this->rel_vdw_cutoff, 6);
-		this->vdw_shift = shift;
+		double shift	= pow(1 / obj->rel_vdw_cutoff, 12) - 2 * pow(1 / obj->rel_vdw_cutoff, 6);
+		obj->vdw_shift = shift;
 
-		this->vdw_Eshift_ca_ca = this->vdw_depth_ca_ca * shift;
-		this->vdw_Eshift_cb_cb = this->vdw_depth_cb_cb * shift;
-		this->vdw_Eshift_c_c   = this->vdw_depth_c_c * shift;
-		this->vdw_Eshift_n_n   = this->vdw_depth_n_n * shift;
-		this->vdw_Eshift_o_o   = this->vdw_depth_o_o * shift;
+		obj->vdw_Eshift_ca_ca = obj->vdw_depth_ca_ca * shift;
+		obj->vdw_Eshift_cb_cb = obj->vdw_depth_cb_cb * shift;
+		obj->vdw_Eshift_c_c   = obj->vdw_depth_c_c * shift;
+		obj->vdw_Eshift_n_n   = obj->vdw_depth_n_n * shift;
+		obj->vdw_Eshift_o_o   = obj->vdw_depth_o_o * shift;
 
-		this->vdw_Eshift_ca_cb = this->vdw_depth_ca_cb * shift;
-		this->vdw_Eshift_ca_c  = this->vdw_depth_ca_c * shift;
-		this->vdw_Eshift_ca_n  = this->vdw_depth_ca_n * shift;
-		this->vdw_Eshift_ca_o  = this->vdw_depth_ca_o * shift;
+		obj->vdw_Eshift_ca_cb = obj->vdw_depth_ca_cb * shift;
+		obj->vdw_Eshift_ca_c  = obj->vdw_depth_ca_c * shift;
+		obj->vdw_Eshift_ca_n  = obj->vdw_depth_ca_n * shift;
+		obj->vdw_Eshift_ca_o  = obj->vdw_depth_ca_o * shift;
 
-		this->vdw_Eshift_cb_c = this->vdw_depth_cb_c * shift;
-		this->vdw_Eshift_cb_n = this->vdw_depth_cb_n * shift;
-		this->vdw_Eshift_cb_o = this->vdw_depth_cb_o * shift;
+		obj->vdw_Eshift_cb_c = obj->vdw_depth_cb_c * shift;
+		obj->vdw_Eshift_cb_n = obj->vdw_depth_cb_n * shift;
+		obj->vdw_Eshift_cb_o = obj->vdw_depth_cb_o * shift;
 
-		this->vdw_Eshift_c_n = this->vdw_depth_c_n * shift;
-		this->vdw_Eshift_c_o = this->vdw_depth_c_o * shift;
+		obj->vdw_Eshift_c_n = obj->vdw_depth_c_n * shift;
+		obj->vdw_Eshift_c_o = obj->vdw_depth_c_o * shift;
 
-		this->vdw_Eshift_n_o = this->vdw_depth_n_o * shift;
+		obj->vdw_Eshift_n_o = obj->vdw_depth_n_o * shift;
 	}
 }
 
@@ -1558,75 +1558,75 @@ void print_vdw_cutoff_distances(model_params *mod_params, FILE *outfile)
 }
 
 /* print model parameters */
-void model_param_print(model_params this, FILE *outfile)
+void model_param_print(model_params obj, FILE *outfile)
 {
 	fprintf(outfile, "================MODEL=PARAMETERS===================\n");
 	/* gamma atoms */
-	fprintf(outfile, "use gamma atoms?(no:%d,LINUS:%d,correct:%d,LINUS+correct_KMQR:%d) %d\n", NO_GAMMA, LINUS_GAMMA, CORRECT_GAMMA, CORRECT_KMQR_GAMMA, this.use_gamma_atoms);
-	fprintf(outfile, "use original sidechain dihedrals when reading (1), or pick a random one(0)? %d\n", this.use_original_gamma_atoms);
-	fprintf(outfile, "adjust to 3 states when reading in? %d\n", this.use_3_states);
-	fprintf(outfile, "fix the side chain dihedral angles in the mc? %d\n", this.fix_chi_angles);
-	fprintf(outfile, "fix CA atoms in the mc (only pivot peptide bonds)? %d\n", this.fix_CA_atoms);
+	fprintf(outfile, "use gamma atoms?(no:%d,LINUS:%d,correct:%d,LINUS+correct_KMQR:%d) %d\n", NO_GAMMA, LINUS_GAMMA, CORRECT_GAMMA, CORRECT_KMQR_GAMMA, obj.use_gamma_atoms);
+	fprintf(outfile, "use original sidechain dihedrals when reading (1), or pick a random one(0)? %d\n", obj.use_original_gamma_atoms);
+	fprintf(outfile, "adjust to 3 states when reading in? %d\n", obj.use_3_states);
+	fprintf(outfile, "fix the side chain dihedral angles in the mc? %d\n", obj.fix_chi_angles);
+	fprintf(outfile, "fix CA atoms in the mc (only pivot peptide bonds)? %d\n", obj.fix_CA_atoms);
 	/* atomic radii */
 	fprintf(outfile, "VDW RADII\n");
-	fprintf(outfile, "r(CA_) %g\n", this.rca);
-	fprintf(outfile, "r(CB_) %g\n", this.rcb);
-	fprintf(outfile, "r(C__) %g\n", this.rc);
-	fprintf(outfile, "r(O__) %g\n", this.ro);
-	fprintf(outfile, "r(N__) %g\n", this.rn);
-	fprintf(outfile, "r(S__) %g\n", this.rs);
-	fprintf(outfile, "rel. cutoff %g\n", this.rel_vdw_cutoff);
-	fprintf(outfile, "uniform depth? %d\n", this.vdw_uniform_depth);
-	fprintf(outfile, "eps(CA_) %g\n", this.vdw_depth_ca);
-	fprintf(outfile, "eps(CB_) %g\n", this.vdw_depth_cb);
-	fprintf(outfile, "eps(C__) %g\n", this.vdw_depth_c);
-	fprintf(outfile, "eps(N__) %g\n", this.vdw_depth_n);
-	fprintf(outfile, "eps(O__) %g\n", this.vdw_depth_o);
-	fprintf(outfile, "eps(S__) %g\n", this.vdw_depth_s);
-	fprintf(outfile, "vdW potential model (%d: hard cutoff, %d: LJ) %d\n", HARD_CUTOFF_VDW_POTENTIAL, LJ_VDW_POTENTIAL, this.vdw_potential);
-	fprintf(outfile, "Use hard cutoff part of LJ for neighbouring amino acid pairs? (0:no, 1:yes) %d\n", this.vdw_lj_neighbour_hard);
-	fprintf(outfile, "Use hard cutoff part of LJ for H-bonded amino acid pairs (and their neighbours)? (0:no, 1:yes) %d\n", this.vdw_lj_hbonded_hard);
-	fprintf(outfile, "Use and extended vdW cutoff? (0:no,1:yes): %d\n", this.vdw_use_extended_cutoff);
-	fprintf(outfile, "vdW function pointer allocated? (0:no,1:yes) %d", (this.vdw_function != NULL));
-	fprintf(outfile, "vdW clash energy at hard cutoff %g", this.vdw_clash_energy_at_hard_cutoff);
-	fprintf(outfile, "extended vdW cutoff value %g\n", this.vdw_extended_cutoff);
-	print_vdw_cutoff_distances(&this, outfile);
+	fprintf(outfile, "r(CA_) %g\n", obj.rca);
+	fprintf(outfile, "r(CB_) %g\n", obj.rcb);
+	fprintf(outfile, "r(C__) %g\n", obj.rc);
+	fprintf(outfile, "r(O__) %g\n", obj.ro);
+	fprintf(outfile, "r(N__) %g\n", obj.rn);
+	fprintf(outfile, "r(S__) %g\n", obj.rs);
+	fprintf(outfile, "rel. cutoff %g\n", obj.rel_vdw_cutoff);
+	fprintf(outfile, "uniform depth? %d\n", obj.vdw_uniform_depth);
+	fprintf(outfile, "eps(CA_) %g\n", obj.vdw_depth_ca);
+	fprintf(outfile, "eps(CB_) %g\n", obj.vdw_depth_cb);
+	fprintf(outfile, "eps(C__) %g\n", obj.vdw_depth_c);
+	fprintf(outfile, "eps(N__) %g\n", obj.vdw_depth_n);
+	fprintf(outfile, "eps(O__) %g\n", obj.vdw_depth_o);
+	fprintf(outfile, "eps(S__) %g\n", obj.vdw_depth_s);
+	fprintf(outfile, "vdW potential model (%d: hard cutoff, %d: LJ) %d\n", HARD_CUTOFF_VDW_POTENTIAL, LJ_VDW_POTENTIAL, obj.vdw_potential);
+	fprintf(outfile, "Use hard cutoff part of LJ for neighbouring amino acid pairs? (0:no, 1:yes) %d\n", obj.vdw_lj_neighbour_hard);
+	fprintf(outfile, "Use hard cutoff part of LJ for H-bonded amino acid pairs (and their neighbours)? (0:no, 1:yes) %d\n", obj.vdw_lj_hbonded_hard);
+	fprintf(outfile, "Use and extended vdW cutoff? (0:no,1:yes): %d\n", obj.vdw_use_extended_cutoff);
+	fprintf(outfile, "vdW function pointer allocated? (0:no,1:yes) %d", (obj.vdw_function != NULL));
+	fprintf(outfile, "vdW clash energy at hard cutoff %g", obj.vdw_clash_energy_at_hard_cutoff);
+	fprintf(outfile, "extended vdW cutoff value %g\n", obj.vdw_extended_cutoff);
+	print_vdw_cutoff_distances(&obj, outfile);
 	/* stress */
 	fprintf(outfile, "STRESS\n");
-	fprintf(outfile, "stress_k %g\n", this.stress_k);
-	fprintf(outfile, "stress_angle %g\n", this.stress_angle);
+	fprintf(outfile, "stress_k %g\n", obj.stress_k);
+	fprintf(outfile, "stress_angle %g\n", obj.stress_angle);
 
 	/* hydrogen bond */
 	fprintf(outfile, "H-BOND\n");
-	fprintf(outfile, "OH cutoff square %g\n", this.hboh2);
-	fprintf(outfile, "OHN angle cutoff %g\n", this.hbohn);
-	fprintf(outfile, "COH angle cutoff %g\n", this.hbcoh);
+	fprintf(outfile, "OH cutoff square %g\n", obj.hboh2);
+	fprintf(outfile, "OHN angle cutoff %g\n", obj.hbohn);
+	fprintf(outfile, "COH angle cutoff %g\n", obj.hbcoh);
 	//fprintf(outfile,"OH cutoff decay width %g\n",this.hboh_decay_width);
 	//fprintf(outfile,"OHN angle decay width %g\n",this.hbohn_decay_width);
 	//fprintf(outfile,"COH angle decay width %g\n",this.hbcoh_decay_width);
-	fprintf(outfile, "strength %g\n", this.hbs);
+	fprintf(outfile, "strength %g\n", obj.hbs);
 	/* contact parameters */
 	fprintf(outfile, "CONTACT\n");
-	fprintf(outfile, "cutoff square %g\n", this.touch2);
-	fprintf(outfile, "part %g\n", this.part);
-	fprintf(outfile, "split %g\n", this.split);
-	fprintf(outfile, "sts %g\n", this.sts);
+	fprintf(outfile, "cutoff square %g\n", obj.touch2);
+	fprintf(outfile, "part %g\n", obj.part);
+	fprintf(outfile, "split %g\n", obj.split);
+	fprintf(outfile, "sts %g\n", obj.sts);
 	/* biasing force constants */
 	fprintf(outfile, "BIAS\n");
-	fprintf(outfile, "contact map file %s\n", this.contact_map_file);
-	fprintf(outfile, "eta_beta %g\n", this.bias_eta_beta);
-	fprintf(outfile, "eta_alpha %g\n", this.bias_eta_alpha);
-	fprintf(outfile, "kappa_alpha_3 %g\n", this.bias_kappa_alpha_3);
-	fprintf(outfile, "kappa_alpha_4 %g\n", this.bias_kappa_alpha_4);
-	fprintf(outfile, "kappa_beta %g\n", this.bias_kappa_beta);
-	fprintf(outfile, "CA(0) or CB(1) %g\n", this.prt);
-	fprintf(outfile, "r0_a %g\n", this.bias_r_alpha);
-	fprintf(outfile, "r0_b %g\n", this.bias_r_beta);
+	fprintf(outfile, "contact map file %s\n", obj.contact_map_file);
+	fprintf(outfile, "eta_beta %g\n", obj.bias_eta_beta);
+	fprintf(outfile, "eta_alpha %g\n", obj.bias_eta_alpha);
+	fprintf(outfile, "kappa_alpha_3 %g\n", obj.bias_kappa_alpha_3);
+	fprintf(outfile, "kappa_alpha_4 %g\n", obj.bias_kappa_alpha_4);
+	fprintf(outfile, "kappa_beta %g\n", obj.bias_kappa_beta);
+	fprintf(outfile, "CA(0) or CB(1) %g\n", obj.prt);
+	fprintf(outfile, "r0_a %g\n", obj.bias_r_alpha);
+	fprintf(outfile, "r0_b %g\n", obj.bias_r_beta);
 	/* hydrophobicity */
 	fprintf(outfile, "HYDROPHOBICITY\n");
-	fprintf(outfile, "k_h %g\n", this.kauzmann_param);
-	fprintf(outfile, "delta_decay %g\n", this.hydrophobic_cutoff_range);
-	fprintf(outfile, "from i,i+%d\n", this.hydrophobic_min_separation);
+	fprintf(outfile, "k_h %g\n", obj.kauzmann_param);
+	fprintf(outfile, "delta_decay %g\n", obj.hydrophobic_cutoff_range);
+	fprintf(outfile, "from i,i+%d\n", obj.hydrophobic_min_separation);
 	//fprintf(outfile,"hydrophobic_min_cutoff (if 1/dist) %g\n",this.hydrophobic_min_cutoff);
 	//fprintf(outfile,"hydrophobic_max_cutoff (if 1/dist) %g\n",this.hydrophobic_max_cutoff);
 	//fprintf(outfile,"hydrophobic_max_Eshift (if 1/dist) %g\n",this.hydrophobic_max_Eshift);
@@ -1634,145 +1634,145 @@ void model_param_print(model_params this, FILE *outfile)
 	//fprintf(outfile,"hydrophobic_half_delta (if spline) %g\n",this.hydrophobic_half_delta);
 	/* electrostatics */
 	fprintf(outfile, "ELECTROSTATICS\n");
-	fprintf(outfile, "permittivity %g\n", this.recip_dielectric_param);
-	fprintf(outfile, "Debye length %g\n", this.debye_length_param);
-	fprintf(outfile, "from i,i+%d\n", this.electrostatic_min_separation);
+	fprintf(outfile, "permittivity %g\n", obj.recip_dielectric_param);
+	fprintf(outfile, "Debye length %g\n", obj.debye_length_param);
+	fprintf(outfile, "from i,i+%d\n", obj.electrostatic_min_separation);
 	/* side chain hydrogen bond parameters */
 	fprintf(outfile, "SIDE CHAIN H-BOND\n");
-	fprintf(outfile, "H_s2b %g\n", this.sidechain_hbond_strength_s2b);
-	fprintf(outfile, "H_b2s %g\n", this.sidechain_hbond_strength_b2s);
-	fprintf(outfile, "H_s2s %g\n", this.sidechain_hbond_strength_s2s);
-	fprintf(outfile, "cutoff %g\n", this.sidechain_hbond_cutoff);
-	fprintf(outfile, "cos(angle cutoff) %g\n", this.sidechain_hbond_angle_cutoff);
-	fprintf(outfile, "delta_decay %g\n", this.sidechain_hbond_decay_width);
-	fprintf(outfile, "from i,i+%d\n", this.sidechain_hbond_min_separation);
+	fprintf(outfile, "H_s2b %g\n", obj.sidechain_hbond_strength_s2b);
+	fprintf(outfile, "H_b2s %g\n", obj.sidechain_hbond_strength_b2s);
+	fprintf(outfile, "H_s2s %g\n", obj.sidechain_hbond_strength_s2s);
+	fprintf(outfile, "cutoff %g\n", obj.sidechain_hbond_cutoff);
+	fprintf(outfile, "cos(angle cutoff) %g\n", obj.sidechain_hbond_angle_cutoff);
+	fprintf(outfile, "delta_decay %g\n", obj.sidechain_hbond_decay_width);
+	fprintf(outfile, "from i,i+%d\n", obj.sidechain_hbond_min_separation);
 	/* secondary radius of gyration */
-	fprintf(outfile, "srgy_param %g\n", this.srgy_param);
-	fprintf(outfile, "srgy_offset %g\n", this.srgy_offset);
-	fprintf(outfile, "hphobic_srgy_param %g\n", this.hphobic_srgy_param);
-	fprintf(outfile, "hphobic_srgy_offset %g\n", this.hphobic_srgy_offset);
+	fprintf(outfile, "srgy_param %g\n", obj.srgy_param);
+	fprintf(outfile, "srgy_offset %g\n", obj.srgy_offset);
+	fprintf(outfile, "hphobic_srgy_param %g\n", obj.hphobic_srgy_param);
+	fprintf(outfile, "hphobic_srgy_offset %g\n", obj.hphobic_srgy_offset);
 	/* SS bond */
-	fprintf(outfile, "S-bond strength %g\n", this.Sbond_strength);
-	fprintf(outfile, "S-bond distance %g\n", this.Sbond_distance);
-	fprintf(outfile, "S-bond cutoff %g\n", this.Sbond_cutoff);
-	fprintf(outfile, "S-bond dihedral cutoff %g\n", this.Sbond_dihedral_cutoff);
+	fprintf(outfile, "S-bond strength %g\n", obj.Sbond_strength);
+	fprintf(outfile, "S-bond distance %g\n", obj.Sbond_distance);
+	fprintf(outfile, "S-bond cutoff %g\n", obj.Sbond_cutoff);
+	fprintf(outfile, "S-bond dihedral cutoff %g\n", obj.Sbond_dihedral_cutoff);
 	fprintf(outfile, "C-S-S angle hard coded\n");
 	fprintf(outfile, "FIXED AMINO ACIDS\n");
-	fprintf(outfile, "fixed amino acid list file: %s\n", this.fixed_aalist_file);
+	fprintf(outfile, "fixed amino acid list file: %s\n", obj.fixed_aalist_file);
 	fprintf(outfile, "EXTERNAL CONSTRAINTS\n");
-	fprintf(outfile, "constrained amino acid list file: %s\n", this.external_constrained_aalist_file);
-	fprintf(outfile, "external type: %d\n", this.external_potential_type);
-	fprintf(outfile, "external_k[0]: %g\n", this.external_k[0]);
-	fprintf(outfile, "external_r0[0]: %g\n", this.external_r0[0]);
-	if (this.external_potential_type == 3)
-		fprintf(outfile, "external_ztip: %g\n", this.external_ztip);
-	fprintf(outfile, "constrained amino acid list file(2): %s\n", this.external_constrained_aalist_file2);
-	fprintf(outfile, "external type(2): %d\n", this.external_potential_type2);
-	fprintf(outfile, "external_k[0](2): %g\n", this.external_k2[0]);
-	fprintf(outfile, "external_r0[0](2): %g\n", this.external_r02[0]);
-	if (this.external_potential_type2 == 3)
-		fprintf(outfile, "external_ztip(2): %g\n", this.external_ztip2);
+	fprintf(outfile, "constrained amino acid list file: %s\n", obj.external_constrained_aalist_file);
+	fprintf(outfile, "external type: %d\n", obj.external_potential_type);
+	fprintf(outfile, "external_k[0]: %g\n", obj.external_k[0]);
+	fprintf(outfile, "external_r0[0]: %g\n", obj.external_r0[0]);
+	if (obj.external_potential_type == 3)
+		fprintf(outfile, "external_ztip: %g\n", obj.external_ztip);
+	fprintf(outfile, "constrained amino acid list file(2): %s\n", obj.external_constrained_aalist_file2);
+	fprintf(outfile, "external type(2): %d\n", obj.external_potential_type2);
+	fprintf(outfile, "external_k[0](2): %g\n", obj.external_k2[0]);
+	fprintf(outfile, "external_r0[0](2): %g\n", obj.external_r02[0]);
+	if (obj.external_potential_type2 == 3)
+		fprintf(outfile, "external_ztip(2): %g\n", obj.external_ztip2);
 	fprintf(outfile, "============END=MODEL=PARAMETERS===================\n");
 }
 
-void flex_param_print(FLEX_params this, FILE *outfile)
+void flex_param_print(FLEX_params obj, FILE *outfile)
 {
 	fprintf(outfile, "================FLEX=PARAMETERS===================\n");
-	fprintf(outfile, "Number of processors: %d\n", this.number_of_processors);
-	if (this.number_of_processors == 0)
+	fprintf(outfile, "Number of processors: %d\n", obj.number_of_processors);
+	if (obj.number_of_processors == 0)
 		return;
-	fprintf(outfile, "Modes: %d to %d\n", this.fromnode, this.tonode);
-	fprintf(outfile, "Hbond strength for FLEX: %lf\n", this.hstrength_cutoff);
-	if (this.only_bias_hbonds == 1.0) {
+	fprintf(outfile, "Modes: %d to %d\n", obj.fromnode, obj.tonode);
+	fprintf(outfile, "Hbond strength for FLEX: %lf\n", obj.hstrength_cutoff);
+	if (obj.only_bias_hbonds == 1.0) {
 		fprintf(outfile, "Using Only Bias H-bonds\n");
 	} else {
 		fprintf(outfile, "Using All H-bonds\n");
 	}
-	fprintf(outfile, "Max Totconf: %d Step: %lf\n", this.totalconf, this.step);
-	fprintf(outfile, "Output path: %s FLEX dir: %s\n", this.output_path, this.flex_dir);
-	fprintf(outfile, "Acceptance Rate Aim %lf\n", this.acceptance_rate_aim);
-	fprintf(outfile, "FLEX command: %s\n", this.flex_cmd);
+	fprintf(outfile, "Max Totconf: %d Step: %lf\n", obj.totalconf, obj.step);
+	fprintf(outfile, "Output path: %s FLEX dir: %s\n", obj.output_path, obj.flex_dir);
+	fprintf(outfile, "Acceptance Rate Aim %lf\n", obj.acceptance_rate_aim);
+	fprintf(outfile, "FLEX command: %s\n", obj.flex_cmd);
 	fprintf(outfile, "============END=FLEX=PARAMETERS===================\n");
 }
 
 /* print simulation parameters (including model_parameters) */
-void param_print(simulation_params this, FILE *outfile)
+void param_print(simulation_params obj, FILE *outfile)
 {
 	fprintf(outfile, "==============SIMULATION=PARAMETERS================\n");
 	/* general simulation */
 	fprintf(outfile, "--GENERAL--\n");
-	fprintf(outfile, "infile_name %s\n", this.infile_name);
-	fprintf(outfile, "outfile_name %s\n", this.outfile_name);
-	fprintf(outfile, "pace %d\n", this.pace);
-	fprintf(outfile, "stretch %d\n", this.stretch);
-	fprintf(outfile, "test mask %x\n", this.tmask);
-	fprintf(outfile, "random seed %d\n", this.seed);
-	fprintf(outfile, "parameters %s\n", this.prm);
-	fprintf(outfile, "acceptance ratio %g\n", this.acceptance_rate);
-	fprintf(outfile, "amplitude %g\n", this.amplitude);
-	fprintf(outfile, "keep_amplitude_fixed %d\n", this.keep_amplitude_fixed);
-	fprintf(outfile, "acceptance %g\n", this.acceptance);
-	fprintf(outfile, "accept_counter %d\n", this.accept_counter);
-	fprintf(outfile, "reject_counter %d\n", this.reject_counter);
-	fprintf(outfile, "acceptance_rate_tolerance %g\n", this.acceptance_rate_tolerance);
-	fprintf(outfile, "amplitude_changing_factor %g\n", this.amplitude_changing_factor);
-	if (this.MC_lookup_table != NULL && this.MC_lookup_table_n != NULL && this.Nchains > 0) {
+	fprintf(outfile, "infile_name %s\n", obj.infile_name);
+	fprintf(outfile, "outfile_name %s\n", obj.outfile_name);
+	fprintf(outfile, "pace %d\n", obj.pace);
+	fprintf(outfile, "stretch %d\n", obj.stretch);
+	fprintf(outfile, "test mask %x\n", obj.tmask);
+	fprintf(outfile, "random seed %d\n", obj.seed);
+	fprintf(outfile, "parameters %s\n", obj.prm);
+	fprintf(outfile, "acceptance ratio %g\n", obj.acceptance_rate);
+	fprintf(outfile, "amplitude %g\n", obj.amplitude);
+	fprintf(outfile, "keep_amplitude_fixed %d\n", obj.keep_amplitude_fixed);
+	fprintf(outfile, "acceptance %g\n", obj.acceptance);
+	fprintf(outfile, "accept_counter %d\n", obj.accept_counter);
+	fprintf(outfile, "reject_counter %d\n", obj.reject_counter);
+	fprintf(outfile, "acceptance_rate_tolerance %g\n", obj.acceptance_rate_tolerance);
+	fprintf(outfile, "amplitude_changing_factor %g\n", obj.amplitude_changing_factor);
+	if (obj.MC_lookup_table != NULL && obj.MC_lookup_table_n != NULL && obj.Nchains > 0) {
 		for (int i = 0; i < 4; i++) {
-			for (int j = 0; j < (this.NAA - 1 + this.Nchains); j++) {
-				fprintf(outfile, "%d ", this.MC_lookup_table[i * (this.NAA + this.Nchains) + j]);
+			for (int j = 0; j < (obj.NAA - 1 + obj.Nchains); j++) {
+				fprintf(outfile, "%d ", obj.MC_lookup_table[i * (obj.NAA + obj.Nchains) + j]);
 			}
-			fprintf(outfile, " (%d valid elements)\n", this.MC_lookup_table_n[i]);
+			fprintf(outfile, " (%d valid elements)\n", obj.MC_lookup_table_n[i]);
 		}
 	}
 	/* peptide or multi-chain protein */
 	fprintf(outfile, "--PEPTIDE--\n");
-	fprintf(outfile, "number of chains: %d\n", this.Nchains);
-	if (this.seq == NULL || this.sequence == NULL) {
-		fprintf(outfile, "amino acid sequence %s\n", this.seq);
-		fprintf(outfile, "amino acid sequence %s\n", this.sequence);
+	fprintf(outfile, "number of chains: %d\n", obj.Nchains);
+	if (obj.seq == NULL || obj.sequence == NULL) {
+		fprintf(outfile, "amino acid sequence %s\n", obj.seq);
+		fprintf(outfile, "amino acid sequence %s\n", obj.sequence);
 	} else {
-		if (strlen(this.seq) == strlen(this.sequence)) { // 1 chain
-			fprintf(outfile, "amino acid sequence %s\n", this.seq);
+		if (strlen(obj.seq) == strlen(obj.sequence)) { // 1 chain
+			fprintf(outfile, "amino acid sequence %s\n", obj.seq);
 		} else {
-			fprintf(outfile, "amino acid sequence %s\n", this.sequence);
-			fprintf(outfile, "number of chains: %d\n", (int)strlen(this.sequence) - (int)strlen(this.seq));
+			fprintf(outfile, "amino acid sequence %s\n", obj.sequence);
+			fprintf(outfile, "number of chains: %d\n", (int)strlen(obj.sequence) - (int)strlen(obj.seq));
 		}
 	}
-	fprintf(outfile, "number of amino acids %d\n", this.NAA);
+	fprintf(outfile, "number of amino acids %d\n", obj.NAA);
 	/* thermodynamic beta */
 	fprintf(outfile, "--TEMPERATURE--\n");
-	fprintf(outfile, "thermobeta %g\n", this.thermobeta);
-	fprintf(outfile, "lowtemp %d\n", this.lowtemp);
-	fprintf(outfile, "beta1 %g\n", this.beta1);
-	fprintf(outfile, "beta2 %g\n", this.beta2);
-	fprintf(outfile, "bstp %g\n", this.bstp);
-	fprintf(outfile, "intrvl %d\n", this.intrvl);
-	fprintf(outfile, "nswap_per_try %d\n", this.nswap_per_try);
+	fprintf(outfile, "thermobeta %g\n", obj.thermobeta);
+	fprintf(outfile, "lowtemp %d\n", obj.lowtemp);
+	fprintf(outfile, "beta1 %g\n", obj.beta1);
+	fprintf(outfile, "beta2 %g\n", obj.beta2);
+	fprintf(outfile, "bstp %g\n", obj.bstp);
+	fprintf(outfile, "intrvl %d\n", obj.intrvl);
+	fprintf(outfile, "nswap_per_try %d\n", obj.nswap_per_try);
 	/* nested sampling */
 	fprintf(outfile, "--NESTED SAMPLING--\n");
-	fprintf(outfile, "do nested sampling? %d\n", this.NS);
-	fprintf(outfile, "NS iter %d\n", this.iter);
-	fprintf(outfile, "NS iter_start %d\n", this.iter_start);
-	fprintf(outfile, "NS iter_max %d\n", this.iter_max);
-	fprintf(outfile, "NS logLstar %g\n", this.logLstar);
-	fprintf(outfile, "NS logZ %g\n", this.logZ);
-	fprintf(outfile, "NS logfactor %g\n", this.logfactor);
-	fprintf(outfile, "NS alpha %g\n", this.alpha);
-	fprintf(outfile, "NS logX %g\n", this.logX);
-	fprintf(outfile, "NS logX_start %g\n", this.logX_start);
-	fprintf(outfile, "NS Delta_logX %g\n", this.Delta_logX);
-	fprintf(outfile, "NS log_DeltaX %g\n", this.log_DeltaX);
-	fprintf(outfile, "NS H %g\n", this.H);
-	fprintf(outfile, "NS N %d\n", this.N);
+	fprintf(outfile, "do nested sampling? %d\n", obj.NS);
+	fprintf(outfile, "NS iter %d\n", obj.iter);
+	fprintf(outfile, "NS iter_start %d\n", obj.iter_start);
+	fprintf(outfile, "NS iter_max %d\n", obj.iter_max);
+	fprintf(outfile, "NS logLstar %g\n", obj.logLstar);
+	fprintf(outfile, "NS logZ %g\n", obj.logZ);
+	fprintf(outfile, "NS logfactor %g\n", obj.logfactor);
+	fprintf(outfile, "NS alpha %g\n", obj.alpha);
+	fprintf(outfile, "NS logX %g\n", obj.logX);
+	fprintf(outfile, "NS logX_start %g\n", obj.logX_start);
+	fprintf(outfile, "NS Delta_logX %g\n", obj.Delta_logX);
+	fprintf(outfile, "NS log_DeltaX %g\n", obj.log_DeltaX);
+	fprintf(outfile, "NS H %g\n", obj.H);
+	fprintf(outfile, "NS N %d\n", obj.N);
 	/* checkpointing */
 	fprintf(outfile, "--CHECKPOINTING--\n");
-	fprintf(outfile, "num_NS_per_checkpoint %d\n", this.num_NS_per_checkpoint);
-	fprintf(outfile, "checkpoint filename %s\n", this.checkpoint_filename);
-	fprintf(outfile, "checkpoint_counter %d\n", this.checkpoint_counter);
-	fprintf(outfile, "restart_from_checkpoint %d\n", this.restart_from_checkpoint);
-	fprintf(outfile, "checkpoint %d\n", this.checkpoint);
+	fprintf(outfile, "num_NS_per_checkpoint %d\n", obj.num_NS_per_checkpoint);
+	fprintf(outfile, "checkpoint filename %s\n", obj.checkpoint_filename);
+	fprintf(outfile, "checkpoint_counter %d\n", obj.checkpoint_counter);
+	fprintf(outfile, "restart_from_checkpoint %d\n", obj.restart_from_checkpoint);
+	fprintf(outfile, "checkpoint %d\n", obj.checkpoint);
 
-	model_param_print(this.protein_model, outfile);
-	flex_param_print(this.flex_params, outfile);
+	model_param_print(obj.protein_model, outfile);
+	flex_param_print(obj.flex_params, outfile);
 	fprintf(outfile, "==========END=SIMULATION=PARAMETERS================\n");
 }
