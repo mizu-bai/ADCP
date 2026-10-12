@@ -5,6 +5,9 @@
 ** Copyright (c) 2007 - 2013 Nikolas Burkoff, Csilla Varnai and David Wild
 */
 
+#ifdef USE_SYCL
+#include "sycl_score.h"
+#endif
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -909,6 +912,10 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 			gridmap_initialise("rigidReceptor.C.map", 6);
 		gridmap_initialise("rigidReceptor.e.map", 7);
 		gridmap_initialise("rigidReceptor.d.map", 8);
+#ifdef USE_SYCL
+		sycl_maps_upload(g_map.gridmapvalues, g_map.NX, g_map.NY, g_map.NZ,
+				 g_map.centerX, g_map.centerY, g_map.centerZ, g_map.spacing);
+#endif
 		//printf("transpoints box initialise succuss %i %g %g %g \n", g_map.transPtsCount, g_map.Xpts[0], g_map.Ypts[g_map.transPtsCount - 1], g_map.Zpts[g_map.transPtsCount - 1]);
 		fprintf(stderr, "AD Grid maps initialisation finished \n");
 	}

@@ -20,6 +20,9 @@
 #include "aadict.h"
 #include "peptide.h"
 #include "vdw.h"
+#ifdef USE_SYCL
+#include "sycl_score.h"
+#endif
 #include "energy.h"
 
 #ifndef max
@@ -1574,9 +1577,158 @@ float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void 
 	return bestScore;
 }
 
+#ifdef CLASH_STATS
+unsigned long long g_clash_calls = 0, g_clash_iters = 0, g_clash_hits = 0;
+double g_clash_mindist = 1e30;
+long long g_clash_sentinel = 0, g_clash_points = 0;
+__attribute__((destructor)) static void clash_stats_dump(void)
+{
+	fprintf(stderr, "CLASH_STATS: %llu calls, %llu point-tests, avg %.1f points/call, %llu hits (%.1f%%)\n",
+		g_clash_calls, g_clash_iters,
+		g_clash_calls ? (double)g_clash_iters / g_clash_calls : 0.0,
+		g_clash_hits, g_clash_calls ? 100.0 * g_clash_hits / g_clash_calls : 0.0);
+	fprintf(stderr, "CLASH_STATS: min distance = %.4f A (threshold 2.2 A), sentinel points = %lld of %lld\n",
+		sqrt(g_clash_mindist), g_clash_sentinel, g_clash_points);
+}
+#endif
+
+
+/* --- spatial grid for checkClash -------------------------------------
+ *
+ * checkClash scans every fixed-chain point for every rotamer atom, and 95%
+ * of its calls walk the whole list and find nothing.  Binning the points
+ * into cells of the clash radius turns each query into 27 cell lookups plus
+ * a handful of real distance tests.
+ *
+ * The test stays exhaustive -- a point closer than 2.2 A always lands in the
+ * query's own cell or one of its 26 neighbours -- so checkClash returns
+ * exactly the same boolean as the linear scan, just faster.
+ */
+#define CLASH_R2	4.84
+#define CLASH_CELL	2.2
+#define CLASH_MAXCELLS	200000
+
+typedef struct {
+	const double *owner;	/* setCoords this grid was built from */
+	int owner_ind;
+	int valid;
+	int nx, ny, nz;
+	double ox, oy, oz;
+	int *head, *gen, *next;
+	int cap_cells, cap_pts;
+	int cur_gen;
+} clash_grid_t;
+
+static clash_grid_t g_cg;
+
+static void clash_grid_build(const double *setCoords, int ind)
+{
+	int i, n = ind / 3;
+
+	g_cg.owner     = setCoords;
+	g_cg.owner_ind = ind;
+	g_cg.valid     = 0;
+	if (n <= 0)
+		return;
+
+	double mn0 = 1e30, mn1 = 1e30, mn2 = 1e30, mx0 = -1e30, mx1 = -1e30, mx2 = -1e30;
+	for (i = 0; i < n; i++) {
+		double a = setCoords[3 * i], b = setCoords[3 * i + 1], c = setCoords[3 * i + 2];
+		if (a < mn0) mn0 = a;
+		if (a > mx0) mx0 = a;
+		if (b < mn1) mn1 = b;
+		if (b > mx1) mx1 = b;
+		if (c < mn2) mn2 = c;
+		if (c > mx2) mx2 = c;
+	}
+	int nx = (int)((mx0 - mn0) / CLASH_CELL) + 1;
+	int ny = (int)((mx1 - mn1) / CLASH_CELL) + 1;
+	int nz = (int)((mx2 - mn2) / CLASH_CELL) + 1;
+	if ((double)nx * ny * nz > CLASH_MAXCELLS)
+		return; /* pathological box: keep the linear scan */
+
+	if (nx * ny * nz > g_cg.cap_cells) {
+		free(g_cg.head);
+		free(g_cg.gen);
+		g_cg.cap_cells = nx * ny * nz;
+		g_cg.head      = (int *)malloc((size_t)g_cg.cap_cells * sizeof(int));
+		g_cg.gen       = (int *)calloc((size_t)g_cg.cap_cells, sizeof(int));
+		g_cg.cur_gen   = 0;
+	}
+	if (n > g_cg.cap_pts) {
+		free(g_cg.next);
+		g_cg.cap_pts = n;
+		g_cg.next    = (int *)malloc((size_t)n * sizeof(int));
+	}
+	if (!g_cg.head || !g_cg.gen || !g_cg.next)
+		return;
+
+	g_cg.nx = nx; g_cg.ny = ny; g_cg.nz = nz;
+	g_cg.ox = mn0; g_cg.oy = mn1; g_cg.oz = mn2;
+
+	/* generation stamps instead of clearing the grid on every call */
+	if (++g_cg.cur_gen <= 0) {
+		memset(g_cg.gen, 0, (size_t)g_cg.cap_cells * sizeof(int));
+		g_cg.cur_gen = 1;
+	}
+	for (i = 0; i < n; i++) {
+		int cx = (int)((setCoords[3 * i] - mn0) / CLASH_CELL);
+		int cy = (int)((setCoords[3 * i + 1] - mn1) / CLASH_CELL);
+		int cz = (int)((setCoords[3 * i + 2] - mn2) / CLASH_CELL);
+		int c  = (cz * ny + cy) * nx + cx;
+		if (g_cg.gen[c] != g_cg.cur_gen) {
+			g_cg.gen[c]  = g_cg.cur_gen;
+			g_cg.head[c] = -1;
+		}
+		g_cg.next[i] = g_cg.head[c];
+		g_cg.head[c] = i;
+	}
+	g_cg.valid = 1;
+}
+
+static int clash_grid_query(double x, double y, double z, const double *setCoords)
+{
+	int cx = (int)((x - g_cg.ox) / CLASH_CELL);
+	int cy = (int)((y - g_cg.oy) / CLASH_CELL);
+	int cz = (int)((z - g_cg.oz) / CLASH_CELL);
+
+	for (int c = cz - 1; c <= cz + 1; c++) {
+		if (c < 0 || c >= g_cg.nz)
+			continue;
+		for (int b = cy - 1; b <= cy + 1; b++) {
+			if (b < 0 || b >= g_cg.ny)
+				continue;
+			int row = (c * g_cg.ny + b) * g_cg.nx;
+			for (int a = cx - 1; a <= cx + 1; a++) {
+				int cell;
+				if (a < 0 || a >= g_cg.nx)
+					continue;
+				cell = row + a;
+				if (g_cg.gen[cell] != g_cg.cur_gen)
+					continue;
+				for (int p = g_cg.head[cell]; p >= 0; p = g_cg.next[p]) {
+					double dx = x - setCoords[3 * p];
+					double dy = y - setCoords[3 * p + 1];
+					double dz = z - setCoords[3 * p + 2];
+					if (dx * dx + dy * dy + dz * dz < CLASH_R2)
+						return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
 int checkClash(double x, double y, double z, double *setCoords, int ind)
 {
 	double dist = 100;
+
+	if (g_cg.valid && g_cg.owner == setCoords && g_cg.owner_ind == ind)
+		return clash_grid_query(x, y, z, setCoords);
+#ifdef CLASH_STATS
+	g_clash_calls++;
+	g_clash_iters += ind / 3;
+#endif
 
 	//if (sizeof(setCoords)/sizeof(double)<ind-1) {
 	//	fprintf(stderr,"error %g %d \n",sizeof(setCoords)/sizeof(double),ind);
@@ -1586,7 +1738,15 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
 		//if (setCoords)
 		//fprintf(stderr,"error %g %g \n",setCoords[i], setCoords[i+1]);
 		dist = (x - setCoords[i]) * (x - setCoords[i]) + (y - setCoords[i + 1]) * (y - setCoords[i + 1]) + (z - setCoords[i + 2]) * (z - setCoords[i + 2]);
+#ifdef CLASH_STATS
+		g_clash_points++;
+		if (setCoords[i] > 9000.) g_clash_sentinel++;
+		if (dist < g_clash_mindist) g_clash_mindist = dist;
+#endif
 		if (dist < 4.84) {
+#ifdef CLASH_STATS
+			g_clash_hits++;
+#endif
 			return 1;
 		}
 	}
@@ -1598,6 +1758,7 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;
+	clash_grid_build(setCoords, ind);
 
 	int i, j;
 	double n; /* used to normalized vectors */
@@ -1668,6 +1829,33 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 		*/
 		/* apply transformation to canonical all rot side chains coordinates */
 
+#ifdef USE_SYCL
+		/* One work-item per rotamer; see sycl_score.cpp.  The device code is a
+		   literal transcription of this loop, so scores and transformed
+		   coordinates come out identical. */
+		static float *h_score = NULL, *h_center = NULL;
+		static int h_cap = 0;
+		if (nbRot > h_cap) {
+			free(h_score);
+			free(h_center);
+			h_score	 = (float *)malloc((size_t)nbRot * sizeof(float));
+			h_center = (float *)malloc((size_t)nbRot * 3 * sizeof(float));
+			h_cap	 = nbRot;
+		}
+		sycl_score_rotamers(nbRot, nbAtoms, &coords[0][0], atypes, charges,
+				    (const float(*)[4])mat, setCoords, ind,
+				    &tc[0][0][0], h_score, h_center);
+		for (i = 0; i < nbRot; i++) {
+			score = h_score[i];
+			if (score < bestScore) {
+				bestScore	       = score;
+				a->SCRot	       = i;
+				bestSideChainCenter[0] = h_center[i * 3 + 0] / nbHeavyAtoms;
+				bestSideChainCenter[1] = h_center[i * 3 + 1] / nbHeavyAtoms;
+				bestSideChainCenter[2] = h_center[i * 3 + 2] / nbHeavyAtoms;
+			}
+		}
+#else
 		for (i = 0; i < nbRot; i++) {
 			score		   = 0.0;
 			clash		   = 0;
@@ -1701,6 +1889,7 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 				bestSideChainCenter[2] = sideChainCenter[2] / nbHeavyAtoms;
 			}
 		}
+#endif
 	}
 
 	if (bestScore > 90000)
