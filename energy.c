@@ -46,6 +46,13 @@
 
 /* CA-CA distance cutoff for Hbond interactions */
 const double hbond_cutoff = 49.;
+/***********************************************************/
+/****   GLOBAL STATE                                      ****/
+/***********************************************************/
+/* Single definitions for the state declared in energy.h.  See the comment
+   there: these were previously defined in the header itself. */
+struct map_state g_map;
+struct sim_state g_sim;
 
 extern struct _ILE ILE;
 extern struct _LEU LEU;
@@ -354,7 +361,7 @@ double lower_gridenergy(double E) {
 	return E;
 }
 
-/*init the size and center and spacing of AD gridbox*/
+/*init the size and center and g_map.spacing of AD gridbox*/
 void gridbox_initialise() {
 	FILE *gridmap = NULL;
 	gridmap = fopen("rigidReceptor.C.map", "r");
@@ -372,25 +379,25 @@ void gridbox_initialise() {
 		while (pch != NULL)
 		{
 			if (i == 3 && j == 1) {
-				spacing = atof(pch);
+				g_map.spacing = atof(pch);
 			}
 			else if (i == 4 && j == 1) {
-				NX = atoi(pch) + 1;
+				g_map.NX = atoi(pch) + 1;
 			}
 			else if (i == 4 && j == 2) {
-				NY = atoi(pch) + 1;
+				g_map.NY = atoi(pch) + 1;
 			}
 			else if (i == 4 && j == 3) {
-				NZ = atoi(pch) + 1;
+				g_map.NZ = atoi(pch) + 1;
 			}
 			else if (i == 5 && j == 1) {
-				centerX = atof(pch);
+				g_map.centerX = atof(pch);
 			}
 			else if (i == 5 && j == 2) {
-				centerY = atof(pch);
+				g_map.centerY = atof(pch);
 			}
 			else if (i == 5 && j == 3) {
-				centerZ = atof(pch);
+				g_map.centerZ = atof(pch);
 			}
 			pch = strtok(NULL, " ");
 			j++;
@@ -398,7 +405,7 @@ void gridbox_initialise() {
 		i++;
 		if (i > 5) break;
 	}
-	printf("grid box initialise succuss %i %i %i \n", NX, NY, NZ);
+	printf("grid box initialise succuss %i %i %i \n", g_map.NX, g_map.NY, g_map.NZ);
 	fclose(gridmap);
 }
 
@@ -412,7 +419,7 @@ void gridmap_initialise(char *filename, int atype) {
 	}
 	char line[256];
 	int i = 0;
-	double *curr_gridmap_values = malloc(NX*NY*NZ * sizeof(double));
+	double *curr_gridmap_values = malloc(g_map.NX*g_map.NY*g_map.NZ * sizeof(double));
 	while (fgets(line, sizeof(line), gridmap_file)) {
 		if (i < 6) {
 			i++;
@@ -422,7 +429,7 @@ void gridmap_initialise(char *filename, int atype) {
 		i++;
 	}
 	fclose(gridmap_file);
-	gridmapvalues[atype] = curr_gridmap_values;
+	g_map.gridmapvalues[atype] = curr_gridmap_values;
 
 }
 
@@ -433,23 +440,23 @@ void transpts_initialise() {
 	char line[256];
 	int i = 0, j = 0;	
 	fgets(line, sizeof(line), transpts_file);
-	transPtsCount = atoi(line);
-	if (transPtsCount == 0 || transpts_file == NULL) {
+	g_map.transPtsCount = atoi(line);
+	if (g_map.transPtsCount == 0 || transpts_file == NULL) {
 		printf("no transpoints found \n");
 
-		Xpts = malloc(1 * sizeof(double));
-		Ypts = malloc(1 * sizeof(double));
-		Zpts = malloc(1 * sizeof(double));
-		Xpts[0] = centerX;
-		Ypts[0] = centerY;
-		Zpts[0] = centerZ;
-		transPtsCount = 1;
+		g_map.Xpts = malloc(1 * sizeof(double));
+		g_map.Ypts = malloc(1 * sizeof(double));
+		g_map.Zpts = malloc(1 * sizeof(double));
+		g_map.Xpts[0] = g_map.centerX;
+		g_map.Ypts[0] = g_map.centerY;
+		g_map.Zpts[0] = g_map.centerZ;
+		g_map.transPtsCount = 1;
 		fclose(transpts_file);
 		return;
 	}
-	Xpts = malloc(transPtsCount * sizeof(double));
-	Ypts = malloc(transPtsCount * sizeof(double));
-	Zpts = malloc(transPtsCount * sizeof(double));
+	g_map.Xpts = malloc(g_map.transPtsCount * sizeof(double));
+	g_map.Ypts = malloc(g_map.transPtsCount * sizeof(double));
+	g_map.Zpts = malloc(g_map.transPtsCount * sizeof(double));
 
 
 	while (fgets(line, sizeof(line), transpts_file)) {
@@ -459,13 +466,13 @@ void transpts_initialise() {
 		while (pch != NULL)
 		{
 			if (j == 0) {
-				Xpts[i] = atof(pch);
+				g_map.Xpts[i] = atof(pch);
 			}
 			else if (j == 1) {
-				Ypts[i] = atof(pch);
+				g_map.Ypts[i] = atof(pch);
 			}
 			else if (j == 2) {
-				Zpts[i] = atof(pch);
+				g_map.Zpts[i] = atof(pch);
 			}
 			pch = strtok(NULL, " ");
 			j++;
@@ -473,12 +480,12 @@ void transpts_initialise() {
 		i++;
 	}
 
-	printf("transpoints initialise success with %i transpoints \n", transPtsCount);
+	printf("transpoints initialise success with %i transpoints \n", g_map.transPtsCount);
 	fclose(transpts_file);
 
 }
 
-/*initialise the ramachandra probability from ramaprob.data file*/
+/*initialise the ramachandra probability from g_map.ramaprob.data file*/
 void ramaprob_initialise() {
 	FILE *ramaprob_file = NULL;
 	ramaprob_file = fopen("ramaprob.data", "r");
@@ -487,9 +494,9 @@ void ramaprob_initialise() {
 	}
 	char line[256];
 	int i = 0, j = 0;
-	ramaprob = malloc(32400 * sizeof(double));
-	alaprob = malloc(32400 * sizeof(double));	
-	glyprob = malloc(32400 * sizeof(double));
+	g_map.ramaprob = malloc(32400 * sizeof(double));
+	g_map.alaprob = malloc(32400 * sizeof(double));	
+	g_map.glyprob = malloc(32400 * sizeof(double));
 
 	while (fgets(line, sizeof(line), ramaprob_file)) {
 		char * pch;
@@ -498,13 +505,13 @@ void ramaprob_initialise() {
 		while (pch != NULL)
 		{
 			if (j == 1) {
-				ramaprob[i] = atof(pch);
+				g_map.ramaprob[i] = atof(pch);
 			}
 			else if (j == 2) {
-				alaprob[i] = atof(pch);
+				g_map.alaprob[i] = atof(pch);
 			}
 			else if (j == 3) {
-				glyprob[i] = atof(pch);
+				g_map.glyprob[i] = atof(pch);
 			}
 			pch = strtok(NULL, " ");
 			j++;
@@ -606,13 +613,13 @@ double ramabias(AA *prevaa, AA *a, AA *nextaa)
 
 	switch (a->id) {
 		case 'A':
-			energy = alaprob[ind];
+			energy = g_map.alaprob[ind];
 			break;
 		case 'G':
-			energy = glyprob[ind];
+			energy = g_map.glyprob[ind];
 			break;
 		default:
-			energy = ramaprob[ind];
+			energy = g_map.ramaprob[ind];
 			break;
 	}
 	
@@ -1437,7 +1444,7 @@ double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *ch
 }
 
 int getindex(int x, int y, int z) {
-	return (z * NX * NY + y * NX + x);
+	return (z * g_map.NX * g_map.NY + y * g_map.NX + x);
 }
 
 
@@ -1784,14 +1791,14 @@ double gridenergy(double X, double Y, double Z, int i, double charge) {
 	//fprintf(stderr, "X %g Y %g Z %g charge \n", X, Y, Z, i);
 	double erg = 0.0;
 	
-	double exactGridX = (X - centerX) / spacing + (NX - 1) / 2;
-	double exactGridY = (Y - centerY) / spacing + (NY - 1) / 2;
-	double exactGridZ = (Z - centerZ) / spacing + (NZ - 1) / 2;
+	double exactGridX = (X - g_map.centerX) / g_map.spacing + (g_map.NX - 1) / 2;
+	double exactGridY = (Y - g_map.centerY) / g_map.spacing + (g_map.NY - 1) / 2;
+	double exactGridZ = (Z - g_map.centerZ) / g_map.spacing + (g_map.NZ - 1) / 2;
 	double perAtomtype = 0.0, deSolv = 0.0, eStatic = 0.0;
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
-	double *mapvalue = gridmapvalues[i];;
-	double *emapvalue = gridmapvalues[7];
-	double *dmapvalue = gridmapvalues[8];
+	double *mapvalue = g_map.gridmapvalues[i];;
+	double *emapvalue = g_map.gridmapvalues[7];
+	double *dmapvalue = g_map.gridmapvalues[8];
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
 	/* elements are 0:C, 1:N, 2:O, 3:H, 4:S, 5:CA, 6:NA ,7:elec 8:desolv      */
 
@@ -1817,10 +1824,10 @@ double gridenergy(double X, double Y, double Z, int i, double charge) {
 		highHighHighFrac = highFracX * highFracY * highFracZ;
 
 	int lowLowLowIndex = getindex(exactGridX, exactGridY, exactGridZ);
-	if (lowLowLowIndex < 0 || lowLowLowIndex > NX*NY*NZ) return 0;
-	int	lowLowHighIndex = lowLowLowIndex + NX * NY,
-		lowHighLowIndex = lowLowLowIndex + NX,
-		lowHighHighIndex = lowLowHighIndex + NX,
+	if (lowLowLowIndex < 0 || lowLowLowIndex > g_map.NX*g_map.NY*g_map.NZ) return 0;
+	int	lowLowHighIndex = lowLowLowIndex + g_map.NX * g_map.NY,
+		lowHighLowIndex = lowLowLowIndex + g_map.NX,
+		lowHighHighIndex = lowLowHighIndex + g_map.NX,
 		highLowLowIndex = lowLowLowIndex + 1,
 		highLowHighIndex = lowLowHighIndex + 1,
 		highHighLowIndex = lowHighLowIndex + 1,
@@ -1828,8 +1835,8 @@ double gridenergy(double X, double Y, double Z, int i, double charge) {
 
 	int outofBox = 0;
 	double outofBoxPen = 0.0;
-	if (exactGridX < 0 || exactGridX > NX - 1) {
-		outofBoxPen = ((exactGridX - NX / 2)*(exactGridX - NX / 2)) / 20.;
+	if (exactGridX < 0 || exactGridX > g_map.NX - 1) {
+		outofBoxPen = ((exactGridX - g_map.NX / 2)*(exactGridX - g_map.NX / 2)) / 20.;
 		outofBox = 1;
 		if (outofBoxPen > 1000000000) {
 			fprintf(stderr, "xX %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
@@ -1837,8 +1844,8 @@ double gridenergy(double X, double Y, double Z, int i, double charge) {
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridY < 0 || exactGridY > NY - 1) {
-		outofBoxPen = ((exactGridY - NY / 2)*(exactGridY - NY / 2)) / 20.;
+	if (exactGridY < 0 || exactGridY > g_map.NY - 1) {
+		outofBoxPen = ((exactGridY - g_map.NY / 2)*(exactGridY - g_map.NY / 2)) / 20.;
 		outofBox = 1;
 		if (outofBoxPen > 1000000000) {
 			fprintf(stderr, "X %g yY %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
@@ -1846,8 +1853,8 @@ double gridenergy(double X, double Y, double Z, int i, double charge) {
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridZ < 0 || exactGridZ > NZ - 1) {
-		outofBoxPen = ((exactGridZ - NZ / 2)*(exactGridZ - NZ / 2)) / 20.;
+	if (exactGridZ < 0 || exactGridZ > g_map.NZ - 1) {
+		outofBoxPen = ((exactGridZ - g_map.NZ / 2)*(exactGridZ - g_map.NZ / 2)) / 20.;
 		outofBox = 1;
 		if (outofBoxPen > 1000000000) {
 			fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
@@ -1936,7 +1943,7 @@ void ADenergyNoClash(double* ADEnergies, int start, int end, Chain *chain, Chain
 
         // MS that limits the size of peptide to 30*NAA atoms
 	double coordsSet[30 * chain->NAA];
-	//double *currgridmapvalues = malloc(NX*NY*NZ * sizeof(double));
+	//double *currgridmapvalues = malloc(g_map.NX*g_map.NY*g_map.NZ * sizeof(double));
 
 	//double *coordsSet = malloc(21 * chain->NAA * sizeof(double));
 

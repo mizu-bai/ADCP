@@ -26,22 +26,46 @@ void biasmap_initialise(Chain *,Biasmap *, model_params *mod_params);
 void biasmap_finalise(Biasmap *biasmap);
 
 
-double centerX, centerY, centerZ, spacing;
-//double *Nmapvalue, *Omapvalue, *CAmapvalue, *Hmapvalue, *Cmapvalue, *NAmapvalue, *Smapvalue, *emapvalue, *dmapvalue;
-int NX, NY, NZ;
-double targetBest, currTargetEnergy;
-//double totalEBest;
+/* ---------------------------------------------------------------------
+   Global state.  These used to be defined right here in the header, which
+   gave every translation unit that included energy.h its own copy of each
+   variable; the program only worked because the linker merged the COMMON
+   symbols, and it stopped linking entirely once GCC defaulted to
+   -fno-common (GCC >= 10).  They are now members of two structs with a
+   single instance each, defined in energy.c.
+
+   Keeping them in structs (rather than loose globals) makes it obvious
+   which state belongs to the receptor/map environment and which belongs
+   to one simulation; the next step is to pass a pointer to the nine
+   energy.c functions that actually use them.
+   --------------------------------------------------------------------- */
+
+/* grid box, receptor maps and the tabulated probabilities */
+struct map_state {
+	double centerX, centerY, centerZ, spacing;
+	int NX, NY, NZ;
+	double *gridmapvalues[9];
+	int transPtsCount;
+	double *Xpts;
+	double *Ypts;
+	double *Zpts;
+	double *ramaprob, *alaprob, *glyprob;
+};
+
+/* per-simulation state: written by the driver in main.c, read by the
+   optimisation code in metropolis.c */
+struct sim_state {
+	double targetBest, currTargetEnergy;
+};
+
+extern struct map_state g_map;
+extern struct sim_state g_sim;
+
 double lower_gridenergy(double);
 void gridbox_initialise();
 void transpts_initialise();
 void ramaprob_initialise();
 
-double *gridmapvalues[9];
-int transPtsCount;
-double *Xpts;
-double *Ypts;
-double *Zpts;
-double *ramaprob, *alaprob, *glyprob;
 
 void gridmap_initialise(char *, int);
 

@@ -1004,15 +1004,15 @@ void build_peptide_from_sequence(Chain * chain, Chaint *chaint, char *str, simul
 	//fprintf(stderr,"END XAA_PREV\n");
 	//chain->aa[0].ca[0] = chain->aa[0].ca[1] = chain->aa[0].ca[2] = 0.0;
 	
-	if ((sim_params->protein_model).external_potential_type == 5 && transPtsCount!=0) {
+	if ((sim_params->protein_model).external_potential_type == 5 && g_map.transPtsCount!=0) {
 		//srand(sim_params->seed);
-		int transPtsID = rand() % transPtsCount;
-		chain->aa[0].ca[0] = Xpts[transPtsID];
-		chain->aa[0].ca[1] = Ypts[transPtsID];
-		chain->aa[0].ca[2] = Zpts[transPtsID];
-		//chain->aa[0].ca[0] = centerX - randx * (NX - 1) * spacing / 4;
-		//chain->aa[0].ca[1] = centerY - randy * (NY - 1) * spacing / 4;
-		//chain->aa[0].ca[2] = centerZ - randz * (NZ - 1) * spacing / 4;
+		int transPtsID = rand() % g_map.transPtsCount;
+		chain->aa[0].ca[0] = g_map.Xpts[transPtsID];
+		chain->aa[0].ca[1] = g_map.Ypts[transPtsID];
+		chain->aa[0].ca[2] = g_map.Zpts[transPtsID];
+		//chain->aa[0].ca[0] = g_map.centerX - randx * (g_map.NX - 1) * g_map.spacing / 4;
+		//chain->aa[0].ca[1] = g_map.centerY - randy * (g_map.NY - 1) * g_map.spacing / 4;
+		//chain->aa[0].ca[2] = g_map.centerZ - randz * (g_map.NZ - 1) * g_map.spacing / 4;
 		//fprintf(stderr, "random number %g %g %g \n", (double)rand(), RAND_MAX, sim_params->seed);
 		//chain->aa[0].ca[0] = chain->aa[0].ca[1] = chain->aa[0].ca[2] = 0.0;
 	}

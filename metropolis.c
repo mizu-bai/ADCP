@@ -23,6 +23,7 @@
 #include"vdw.h"
 #include"energy.h"
 #include"metropolis.h"
+#include"probe.h"		/* tests() */
 
 
 #define Erg(I,J)     erg[(I) * chain->NAA + (J)]
@@ -147,7 +148,7 @@ static int allowed(Chain *chain, Chaint *chaint, Biasmap* biasmap, int start, in
 	//fprintf(stderr,"MC move q = %g, loss = %g,",q,loss);
 	//double externalloss = (chain->Erg(0, 0) - q);
 
-	currTargetEnergy = sim_params->protein_model.opt_totE_weight*(totenergy(chain)-loss)
+	g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight*(totenergy(chain)-loss)
 				+ (sim_params->protein_model.opt_extE_weight+sim_params->protein_model.opt_totE_weight)*(extenergy(chain)-externalloss);
 
 
@@ -156,12 +157,12 @@ static int allowed(Chain *chain, Chaint *chaint, Biasmap* biasmap, int start, in
 	double internalloss = loss;
 	double external_k = 1.0;
 	if (sim_params->protein_model.external_potential_type == 5 || sim_params->protein_model.external_potential_type2 == 4)	external_k = sim_params->protein_model.external_k[0];
-	//if (chain->Erg(0, 0) > 5 || currTargetEnergy - targetBest > 15) external_k = 0.5;
-	//if ((targetBest > 0 || currTargetEnergy - targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
+	//if (chain->Erg(0, 0) > 5 || g_sim.currTargetEnergy - g_sim.targetBest > 15) external_k = 0.5;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
 	//if (chain->Erg(0, 0) < 1000 && rand()%100<10) external_k = 0.05 * external_k;
 	//if (externalloss < -10 || loss < -10) external_k = 0.15 * external_k;
 	//if (chain->Erg(0, 0) > 20 ||chain->Erg(0, 0) > 50) external_k = 0.2 * external_k;
-	//if ((targetBest > 0 || currTargetEnergy - targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
 
 	//loss is negative!! if loss is negative, it's worse, bad
 	/* Metropolis criteria */
@@ -211,7 +212,7 @@ static int allowed(Chain *chain, Chaint *chaint, Biasmap* biasmap, int start, in
 	}
 
 
-	//if ((currTargetEnergy - targetBest > 5.) ) external_k = sim_params->protein_model.external_k[0];
+	//if ((g_sim.currTargetEnergy - g_sim.targetBest > 5.) ) external_k = sim_params->protein_model.external_k[0];
 	//if (sim_params->protein_model.external_potential_type == 5 && externalloss < -0.0 && !sim_params->NS &&   externalloss * RAND_MAX * external_k < -rand()) {
 	//	return 0;
 	//}
@@ -266,11 +267,12 @@ void transmutate(Chain * chain, Chaint *chaint, Biasmap *biasmap, double ampl, d
         }
 
 	if (sim_params->protein_model.external_potential_type != 5) {
-		return 0;
+		return;   /* was "return 0;" - a constraint violation in a void
+		             function; gcc only warns, clang/icx refuse to build */
 	}
 
-	//no transPts identified. transPtsCount == 1 means only the center of box is found.
-	if (transPtsCount == 1) return;
+	//no transPts identified. g_map.transPtsCount == 1 means only the center of box is found.
+	if (g_map.transPtsCount == 1) return;
 	double transvec[3];
 	//copy chain to chaint
 	for (int j = 1; j < chain->NAA; j++){
@@ -303,13 +305,13 @@ void transmutate(Chain * chain, Chaint *chaint, Biasmap *biasmap, double ampl, d
 	casttriplet(chaint->xaat_prev[chain->aa[1].chainid], chain->xaa_prev[chain->aa[1].chainid]);
 
 	//get a random transpoints
-	int transPtsID = rand() % transPtsCount;
+	int transPtsID = rand() % g_map.transPtsCount;
 
 	//get the transvec
 	int centerAAID = (chain->NAA + 1) / 2;
-	transvec[0] = - chain->aa[centerAAID].c[0] + Xpts[transPtsID];
-	transvec[1] = - chain->aa[centerAAID].c[1] + Ypts[transPtsID];
-	transvec[2] =  -chain->aa[centerAAID].c[2] + Zpts[transPtsID];
+	transvec[0] = - chain->aa[centerAAID].c[0] + g_map.Xpts[transPtsID];
+	transvec[1] = - chain->aa[centerAAID].c[1] + g_map.Ypts[transPtsID];
+	transvec[2] =  -chain->aa[centerAAID].c[2] + g_map.Zpts[transPtsID];
 
 	//apply the transvec to all atoms
 	double movement = 0;
@@ -361,7 +363,7 @@ void transmutate(Chain * chain, Chaint *chaint, Biasmap *biasmap, double ampl, d
 		chain->aa[i] = chaint->aat[i];
 	}
 	fprintf(stderr, "transmutate!!! %g %g %g\n", chain->aa[centerAAID].c[0], chain->aa[centerAAID].c[1], chain->aa[centerAAID].c[2]);
-	fprintf(stderr, "transmutate!!! %g %g %g\n", Xpts[transPtsID], Ypts[transPtsID], Zpts[transPtsID]);
+	fprintf(stderr, "transmutate!!! %g %g %g\n", g_map.Xpts[transPtsID], g_map.Ypts[transPtsID], g_map.Zpts[transPtsID]);
 	//copybetween(chain, chaint);
 	//free(ADEnergy_Chaint);
 }
@@ -496,7 +498,7 @@ static int transmove(Chain * chain, Chaint *chaint, Biasmap *biasmap, double amp
 	}
 	//if loss is negative, it's worse, bad
 
-        //currTargetEnergy = (sim_params->protein_model.opt_extE_weight+sim_params->protein_model.opt_totE_weight)*(extenergy(chain)-externalloss);
+        //g_sim.currTargetEnergy = (sim_params->protein_model.opt_extE_weight+sim_params->protein_model.opt_totE_weight)*(extenergy(chain)-externalloss);
 
 	double external_k = 1.0;
 	if (sim_params->protein_model.external_potential_type == 5 || sim_params->protein_model.external_potential_type2 == 4)	external_k = sim_params->protein_model.external_k[0];
@@ -505,7 +507,7 @@ static int transmove(Chain * chain, Chaint *chaint, Biasmap *biasmap, double amp
 
 
 	if (externalloss < -10) external_k = 0.05 * external_k;
-	//if ((targetBest > 0 || currTargetEnergy - targetBest < 25) && externalloss < -10) external_k = 0.05 * external_k;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25) && externalloss < -10) external_k = 0.05 * external_k;
 	//if (chain->Erg(0, 0) > 50) external_k = 0.2 * external_k;
 
 	//if (moved && allowed(chain, chaint, biasmap, 1, chain->NAA - 1, logLstar, currE, sim_params)) {
