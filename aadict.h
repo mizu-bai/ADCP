@@ -7,7 +7,7 @@
 
 /* 3-letter amino acid codes */
 extern const char *aac[];
-extern const char aa_id[]; 
+extern const char aa_id[];
 extern const char *unu[];
 #define aa123(x) aac[(x) & 0x1F]
 
@@ -23,8 +23,7 @@ extern const char *unu[];
 #define G2_ 0x8000
 
 #define BACKBONE_ACCEPTOR_RADIUS 2.25
-#define BACKBONE_DONOR_RADIUS 2.25
-
+#define BACKBONE_DONOR_RADIUS	 2.25
 
 /* amino acid code conversion */
 char aa321(char *cod);
@@ -33,15 +32,15 @@ int convert_to_index(char id);
 /* sidechain property library initialisation */
 void initialize_one_sidechain_properties(sidechain_properties_ *sidechain_properties,
 					 int num, char id, double number_of_gamma,
-					 double beta_gamma1_distance,  double alpha_beta_gamma1_angle,
-					 double beta_gamma2_distance,  double alpha_beta_gamma2_angle,
-					 double sidechain_vdw_radius1,  double sidechain_vdw_radius2,
-					 double sidechain_vdw_depth1,  double sidechain_vdw_depth2,
+					 double beta_gamma1_distance, double alpha_beta_gamma1_angle,
+					 double beta_gamma2_distance, double alpha_beta_gamma2_angle,
+					 double sidechain_vdw_radius1, double sidechain_vdw_radius2,
+					 double sidechain_vdw_depth1, double sidechain_vdw_depth2,
 					 double sidechain_dihedral_gauche_plus_prob, double sidechain_dihedral_gauche_minus_prob,
 					 int hydrophobic_atoms, double hydrophobic_contact_radius_CB, double hydrophobic_contact_radius_G1, double hydrophobic_contact_radius_G2,
 					 int charged_atom, double charged_atom_charge,
 					 int hydrogen_bond_donor_atoms, int hydrogen_bond_acceptor_atoms,
-					 double hydrogen_bond_donor_radius, double hydrogen_bond_acceptor_radius );
+					 double hydrogen_bond_donor_radius, double hydrogen_bond_acceptor_radius);
 void initialize_sidechain_properties(model_params *mod_params);
 
 /* sidechain property query functions */

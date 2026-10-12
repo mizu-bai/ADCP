@@ -6,35 +6,35 @@
 */
 
 #ifndef M_PI
-# define M_PI		3.14159265358979323846	/* pi */
+#define M_PI 3.14159265358979323846 /* pi */
 #endif
 
 #ifndef M_1_PI
-# define M_1_PI		0.31830988618379067154	/* 1/pi */
+#define M_1_PI 0.31830988618379067154 /* 1/pi */
 #endif
 
 #ifndef M_180_PI
-# define M_180_PI	57.2957795130823208768	/* 180/pi */
+#define M_180_PI 57.2957795130823208768 /* 180/pi */
 #endif
 
 #ifndef M_PI_180
-# define M_PI_180	.0174532925199432957692	/* pi/180 */
+#define M_PI_180 .0174532925199432957692 /* pi/180 */
 #endif
 
 #ifndef M_PI_3
-# define M_PI_3		1.04719755119659774615	/* pi/3 */
+#define M_PI_3 1.04719755119659774615 /* pi/3 */
 #endif
 
 #ifndef M_PI_6
-# define M_PI_6		0.523598775598298873075	/* pi/3 */
+#define M_PI_6 0.523598775598298873075 /* pi/3 */
 #endif
 
 #ifndef M_SQRT2
-# define M_SQRT2	1.41421356237309504880	/* sqrt(2) */
+#define M_SQRT2 1.41421356237309504880 /* sqrt(2) */
 #endif
 
 #ifndef M_SQRT3
-# define M_SQRT3	1.73205080756887729353	/* sqrt(3) */
+#define M_SQRT3 1.73205080756887729353 /* sqrt(3) */
 #endif
 
 /*
@@ -94,7 +94,7 @@ double excess(vector, vector, vector);
 
 double sqcosine(vector, vector);
 double cosine(vector, vector);
-double cosangle(vector a,vector b, vector c);
+double cosangle(vector a, vector b, vector c);
 double sine(vector, vector);
 double phasine(vector, vector, double, double);
 double tangent(vector, vector);

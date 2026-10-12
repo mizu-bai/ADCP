@@ -5,8 +5,8 @@
 ** Copyright (c) 2003-2010 Alexei Podtelezhnikov
 */
 
-#include<math.h>
-#include"vector.h"
+#include <math.h>
+#include "vector.h"
 
 /*
 ********** Trivial vector functions
@@ -369,12 +369,12 @@ double excess(vector a, vector b, vector c)
 	double abc, ab, bc, ca, a1, b1, c1;
 
 	abc = triprod(a, b, c);
-	ab = dotprod(a, b);
-	bc = dotprod(b, c);
-	ca = dotprod(c, a);
-	a1 = sqrt(square(a));
-	b1 = sqrt(square(b));
-	c1 = sqrt(square(c));
+	ab  = dotprod(a, b);
+	bc  = dotprod(b, c);
+	ca  = dotprod(c, a);
+	a1  = sqrt(square(a));
+	b1  = sqrt(square(b));
+	c1  = sqrt(square(c));
 
 	return 2.0 * atan2(abc, a1 * b1 * c1 + ab * c1 + bc * a1 + ca * b1);
 }
@@ -410,12 +410,13 @@ double cosine(vector a, vector b)
 }
 
 /* cosine of a-b-c angle */
-double cosangle(vector a, vector b, vector c) {
+double cosangle(vector a, vector b, vector c)
+{
 	vector ba;
 	subtract(ba, a, b);
 	vector bc;
 	subtract(bc, c, b);
-	return cosine(ba,bc);
+	return cosine(ba, bc);
 }
 
 int cosgreater(vector a, vector b, double c)
@@ -511,8 +512,8 @@ double sindihedral(vector a, vector b, vector c)
 	crossprod(bc, b, c);
 
 	pcos = dotprod(ab, bc);
-	abc = dotprod(ab, c);
-	b2 = square(b);
+	abc  = dotprod(ab, c);
+	b2   = square(b);
 
 	return abc * sqrt(b2 / (pcos * pcos + abc * abc * b2));
 }

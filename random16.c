@@ -7,14 +7,14 @@
 
 #define RAND16_MAX 0xFFFF
 
-unsigned int rand16(void);	/* returns a random 16-bit integer */
-void srand16(unsigned int);	/* seed the generator */
+unsigned int rand16(void);  /* returns a random 16-bit integer */
+void srand16(unsigned int); /* seed the generator */
 
 static unsigned int SEED = 521288629;
 
 unsigned int rand16()
 {
-/* Use any number from this list for "a"
+	/* Use any number from this list for "a"
     18000 18030 18273 18513 18879 19074 19098 19164 19215 19584       
     19599 19950 20088 20508 20544 20664 20814 20970 21153 21243       
     21423 21723 21954 22125 22188 22293 22860 22938 22965 22974       
@@ -34,5 +34,5 @@ unsigned int rand16()
 void srand16(unsigned int seed)
 {
 	if (seed)
-		SEED = seed;	/* use default seeds if parameter is 0 */
+		SEED = seed; /* use default seeds if parameter is 0 */
 }

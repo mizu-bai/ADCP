@@ -7,5 +7,5 @@
 
 #define RAND16_MAX 0xFFFF
 
-extern unsigned int rand16(void);	/* returns a random 16-bit integer */
-extern void srand16(unsigned int);	/* seed the generator */
+extern unsigned int rand16(void);  /* returns a random 16-bit integer */
+extern void srand16(unsigned int); /* seed the generator */

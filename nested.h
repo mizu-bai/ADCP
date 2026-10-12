@@ -7,12 +7,11 @@
  * 
  */
 
-typedef struct{
-  int *instructions;
-  int length;
-  int current_position;
+typedef struct {
+	int *instructions;
+	int length;
+	int current_position;
 } Instructions;
-
 
 /*Instruction Help
  *
@@ -43,5 +42,4 @@ typedef struct{
  *  0 0 56 // put local MC'd chain in index 56 (on this proc)
  */
 
-void nestedsampling(int,int, simulation_params *);
-
+void nestedsampling(int, int, simulation_params *);

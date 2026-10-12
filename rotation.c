@@ -5,17 +5,19 @@
 ** Copyright (c) 2004-2010 Alexei Podtelezhnikov
 */
 
-#include<stdlib.h>
-#include<stdio.h>
-#include<math.h>
-#include"vector.h"
-#include"rotation.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <math.h>
+#include "vector.h"
+#include "rotation.h"
 
 /* intentionally dangerous internal macro */
 #ifndef WITH_SINCOS
-#define sin_cos(si, co, x)	si = sin(x); co = cos(x)
+#define sin_cos(si, co, x) \
+	si = sin(x);       \
+	co = cos(x)
 #else
-#define sin_cos(si, co, x)	asm ("fsincos" : "=t" (co), "=u" (si) : "0" (x))
+#define sin_cos(si, co, x) asm("fsincos" : "=t"(co), "=u"(si) : "0"(x))
 #endif
 
 void casttriplet(triplet x, triplet x0)
@@ -101,7 +103,7 @@ void randvector(vector z)
 
 	z[0] = 1.0 - 2.0 * ll;
 
-	l = 2.0 * sqrt(1.0 - ll);
+	l    = 2.0 * sqrt(1.0 - ll);
 	z[1] = x1 * l;
 	z[2] = x2 * l;
 }
@@ -142,7 +144,7 @@ void rotmatrix(matrix t, vector x, double alpha)
 	q2 = x[1] * si;
 	q3 = x[2] * si;
 
-	p = q0 * q0 - 1.0;
+	p	= q0 * q0 - 1.0;
 	t[0][0] = p + q1 * q1;
 	t[1][1] = p + q2 * q2;
 	t[2][2] = p + q3 * q3;
@@ -193,7 +195,7 @@ double euler_bend(triplet x, triplet x0)
 
 	sinbx = dotprod(x[2], x0[0]);
 	sinby = dotprod(x[2], x0[1]);
-	cosb = dotprod(x[2], x0[2]);
+	cosb  = dotprod(x[2], x0[2]);
 
 	return atan2(sqrt(sinbx * sinbx + sinby * sinby), cosb);
 }
@@ -230,10 +232,10 @@ void tripletcmp(double *halfsqbend, double *halfsqtwist, triplet x, triplet x0)
 {
 	double cosb, cosac;
 
-	cosb = dotprod(x[2], x0[2]);
+	cosb	    = dotprod(x[2], x0[2]);
 	*halfsqbend = 1.0 - cosb;
 
-	cosac = (dotprod(x[0], x0[0]) + dotprod(x[1], x0[1])) / (1.0 + cosb);
+	cosac	     = (dotprod(x[0], x0[0]) + dotprod(x[1], x0[1])) / (1.0 + cosb);
 	*halfsqtwist = 1.0 - cosac;
 }
 

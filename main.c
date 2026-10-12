@@ -5,32 +5,32 @@
 ** Copyright (c) 2007 - 2013 Nikolas Burkoff, Csilla Varnai and David Wild
 */
 
-#include<stdlib.h>
-#include<stdio.h>
-#include<string.h>
-#include<time.h>
-#include<signal.h>
-#include<math.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <signal.h>
+#include <math.h>
 
 #ifdef PARALLEL
-#include<mpi.h>
-#include"random16.h"
+#include <mpi.h>
+#include "random16.h"
 #endif
 
-#include"canonicalAA.h"
-#include"error.h"
-#include"params.h"
-#include"aadict.h"
-#include"vector.h"
-#include"rotation.h"
-#include"peptide.h"
-#include"vdw.h"
-#include"energy.h"
-#include"metropolis.h"
-#include"probe.h"
-#include"nested.h"
-#include"checkpoint_io.h"
-#include"flex.h"
+#include "canonicalAA.h"
+#include "error.h"
+#include "params.h"
+#include "aadict.h"
+#include "vector.h"
+#include "rotation.h"
+#include "peptide.h"
+#include "vdw.h"
+#include "energy.h"
+#include "metropolis.h"
+#include "probe.h"
+#include "nested.h"
+#include "checkpoint_io.h"
+#include "flex.h"
 
 #define VER "ADCP 0.1, Copyright (c) Yuqi Zhang, Michel Sanner, CCSB Scripps \n\
 2004 - 2010 Alexei Podtelezhnikov\n\
@@ -57,9 +57,7 @@ Options:\n\
  -C NUM,FILENAME      checkpointing: number NS iterations until checkpoint,checkpointfilename\n\
  -R N                 restart checkpointing - need -C, NUM=checkpointfile number\n"
 
-
-#define M_LOG2E        1.4426950408889634074   
-
+#define M_LOG2E 1.4426950408889634074
 
 #ifdef PARALLEL
 /* parallel job parameters */
@@ -83,14 +81,12 @@ void thermoset(simulation_params *sim_params)
 		beta *= factor;
 
 	sim_params->thermobeta = beta;
-	sim_params->bstp = factor;
-
-    
+	sim_params->bstp       = factor;
 
 	fprintf(stderr, "Rank = %d  ThermoBeta = %g\n", rank, sim_params->thermobeta);
 }
 
-void thermoswap(Chain* chain, simulation_params *sim_params)
+void thermoswap(Chain *chain, simulation_params *sim_params)
 {
 	int i, j;
 	static int swap = 0;
@@ -128,7 +124,7 @@ void thermoswap(Chain* chain, simulation_params *sim_params)
 	if (loss < 0.0 && exp(loss) * RAND16_MAX < p)
 		return;
 
-	sim_params->thermobeta = recv[0];	/* swap */
+	sim_params->thermobeta = recv[0]; /* swap */
 
 	fprintf(stderr, "swap %d : rank %d : %g x %g <=> %g x %g\n",
 		swap, rank, send[0], send[1], recv[0], recv[1]);
@@ -144,10 +140,9 @@ void thermoset(simulation_params *sim_params)
 
 	if (sim_params->beta1 > 0.0 && sim_params->lowtemp == 0)
 		sim_params->thermobeta = sim_params->beta1;
-		
 }
 
-void thermoswap(Chain *chain,simulation_params *sim_params)
+void thermoswap(Chain *chain, simulation_params *sim_params)
 {
 	static int swap = 0;
 	//fprintf(stderr, "annealing %d : %g \n ", swap, sim_params->thermobeta);
@@ -167,57 +162,60 @@ static double calculateRMSD(Chain *chain, Chain *chain2)
 	double RMSD = 0;
 	double dist = 0;
 	for (int i = 1; i < chain->NAA; i++) {
-		dist = (chain->aa[i].ca[0] - chain2->aa[i].ca[0])*(chain->aa[i].ca[0] - chain2->aa[i].ca[0]);
-		dist += (chain->aa[i].ca[1] - chain2->aa[i].ca[1])*(chain->aa[i].ca[1] - chain2->aa[i].ca[1]);
-		dist += (chain->aa[i].ca[2] - chain2->aa[i].ca[2])*(chain->aa[i].ca[2] - chain2->aa[i].ca[2]);
+		dist = (chain->aa[i].ca[0] - chain2->aa[i].ca[0]) * (chain->aa[i].ca[0] - chain2->aa[i].ca[0]);
+		dist += (chain->aa[i].ca[1] - chain2->aa[i].ca[1]) * (chain->aa[i].ca[1] - chain2->aa[i].ca[1]);
+		dist += (chain->aa[i].ca[2] - chain2->aa[i].ca[2]) * (chain->aa[i].ca[2] - chain2->aa[i].ca[2]);
 		RMSD += dist;
 	}
-	return (RMSD / (chain->NAA-1));	
+	return (RMSD / (chain->NAA - 1));
 }
 
-void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params *sim_params)
+void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params)
 {
 	unsigned int i, j, k = sim_params->intrvl;
 	double temp;
-	Chain *chain2 = (Chain *)malloc(sizeof(Chain));
-	chain2->aa = NULL; chain2->xaa = NULL; chain2->erg = NULL; chain2->xaa_prev = NULL;
-	allocmem_chain(chain2,chain->NAA,chain->Nchains);
+	Chain *chain2	 = (Chain *)malloc(sizeof(Chain));
+	chain2->aa	 = NULL;
+	chain2->xaa	 = NULL;
+	chain2->erg	 = NULL;
+	chain2->xaa_prev = NULL;
+	allocmem_chain(chain2, chain->NAA, chain->Nchains);
 
 	energy_matrix_print(chain, biasmap, &(sim_params->protein_model));
 	//stop("I will stop here,\n");
 	if (sim_params->protein_model.opt == 1) {
 		// g_sim.targetBest and g_sim.currTargetEnergy are two global variables
-		g_sim.targetBest = 99999.;
+		g_sim.targetBest       = 99999.;
 		g_sim.currTargetEnergy = 99999.;
-		double targetBestTemp = g_sim.targetBest;
+		double targetBestTemp  = g_sim.targetBest;
 		//double targetBestPrev = g_sim.targetBest;
-		double lastTargetEnergy = 9999.;		
-		int lastIndex = 0; //Index for last last good energy 
-		int resetIndex = 0; //Index for last annealing reset
-		int lastGoodIndex = 0; //Index for last good energy swap in
-		int bestIndex = 0; //Index for last best energy found
-		int mutateIndex = -999999; //Index for last transmutate
-		int moved = 0;
-		int stopSignal = 0;
-		int swapInd = 0;
-		int swapInd2 = 0;
-		int swapLength = 10; //size of swapping pool
-		int inCache = 0;
-		int ind = 0;
-		int currIndex = 0;
-		int stuckcount = 0;
-		FILE *swapFile = NULL;
+		double lastTargetEnergy = 9999.;
+		int lastIndex		= 0;	   //Index for last last good energy
+		int resetIndex		= 0;	   //Index for last annealing reset
+		int lastGoodIndex	= 0;	   //Index for last good energy swap in
+		int bestIndex		= 0;	   //Index for last best energy found
+		int mutateIndex		= -999999; //Index for last transmutate
+		int moved		= 0;
+		int stopSignal		= 0;
+		int swapInd		= 0;
+		int swapInd2		= 0;
+		int swapLength		= 10; //size of swapping pool
+		int inCache		= 0;
+		int ind			= 0;
+		int currIndex		= 0;
+		int stuckcount		= 0;
+		FILE *swapFile		= NULL;
 		char swapname[12];
 		sprintf(swapname, "swap%d.pdb", swapLength);
 		double swapEnergy[swapLength + 1];
-		Chain* swapChains[swapLength + 1];
+		Chain *swapChains[swapLength + 1];
 
 		/*optimizing parameters*/
 		int noImprovHeatSteps = 1000000;
 		int noImprovStopSteps = 10000000;
-		int swapBadSteps = 50000;
-		int swapMutateSteps = 200000;
-		int swapGoodSteps = 100000;
+		int swapBadSteps      = 50000;
+		int swapMutateSteps   = 200000;
+		int swapGoodSteps     = 100000;
 		/* Threshold (in kT) for "this conformation is worth a hard
 		   minimisation".  Measured on 1H6W: at 5 this fires on ~24% of
 		   all steps and roughly 2.5x the runtime is spent in transopt()
@@ -227,39 +225,45 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 		   from 30-44 s to 13-15 s.  1.0 keeps the quality and drops most
 		   of the wasted work. */
 		double goodEnergyDiff = 1.0;
-		double rmsdCutoff = 4; // swapping clusters rmsd cutoff
-		double heatFactor = 0.5; // starting temp while annealing
-		double annealFactor = 1.02; // 2 = 1.02^35 = 1.015^47 = 1.012^58 = 2 ,first 35 *10000 to reach room temperature
-		int annealSteps = 10000; //temp change step in annealing
-		int swapAneal = 1; //swapping while annealing, 0 false, 1 true.
-		int swapGoodProb = 5000; //chance of swapping a good pose after swapGoodSteps, out of 10000
-		int swapBadProb = 9500; //chance of swapping a bad pose after swapBadSteps, out of 10000
-		int initTransMutate = 0; //initialize with randomize translation
-		int swapTransMutate = 1; //transMutate during simulation
-		int swapFlipChain = 0; //flipChain during simulation
+		double rmsdCutoff     = 4;     // swapping clusters rmsd cutoff
+		double heatFactor     = 0.5;   // starting temp while annealing
+		double annealFactor   = 1.02;  // 2 = 1.02^35 = 1.015^47 = 1.012^58 = 2 ,first 35 *10000 to reach room temperature
+		int annealSteps	      = 10000; //temp change step in annealing
+		int swapAneal	      = 1;     //swapping while annealing, 0 false, 1 true.
+		int swapGoodProb      = 5000;  //chance of swapping a good pose after swapGoodSteps, out of 10000
+		int swapBadProb	      = 9500;  //chance of swapping a bad pose after swapBadSteps, out of 10000
+		int initTransMutate   = 0;     //initialize with randomize translation
+		int swapTransMutate   = 1;     //transMutate during simulation
+		int swapFlipChain     = 0;     //flipChain during simulation
 
-		if (sim_params->infile == NULL) initTransMutate = 1; //default for seq input initialize with randomize translation
+		if (sim_params->infile == NULL)
+			initTransMutate = 1; //default for seq input initialize with randomize translation
 
 		//initialize swapping pool, last element is with the best energy
 		for (int i = 0; i < swapLength + 1; i++) {
-			swapChains[i] = (Chain *)malloc(sizeof(Chain));
-			swapChains[i]->aa = NULL; swapChains[i]->xaa = NULL; swapChains[i]->erg = NULL; swapChains[i]->xaa_prev = NULL;
+			swapChains[i]		= (Chain *)malloc(sizeof(Chain));
+			swapChains[i]->aa	= NULL;
+			swapChains[i]->xaa	= NULL;
+			swapChains[i]->erg	= NULL;
+			swapChains[i]->xaa_prev = NULL;
 			allocmem_chain(swapChains[i], chain->NAA, chain->Nchains);
 			copybetween(swapChains[i], chain);
 			swapEnergy[i] = 9999.;
 		}
 		//hack, external2_k overwrite external_k
-		if (sim_params->protein_model.external_potential_type2 == 4) sim_params->protein_model.external_k[0] = sim_params->protein_model.external_k2[0];
-		double external_k = sim_params->protein_model.external_k[0];
+		if (sim_params->protein_model.external_potential_type2 == 4)
+			sim_params->protein_model.external_k[0] = sim_params->protein_model.external_k2[0];
+		double external_k			= sim_params->protein_model.external_k[0];
 		sim_params->protein_model.external_k[0] = external_k * heatFactor;
 		if (initTransMutate == 1) {
-			fprintf(stderr, "initial transmutate %s \n",sim_params->sequence);
+			fprintf(stderr, "initial transmutate %s \n", sim_params->sequence);
 			transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 		}
 
 		fprintf(stderr, "begin run with pace %d stretch %d \n", sim_params->pace, sim_params->stretch);
 		for (i = 1; i < sim_params->stretch * sim_params->pace; i++) {
-			if (stopSignal) break;
+			if (stopSignal)
+				break;
 			//targetBestTemp = g_sim.targetBest;
 			if (!sim_params->keep_amplitude_fixed) { // potentially alter amplitude
 				if ((i % 1000000 == 1 && i < 10000000) || (i % 10000000 == 1)) {
@@ -271,35 +275,30 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 					//for (j = 1; (j < sim_params->pace || j < 1024); j++) {
 					//	move(chain2, chaint, biasmap, 0.0, &temp, 1, sim_params);
 					//}
-				}else{
+				} else {
 					moved = move(chain, chaint, biasmap, 0, &temp, 0, sim_params);
 				}
 			}
 
-			if (moved && rand()%1000 < 10)
+			if (moved && rand() % 1000 < 10)
 				transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 0);
 
-			inCache = 0;
-			currIndex = i;
-			g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight*totenergy(chain)
-				+ sim_params->protein_model.opt_extE_weight*extenergy(chain)
-				+ sim_params->protein_model.opt_firstlastE_weight*locenergy(chain);
+			inCache		       = 0;
+			currIndex	       = i;
+			g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 
 			//do a hard minimization if energy is good
 			if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {
 				// also do a hard minimization
 				transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 				// update the energy
-				g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight*totenergy(chain)
-								+ sim_params->protein_model.opt_extE_weight*extenergy(chain)
-								+ sim_params->protein_model.opt_firstlastE_weight*locenergy(chain);
+				g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 			}
 
 			if (sim_params->protein_model.external_k[0] < external_k && currIndex % annealSteps == 0) {
-				sim_params->protein_model.external_k[0] = annealFactor*sim_params->protein_model.external_k[0];
+				sim_params->protein_model.external_k[0] = annealFactor * sim_params->protein_model.external_k[0];
 				//fprintf(stderr, "annealing %g \n", sim_params->protein_model.external_k[0]);
-			}
-			else if (sim_params->protein_model.external_k[0] > external_k) {
+			} else if (sim_params->protein_model.external_k[0] > external_k) {
 				fprintf(stderr, "annealing complete \n");
 				sim_params->protein_model.external_k[0] = external_k;
 			}
@@ -308,20 +307,19 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 				stuckcount++;
 				if (stuckcount >= 1000) {
 					swapInd = rand() % (swapLength + 1);
-					while (swapEnergy[swapInd] >= g_sim.currTargetEnergy) swapInd = rand() % (swapLength + 1);
+					while (swapEnergy[swapInd] >= g_sim.currTargetEnergy)
+						swapInd = rand() % (swapLength + 1);
 					//swapInd = swapLength;
 					fprintf(stderr, "swap out stuck curr %g swap %g best %g\n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 					copybetween(chain, swapChains[swapInd]);
 					lastTargetEnergy = swapEnergy[swapInd];
-					lastIndex = currIndex;
-					stuckcount = 0;
+					lastIndex	 = currIndex;
+					stuckcount	 = 0;
 				}
 				continue;
-			}
-			else {
-				stuckcount = 0;
+			} else {
+				stuckcount	 = 0;
 				lastTargetEnergy = g_sim.currTargetEnergy;
-
 			}
 			//best energy found
 			if (g_sim.currTargetEnergy - g_sim.targetBest < -0.001) {
@@ -332,13 +330,14 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 				}
 
 				//record energy and reset indices;
-				resetIndex = currIndex;
-				bestIndex = currIndex;
-				lastIndex = currIndex;
+				resetIndex    = currIndex;
+				bestIndex     = currIndex;
+				lastIndex     = currIndex;
 				lastGoodIndex = currIndex;
 				//write to swap pool
 				for (ind = 0; ind < swapLength; ind++) {
-					if (swapEnergy[ind] == 9999.) swapInd = ind;
+					if (swapEnergy[ind] == 9999.)
+						swapInd = ind;
 					if (calculateRMSD(swapChains[ind], chain) < rmsdCutoff) {
 						inCache = 1;
 						//fprintf(stderr, "inCache");
@@ -357,16 +356,16 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 				}
 				if (inCache != 1) {
 					if (swapEnergy[swapInd] != 9999.) {
-						swapInd = rand() % swapLength;
+						swapInd	 = rand() % swapLength;
 						swapInd2 = rand() % swapLength;
-						swapInd = swapEnergy[swapInd] > swapEnergy[swapInd2] ? swapInd : swapInd2;
+						swapInd	 = swapEnergy[swapInd] > swapEnergy[swapInd2] ? swapInd : swapInd2;
 					}
-					
+
 					//sprintf(swapname, "swap%d.pdb", swapInd);
 					//swapFile = fopen(swapname, "w+");
 					//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
 					//fclose(swapname);
-					//copybetween(chain, swapChains[swapInd]);	
+					//copybetween(chain, swapChains[swapInd]);
 					if (swapEnergy[swapInd] < 0) {
 						fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
 						tests(swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
@@ -394,46 +393,44 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 				//swapFile = fopen(swapname, "w+");
 				//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
 				//fclose(swapname);
-			}
-			else if ((currIndex - bestIndex) > noImprovStopSteps) {
+			} else if ((currIndex - bestIndex) > noImprovStopSteps) {
 				fprintf(stderr, "No improvement after %d runs last best %d, stops here.\n", i, bestIndex);
 				stopSignal = 1;
 				break;
-			}
-			else if ((currIndex - resetIndex) > noImprovHeatSteps && currIndex - mutateIndex > swapMutateSteps && sim_params->protein_model.external_k[0] == external_k) {
+			} else if ((currIndex - resetIndex) > noImprovHeatSteps && currIndex - mutateIndex > swapMutateSteps && sim_params->protein_model.external_k[0] == external_k) {
 				sim_params->protein_model.external_k[0] = external_k * heatFactor;
 				fprintf(stderr, "No improvement after %d, Heat up system\n", noImprovHeatSteps);
 				swapInd = rand() % (swapLength + 1);
-				while (swapEnergy[swapInd] > g_sim.targetBest + goodEnergyDiff) swapInd = rand() % (swapLength + 1);
+				while (swapEnergy[swapInd] > g_sim.targetBest + goodEnergyDiff)
+					swapInd = rand() % (swapLength + 1);
 				//fprintf(stderr, "swap in best %d \n", swapInd);
 				//swapInd = swapLength;
 
 				copybetween(chain, swapChains[swapInd]);
 
-
-
-				if (swapTransMutate == 1 && rand()%10000 > swapBadProb){
+				if (swapTransMutate == 1 && rand() % 10000 > swapBadProb) {
 					fprintf(stderr, "heat and transmutate curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
 					transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 					mutateIndex = currIndex;
-				} else if (rand()%100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
-					fprintf(stderr, "before flip %g \n",extenergy(chain));
+				} else if (rand() % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
+					fprintf(stderr, "before flip %g \n", extenergy(chain));
 					rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-					fprintf(stderr, "after flip %g \n",extenergy(chain));
+					fprintf(stderr, "after flip %g \n", extenergy(chain));
 					mutateIndex = currIndex;
 				}
 				lastGoodIndex = currIndex;
-				resetIndex = currIndex;
-				lastIndex = currIndex;
+				resetIndex    = currIndex;
+				lastIndex     = currIndex;
 				fprintf(stderr, "swap out no improv curr %g swap %g best %g \n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 			}
 			// good energy found
 			else if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {
 				// check RMSD with the swapping pool
 				for (ind = 0; ind < swapLength; ind++) {
-					if (swapEnergy[ind] == 9999.) swapInd = ind;
+					if (swapEnergy[ind] == 9999.)
+						swapInd = ind;
 					// it is within the clusters
 					if (calculateRMSD(swapChains[ind], chain) < rmsdCutoff) {
 						inCache = 1;
@@ -455,11 +452,11 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 				// it is a new cluster, swap in
 				if (inCache != 1) {
 					if (swapEnergy[swapInd] != 9999.) {
-						swapInd = rand() % swapLength;
+						swapInd	 = rand() % swapLength;
 						swapInd2 = rand() % swapLength;
-						swapInd = swapEnergy[swapInd] > swapEnergy[swapInd2] ? swapInd : swapInd2;
+						swapInd	 = swapEnergy[swapInd] > swapEnergy[swapInd2] ? swapInd : swapInd2;
 					}
-					if (swapEnergy[swapInd]>g_sim.currTargetEnergy){
+					if (swapEnergy[swapInd] > g_sim.currTargetEnergy) {
 						//copybetween(chain, swapChains[swapInd]);
 						fprintf(stderr, "swap in good curr %g swap %g best %g\n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 						//sprintf(swapname, "swap%d.pdb", swapInd);
@@ -478,19 +475,19 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 					}
 				}
 
-				if (currIndex - lastGoodIndex > swapGoodSteps && currIndex - mutateIndex > swapMutateSteps && rand()%10000<swapGoodProb) {
+				if (currIndex - lastGoodIndex > swapGoodSteps && currIndex - mutateIndex > swapMutateSteps && rand() % 10000 < swapGoodProb) {
 					if (swapAneal || external_k == sim_params->protein_model.external_k[0]) {
-
 						swapInd = rand() % (swapLength + 1);
-						while (swapEnergy[swapInd] > g_sim.currTargetEnergy) swapInd = rand() % (swapLength + 1);
+						while (swapEnergy[swapInd] > g_sim.currTargetEnergy)
+							swapInd = rand() % (swapLength + 1);
 						//swapInd = swapLength;
 						fprintf(stderr, "swap out good curr %g swap %g best %g\n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 						copybetween(chain, swapChains[swapInd]);
-						if (rand()%100 < 10 && g_sim.targetBest < 0 && swapFlipChain) {
-							fprintf(stderr, "before flip %g \n",extenergy(chain));
+						if (rand() % 100 < 10 && g_sim.targetBest < 0 && swapFlipChain) {
+							fprintf(stderr, "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-							fprintf(stderr, "after flip %g \n",extenergy(chain));
+							fprintf(stderr, "after flip %g \n", extenergy(chain));
 							mutateIndex = currIndex;
 						}
 						lastGoodIndex = currIndex;
@@ -498,32 +495,32 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 					}
 				}
 				lastIndex = currIndex;
-			}
-			else if (currIndex - lastIndex > swapBadSteps && currIndex - mutateIndex > swapMutateSteps) {
+			} else if (currIndex - lastIndex > swapBadSteps && currIndex - mutateIndex > swapMutateSteps) {
 				if (rand() % 10000 < swapBadProb) {
 					if (swapAneal || external_k == sim_params->protein_model.external_k[0]) {
 						swapInd = rand() % (swapLength + 1);
 						//energy_matrix_print(chain, biasmap, &(sim_params->protein_model));
-						while (swapEnergy[swapInd] - g_sim.targetBest > goodEnergyDiff) swapInd = rand() % (swapLength + 1);
+						while (swapEnergy[swapInd] - g_sim.targetBest > goodEnergyDiff)
+							swapInd = rand() % (swapLength + 1);
 						//swapInd = swapLength;
 						fprintf(stderr, "swap out bad curr %g swap %g best %g curriter %d \n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest, i);
 						copybetween(chain, swapChains[swapInd]);
-						if (rand()%100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
-							fprintf(stderr, "before flip %g \n",extenergy(chain));
+						if (rand() % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
+							fprintf(stderr, "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-							fprintf(stderr, "after flip %g \n",extenergy(chain));
+							fprintf(stderr, "after flip %g \n", extenergy(chain));
 							mutateIndex = currIndex;
 						}
-							
+
 						lastIndex = currIndex;
 						//sim_params->protein_model.external_k[0] = external_k;
 					}
-				}
-				else if (swapTransMutate == 1) {
+				} else if (swapTransMutate == 1) {
 					swapInd = rand() % (swapLength + 1);
 					//energy_matrix_print(chain, biasmap, &(sim_params->protein_model));
-					while (swapEnergy[swapInd] > g_sim.currTargetEnergy) swapInd = rand() % (swapLength + 1);
+					while (swapEnergy[swapInd] > g_sim.currTargetEnergy)
+						swapInd = rand() % (swapLength + 1);
 					//swapInd = swapLength;
 					fprintf(stderr, "transmutate bad curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
 					copybetween(chain, swapChains[swapInd]);
@@ -531,26 +528,26 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 					//flipChain(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 
-					lastIndex = currIndex;
+					lastIndex   = currIndex;
 					mutateIndex = currIndex;
 				}
 			}
-
 		}
 		//clean up
 		for (int i = 0; i < swapLength + 1; i++) {
-			fprintf(sim_params->outfile, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength+1, i);
+			fprintf(sim_params->outfile, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength + 1, i);
 			tests(swapChains[i], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
-			freemem_chain(swapChains[i]); free(swapChains[i]);
+			freemem_chain(swapChains[i]);
+			free(swapChains[i]);
 		}
 
 	}
-    /* regular MC with bestE recorded */
+	/* regular MC with bestE recorded */
 	else if (sim_params->protein_model.opt == 3) {
 		//double targetBestPrev = g_sim.targetBest;
-		double targetBestTemp = g_sim.targetBest;
-		g_sim.targetBest = 9999.;
-		double currTE = 99999.;
+		double targetBestTemp	= g_sim.targetBest;
+		g_sim.targetBest	= 9999.;
+		double currTE		= 99999.;
 		double lastTargetEnergy = 99999.;
 		for (i = 1; i < sim_params->stretch; i++) {
 			targetBestTemp = g_sim.targetBest;
@@ -569,9 +566,7 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 			for (j = 1; (j < sim_params->pace || j < 1024); j++) {
 				//targetBestPrev = g_sim.targetBest;
 				move(chain, chaint, biasmap, 0, &temp, 0, sim_params);
-				currTE = sim_params->protein_model.opt_totE_weight*totenergy(chain) 
-					+ sim_params->protein_model.opt_extE_weight*extenergy(chain)
-					+ sim_params->protein_model.opt_firstlastE_weight*locenergy(chain);
+				currTE = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 				//currTE = targetenergy(chain);
 				if (currTE - g_sim.targetBest < 0.0) {
 					fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
@@ -583,7 +578,7 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 			}
 			fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
 			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
-			//lastTargetEnergy = currTE;			
+			//lastTargetEnergy = currTE;
 			/* annealing or tempering swap */
 			if (--k == 0) {
 				thermoswap(chain, sim_params);
@@ -619,21 +614,21 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 			}
 #ifdef PARALLEL
 			//uncomment this part if you want the energies of each replica
-			static FILE* fptr;
+			static FILE *fptr;
 			if (fptr == NULL) {
 				char filename[1024];
 				sprintf(filename, "%d.temp", rank);
 				fptr = fopen(filename, "w");
-				fprintf(fptr, "#T: %f\n", 1000.0 / (1.9858775*sim_params->thermobeta) - 273.15);
+				fprintf(fptr, "#T: %f\n", 1000.0 / (1.9858775 * sim_params->thermobeta) - 273.15);
 			}
 			fprintf(fptr, "%f %f\n", sim_params->thermobeta, totenergy(chain));
 
-			static FILE* fptr_pdb;
+			static FILE *fptr_pdb;
 			if (fptr_pdb == NULL) {
 				char filename_pdb[1024];
 				sprintf(filename_pdb, "%d.pdb", rank);
 				fptr_pdb = fopen(filename_pdb, "w");
-				fprintf(fptr_pdb, "#T: %f\n", 1000.0 / (1.9858775*sim_params->thermobeta) - 273.15);
+				fprintf(fptr_pdb, "#T: %f\n", 1000.0 / (1.9858775 * sim_params->thermobeta) - 273.15);
 				double tttt = totenergy(chain);
 				pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), fptr_pdb, &tttt);
 			}
@@ -645,9 +640,9 @@ void simulate(Chain * chain, Chaint *chaint, Biasmap* biasmap, simulation_params
 			fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
 			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 		}
-		
 	}
-	freemem_chain(chain2); free(chain2);
+	freemem_chain(chain2);
+	free(chain2);
 }
 
 char *read_options(int argc, char *argv[], simulation_params *sim_params)
@@ -656,34 +651,33 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 	double thermobeta;
 	int lowtemp;
 	double beta1 = 1.0, beta2 = 0.0; //, bstp = 1.0;
-	unsigned int intrvl = 16384;
+	unsigned int intrvl	   = 16384;
 	unsigned int nswap_per_try = 16384;
-	int NS = 0; //1 = yes
-	int iter_max = 1000;
-	int num_NS_per_checkpoint = 0;
+	int NS			   = 0; //1 = yes
+	int iter_max		   = 1000;
+	int num_NS_per_checkpoint  = 0;
 	char checkpoint_filename[256];
-	int checkpoint_counter = 0;
-	int checkpoint = 0;
+	int checkpoint_counter	    = 0;
+	int checkpoint		    = 0;
 	int restart_from_checkpoint = 0;
 
 	int i, opt;
-	char *retval = NULL;
-	double acceptance_rate = sim_params->acceptance_rate;
-	double amplitude = sim_params->amplitude;
-	int keep_amplitude_fixed = sim_params->keep_amplitude_fixed;
-	char error_string[DEFAULT_LONG_STRING_LENGTH]="";
-
+	char *retval				      = NULL;
+	double acceptance_rate			      = sim_params->acceptance_rate;
+	double amplitude			      = sim_params->amplitude;
+	int keep_amplitude_fixed		      = sim_params->keep_amplitude_fixed;
+	char error_string[DEFAULT_LONG_STRING_LENGTH] = "";
 
 	for (i = 1; i < argc; i++) {
 		if (argv[i][0] != '-') {
 			//if (freopen(argv[i], "r", stdin) == NULL)
 			//try to open file
-			if ((sim_params->infile = fopen(argv[i],"r")) == NULL)
+			if ((sim_params->infile = fopen(argv[i], "r")) == NULL)
 				//failed: it must be a sequence
 				retval = argv[i];
-			else
-				if (sim_params->infile_name) free(sim_params->infile_name);
-				copy_string(&(sim_params->infile_name),argv[i]);
+			else if (sim_params->infile_name)
+				free(sim_params->infile_name);
+			copy_string(&(sim_params->infile_name), argv[i]);
 			continue;
 		}
 
@@ -694,106 +688,107 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 		switch (opt) {
 		case 'a':
 			sscanf(argv[i], "%lf", &acceptance_rate);
-			if(acceptance_rate > 1.0 || acceptance_rate <= 0.0){
-			  fprintf(stderr,"Acceptance rate must be between 0.0 and 1.0, setting it to 0.5\n");
-			  acceptance_rate = 0.5; 	
+			if (acceptance_rate > 1.0 || acceptance_rate <= 0.0) {
+				fprintf(stderr, "Acceptance rate must be between 0.0 and 1.0, setting it to 0.5\n");
+				acceptance_rate = 0.5;
 			}
-			sim_params->acceptance_rate = acceptance_rate;			
-			
+			sim_params->acceptance_rate = acceptance_rate;
+
 			break;
 		case 'A': //amplitude
-			sscanf(argv[i], "%lf,%d", &amplitude,&keep_amplitude_fixed);
-			if(amplitude > 0.0 || amplitude <= -M_PI){
-			  fprintf(stderr,"Amplitude must be between -PI and 0.0, setting it to -0.25\n");
-			  amplitude = -0.25;
+			sscanf(argv[i], "%lf,%d", &amplitude, &keep_amplitude_fixed);
+			if (amplitude > 0.0 || amplitude <= -M_PI) {
+				fprintf(stderr, "Amplitude must be between -PI and 0.0, setting it to -0.25\n");
+				amplitude = -0.25;
 			}
-			sim_params->amplitude = amplitude;
+			sim_params->amplitude		 = amplitude;
 			sim_params->keep_amplitude_fixed = keep_amplitude_fixed;
 			break;
 		case 'b':
 			sscanf(argv[i], "%lf-%lf:%u,%u", &beta1, &beta2, &intrvl, &nswap_per_try);
-			sim_params->beta1 = beta1;
-			sim_params->beta2 = beta2;
-			sim_params->intrvl = intrvl;
+			sim_params->beta1	  = beta1;
+			sim_params->beta2	  = beta2;
+			sim_params->intrvl	  = intrvl;
 			sim_params->nswap_per_try = nswap_per_try;
 			break;
 		case 'c':
-			sscanf(argv[i],"%lf",&thermobeta);
-		    thermobeta = 298.0/(thermobeta+273.0);
-		    lowtemp = 1;
+			sscanf(argv[i], "%lf", &thermobeta);
+			thermobeta	       = 298.0 / (thermobeta + 273.0);
+			lowtemp		       = 1;
 			sim_params->thermobeta = thermobeta;
-			sim_params->lowtemp = lowtemp;
+			sim_params->lowtemp    = lowtemp;
 			break;
 		case 'C':
-			sscanf(argv[i], "%d,%256s",&num_NS_per_checkpoint,checkpoint_filename);
-			checkpoint = 1;
+			sscanf(argv[i], "%d,%256s", &num_NS_per_checkpoint, checkpoint_filename);
+			checkpoint			  = 1;
 			sim_params->num_NS_per_checkpoint = num_NS_per_checkpoint;
-			sim_params->checkpoint_filename = realloc(sim_params->checkpoint_filename,DEFAULT_SHORT_STRING_LENGTH);
-			strcpy(sim_params->checkpoint_filename,checkpoint_filename);
+			sim_params->checkpoint_filename	  = realloc(sim_params->checkpoint_filename, DEFAULT_SHORT_STRING_LENGTH);
+			strcpy(sim_params->checkpoint_filename, checkpoint_filename);
 			sim_params->checkpoint = checkpoint;
 			break;
 		case 'f':
 			//if (freopen(argv[i], "r", stdin) == NULL)
 			//try to open file
-			if ((sim_params->infile = fopen(argv[i],"r")) == NULL)
+			if ((sim_params->infile = fopen(argv[i], "r")) == NULL)
 				//failed: it must be a sequence
 				retval = argv[i];
-			else
-				if (sim_params->infile_name) free(sim_params->infile_name);
-				copy_string(&(sim_params->infile_name),argv[i]);
+			else if (sim_params->infile_name)
+				free(sim_params->infile_name);
+			copy_string(&(sim_params->infile_name), argv[i]);
 			break;
 		case 'm':
-		    sscanf(argv[i], "%u", &iter_max);
+			sscanf(argv[i], "%u", &iter_max);
 			sim_params->iter_max = iter_max;
 			break;
 		case 'M':
-		    sscanf(argv[i],"%u",&(sim_params->number_initial_MC));
-		    break;
+			sscanf(argv[i], "%u", &(sim_params->number_initial_MC));
+			break;
 		case 'n':
-		    NS = 1;
+			NS	       = 1;
 			sim_params->NS = NS;
-		    i--;
-		    break;
+			i--;
+			break;
 		case 'o':
 			//freopen(argv[i], "w", stdout);
-			if ((sim_params->outfile = fopen(argv[i],"w")) == NULL)
+			if ((sim_params->outfile = fopen(argv[i], "w")) == NULL)
 				stop("Could not open output file.\n");
-			else
-				if (sim_params->outfile_name) free(sim_params->outfile_name);
-				copy_string(&(sim_params->outfile_name),argv[i]);
+			else if (sim_params->outfile_name)
+				free(sim_params->outfile_name);
+			copy_string(&(sim_params->outfile_name), argv[i]);
 			break;
 		case 'p':
-			if (sim_params->prm) free(sim_params->prm);
-			copy_string(&sim_params->prm,argv[i]);
+			if (sim_params->prm)
+				free(sim_params->prm);
+			copy_string(&sim_params->prm, argv[i]);
 			break;
 		case 'd':
-			if (strcmp(argv[i],"hard_cutoff")==0) {
-				sim_params->protein_model.vdw_potential=HARD_CUTOFF_VDW_POTENTIAL;
+			if (strcmp(argv[i], "hard_cutoff") == 0) {
+				sim_params->protein_model.vdw_potential = HARD_CUTOFF_VDW_POTENTIAL;
 				set_hard_cutoff_default_params(&(sim_params->protein_model));
-			} else if (strcmp(argv[i],"lj")==0) {
-				sim_params->protein_model.vdw_potential=LJ_VDW_POTENTIAL;
+			} else if (strcmp(argv[i], "lj") == 0) {
+				sim_params->protein_model.vdw_potential = LJ_VDW_POTENTIAL;
 				set_lj_default_params(&(sim_params->protein_model));
-			} else if (strcmp(argv[i],"lj_hard_cutoff")==0) {
-				sim_params->protein_model.vdw_potential=LJ_VDW_POTENTIAL;
+			} else if (strcmp(argv[i], "lj_hard_cutoff") == 0) {
+				sim_params->protein_model.vdw_potential = LJ_VDW_POTENTIAL;
 				set_lj_default_params(&(sim_params->protein_model));
-				sim_params->protein_model.vdw_lj_neighbour_hard=1;
-				sim_params->protein_model.vdw_lj_hbonded_hard=1;
+				sim_params->protein_model.vdw_lj_neighbour_hard = 1;
+				sim_params->protein_model.vdw_lj_hbonded_hard	= 1;
 			} else {
-				sprintf(error_string,"Unknown value for vdW potential model (%s).  It must be one of hard_cutoff and lj.",argv[i]);
+				sprintf(error_string, "Unknown value for vdW potential model (%s).  It must be one of hard_cutoff and lj.", argv[i]);
 				stop(error_string);
 			}
 			break;
 		case 'r':
 			sscanf(argv[i], "%ux%u", &pace, &stretch);
-			sim_params->pace = pace;
+			sim_params->pace    = pace;
 			sim_params->stretch = stretch;
 			break;
 		case 'R':
-			sscanf(argv[i], "%d",&checkpoint_counter);
-			if(checkpoint_counter != -1){
-			  restart_from_checkpoint = 1;
-			  sim_params->checkpoint_counter = checkpoint_counter;
-			  sim_params->restart_from_checkpoint = restart_from_checkpoint;
+			sscanf(argv[i], "%d", &checkpoint_counter);
+			if (checkpoint_counter != -1) {
+				restart_from_checkpoint		    = 1;
+				sim_params->checkpoint_counter	    = checkpoint_counter;
+				sim_params->restart_from_checkpoint = restart_from_checkpoint;
 			}
 			break;
 		case 's':
@@ -811,20 +806,20 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 		}
 	}
 
-	if (sim_params->seq) free(sim_params->seq);
-	copy_string(&(sim_params->seq),retval);
+	if (sim_params->seq)
+		free(sim_params->seq);
+	copy_string(&(sim_params->seq), retval);
 
 	return sim_params->seq;
 }
 
 void graceful_exit(int sig)
 {
-	exit(EXIT_FAILURE);	/* flushes streams too */
+	exit(EXIT_FAILURE); /* flushes streams too */
 }
 
-void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params,unsigned int i)
+void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params, unsigned int i)
 {
-
 	//fprintf(stderr,"SINGLE POINT\n");
 	//fprintf(stderr,"XAA\n");
 	//for (int i = 1; i < chain->NAA; i++) {
@@ -838,61 +833,60 @@ void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulatio
 	//fprintf(stderr,"END XAA\n");
 
 	/* correct peptide if needed */
-	if(sim_params->protein_model.fixit) fixpeptide(chain->aa, chain->NAA, &(sim_params->protein_model)); // PEPTIDE MODIFICATION!!
+	if (sim_params->protein_model.fixit)
+		fixpeptide(chain->aa, chain->NAA, &(sim_params->protein_model)); // PEPTIDE MODIFICATION!!
 	chkpeptide(chain->aa, chain->NAA, &(sim_params->protein_model));
-	update_sim_params_from_chain(chain,sim_params); // updating NAA and seq
+	update_sim_params_from_chain(chain, sim_params); // updating NAA and seq
 
-	biasmap_initialise(chain,biasmap,&(sim_params->protein_model));
-	energy_matrix_calculate(chain,biasmap,&(sim_params->protein_model));
+	biasmap_initialise(chain, biasmap, &(sim_params->protein_model));
+	energy_matrix_calculate(chain, biasmap, &(sim_params->protein_model));
 
 	/* tests before projecting the peptide onto the CRANKITE model */
-	fprintf(sim_params->outfile,"-+- PLAY BLOCK %5d -+-\n", i);
-//	fprintf(sim_params->outfile,"-+- before init %5d -+-\n", i);
-	tests(chain,biasmap,sim_params->tmask, sim_params, 0x1, NULL );
-//	fprintf(sim_params->outfile,"-+- end before init %5d -+-\n", i);
+	fprintf(sim_params->outfile, "-+- PLAY BLOCK %5d -+-\n", i);
+	//	fprintf(sim_params->outfile,"-+- before init %5d -+-\n", i);
+	tests(chain, biasmap, sim_params->tmask, sim_params, 0x1, NULL);
+	//	fprintf(sim_params->outfile,"-+- end before init %5d -+-\n", i);
 
-
-	initialize(chain,chaint,sim_params); // PEPTIDE MODIFICATION!!
+	initialize(chain, chaint, sim_params); // PEPTIDE MODIFICATION!!
 	/* tests before projecting the peptide onto the CRANKITE model */
-	energy_matrix_calculate(chain,biasmap,&(sim_params->protein_model));
-//	fprintf(sim_params->outfile,"-+- after init %5d -+-\n", i);
-	tests(chain,biasmap,sim_params->tmask, sim_params, 0x10, NULL );
-//	fprintf(sim_params->outfile,"-+- end after init %5d -+-\n", i);
-
+	energy_matrix_calculate(chain, biasmap, &(sim_params->protein_model));
+	//	fprintf(sim_params->outfile,"-+- after init %5d -+-\n", i);
+	tests(chain, biasmap, sim_params->tmask, sim_params, 0x10, NULL);
+	//	fprintf(sim_params->outfile,"-+- end after init %5d -+-\n", i);
 }
 
-void set_random_seed(simulation_params *sim_params) {
-
+void set_random_seed(simulation_params *sim_params)
+{
 	if (sim_params->seed == 0)
-		sim_params->seed = (unsigned int) time(NULL);
+		sim_params->seed = (unsigned int)time(NULL);
 
 	/*random seed*/
 #ifdef PARALLEL
-	srand(sim_params->seed + 257 * rank);	/* asynchronous RNG */
+	srand(sim_params->seed + 257 * rank); /* asynchronous RNG */
 	/* if MC, not NS, broadcast synchronous RNG */
-	if(!sim_params->NS){
-	MPI_Bcast(&(sim_params->seed), 1, MPI_UNSIGNED, 0, MPI_COMM_WORLD);
-	  srand16(sim_params->seed);		/* synchronous RNG */
+	if (!sim_params->NS) {
+		MPI_Bcast(&(sim_params->seed), 1, MPI_UNSIGNED, 0, MPI_COMM_WORLD);
+		srand16(sim_params->seed); /* synchronous RNG */
 	}
 #else
 	srand(sim_params->seed);
 #endif
-
 }
 
-void AD_init(Chain *chain, simulation_params *sim_params) {
+void AD_init(Chain *chain, simulation_params *sim_params)
+{
 	if (sim_params->protein_model.external_potential_type == 5) {
-		int hasCYS = 0;
+		int hasCYS  = 0;
 		int hasAroC = 0;
-		int hasNA = 0;
-		for(int i = 1; i < chain->NAA; i++){
-          		if(chain->aa[i].id == 'C')
-                		hasCYS = 1;
-			if(chain->aa[i].id == 'F' || chain->aa[i].id == 'Y' || chain->aa[i].id == 'H')
-                		hasAroC = 1;
-			if(chain->aa[i].id == 'H')
-                		hasNA = 1;
-    		}
+		int hasNA   = 0;
+		for (int i = 1; i < chain->NAA; i++) {
+			if (chain->aa[i].id == 'C')
+				hasCYS = 1;
+			if (chain->aa[i].id == 'F' || chain->aa[i].id == 'Y' || chain->aa[i].id == 'H')
+				hasAroC = 1;
+			if (chain->aa[i].id == 'H')
+				hasNA = 1;
+		}
 
 		transpts_initialise();
 		gridbox_initialise();
@@ -927,7 +921,7 @@ int main(int argc, char *argv[])
 
 	//char *seq;
 	simulation_params sim_params;
-	
+
 	signal(SIGTERM, graceful_exit);
 
 #ifdef PARALLEL
@@ -937,9 +931,8 @@ int main(int argc, char *argv[])
 	MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
 
-	
 	/* SET SIMULATION PARAMS */
-	param_initialise(&sim_params); //set default
+	param_initialise(&sim_params);			    //set default
 	set_lj_default_params(&(sim_params.protein_model)); // set the default parameters for the LJ model
 	read_options(argc, argv, &sim_params);
 
@@ -947,164 +940,182 @@ int main(int argc, char *argv[])
 
 	set_random_seed(&sim_params);
 
-
-
 	/* set different default simulation params for NS and MC */
-	if(sim_params.NS){
-	  if(sim_params.tmask == 0x0) sim_params.tmask = 0x18803;
-	  if(sim_params.pace == 0) {sim_params.pace = 1; sim_params.stretch = 1000;}
+	if (sim_params.NS) {
+		if (sim_params.tmask == 0x0)
+			sim_params.tmask = 0x18803;
+		if (sim_params.pace == 0) {
+			sim_params.pace	   = 1;
+			sim_params.stretch = 1000;
+		}
 	} else {
-	  if(sim_params.tmask == 0x0) sim_params.tmask = 0x3;
-	  sim_params.tmask |= 0x8800;
-	  if(sim_params.pace==0) {sim_params.pace = 4096; sim_params.stretch = 16;} 
+		if (sim_params.tmask == 0x0)
+			sim_params.tmask = 0x3;
+		sim_params.tmask |= 0x8800;
+		if (sim_params.pace == 0) {
+			sim_params.pace	   = 4096;
+			sim_params.stretch = 16;
+		}
 	}
 
 	/* set temperature for MC */
-	if(!sim_params.NS){
-	  thermoset(&sim_params);
+	if (!sim_params.NS) {
+		thermoset(&sim_params);
 	}
 
 	/* INITIALISE PROTEIN MODEL */
 
 	//model_param_initialise(&(sim_params.protein_model));
-	model_param_read(sim_params.prm,&(sim_params.protein_model),&(sim_params.flex_params));
+	model_param_read(sim_params.prm, &(sim_params.protein_model), &(sim_params.flex_params));
 
 	ramaprob_initialise();
-	
+
 	initialize_sidechain_properties(&(sim_params.protein_model));
 	vdw_cutoff_distances_calculate(&sim_params, stderr, 0);
 	peptide_init();
-	param_print(sim_params,sim_params.outfile); //read-in    
+	param_print(sim_params, sim_params.outfile); //read-in
 
 	/* HERE STARTS THE ACTUAL SIMULATION */
 
-	if(!sim_params.NS){
-	    /* allocate memory for the peptide */
-	    Chain *chain = (Chain *)malloc(sizeof(Chain)); chain->NAA = 0;
-            Chaint* chaint = (Chaint *)malloc(sizeof(Chaint));
-      	    chain->NAA =0;
-      	    chain->aa = NULL; chain->xaa = NULL; chain->erg = NULL; chain->xaa_prev = NULL;
-      	    chaint->aat = NULL; chaint->xaat = NULL; chaint->ergt = NULL; chaint->xaat_prev = NULL;
-	    /* allocate memory for the biasmap */
-            Biasmap *biasmap = (Biasmap *)malloc(sizeof(Biasmap));
-      	    biasmap->distb = NULL;
+	if (!sim_params.NS) {
+		/* allocate memory for the peptide */
+		Chain *chain	  = (Chain *)malloc(sizeof(Chain));
+		chain->NAA	  = 0;
+		Chaint *chaint	  = (Chaint *)malloc(sizeof(Chaint));
+		chain->NAA	  = 0;
+		chain->aa	  = NULL;
+		chain->xaa	  = NULL;
+		chain->erg	  = NULL;
+		chain->xaa_prev	  = NULL;
+		chaint->aat	  = NULL;
+		chaint->xaat	  = NULL;
+		chaint->ergt	  = NULL;
+		chaint->xaat_prev = NULL;
+		/* allocate memory for the biasmap */
+		Biasmap *biasmap = (Biasmap *)malloc(sizeof(Biasmap));
+		biasmap->distb	 = NULL;
 
-	   /* read in / generate the peptide */
-	   if (sim_params.seq != NULL) {
+		/* read in / generate the peptide */
+		if (sim_params.seq != NULL) {
+			//if (sim_params.protein_model.external_constrained_aalist_file) {
+			//	stop("constraints unimplemented!");
+			//}
+			/* build peptide from scratch, do not do tests */
+			build_peptide_from_sequence(chain, chaint, sim_params.seq, &sim_params);
+			AD_init(chain, &sim_params);
+			mark_fixed_aa_from_file(chain, &sim_params);
+			mark_constrained_aa_from_file(chain, &sim_params);
+			chkpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
+			update_sim_params_from_chain(chain, &sim_params); // updating NAA and seq
+			biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
+			energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
 
-		//if (sim_params.protein_model.external_constrained_aalist_file) {
-		//	stop("constraints unimplemented!");
-		//}
-		/* build peptide from scratch, do not do tests */
-		build_peptide_from_sequence(chain,chaint,sim_params.seq, &sim_params);
-		AD_init(chain,&sim_params);
-		mark_fixed_aa_from_file(chain,&sim_params);
-		mark_constrained_aa_from_file(chain,&sim_params);
-		chkpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
-		update_sim_params_from_chain(chain,&sim_params); // updating NAA and seq
-		biasmap_initialise(chain,biasmap,&(sim_params.protein_model));		
-		energy_matrix_calculate(chain,biasmap,&(sim_params.protein_model));
-	    
-	    
-	   } else { /* read in peptide */
+		} else { /* read in peptide */
 
-		unsigned int i;
-		int readin = 0;
+			unsigned int i;
+			int readin = 0;
 
-		if (sim_params.stretch == 0) { /* single point testing */
+			if (sim_params.stretch == 0) { /* single point testing */
 
 #ifdef PARALLEL
-		   if (rank==0) {  // only do the tests and printing on the master node
-		   fprintf(stderr,"WARNING! Single point tests are done on the master node only!  A parallel call with stretch=0 might waste resources.\n");
+				if (rank == 0) { // only do the tests and printing on the master node
+					fprintf(stderr, "WARNING! Single point tests are done on the master node only!  A parallel call with stretch=0 might waste resources.\n");
 #endif
-			fprintf(stderr,"INFO: 0 MC step was asked for.  Only doing tests on the PDB entries.\n");
-			/* while reading, do test one by one, to save memory */
+					fprintf(stderr, "INFO: 0 MC step was asked for.  Only doing tests on the PDB entries.\n");
+					/* while reading, do test one by one, to save memory */
 
-			for (i = 1; pdbin(chain,&sim_params,sim_params.infile) != EOF; i++) {
-			    mark_fixed_aa_from_file(chain,&sim_params);
-			    mark_constrained_aa_from_file(chain,&sim_params);
-			    single_point_test(chain,chaint,biasmap,&sim_params,i);
-			}
+					for (i = 1; pdbin(chain, &sim_params, sim_params.infile) != EOF; i++) {
+						mark_fixed_aa_from_file(chain, &sim_params);
+						mark_constrained_aa_from_file(chain, &sim_params);
+						single_point_test(chain, chaint, biasmap, &sim_params, i);
+					}
 #ifdef PARALLEL
-		    }
+				}
 #endif
 
-		} else { /* reading in for an MC simulation */
+			} else { /* reading in for an MC simulation */
 #ifdef PARALLEL
-			fprintf(stderr, "INFO: Attempting a parallel tempering simulation.\n");
-			/* parallel tempering: upto max(rank) initial configs */
-			int i;
-			int retv;
-			for (i = 0; (retv = pdbin(chain, &sim_params, sim_params.infile)) != EOF && i < rank; i++)  readin = 1;
-			if (!(retv > 0) && readin == 0)  fprintf(stderr, "WARNING! Rank %d did not read in a PDB\n", rank);
-			else readin = 1; //fix rank 0 (readin==0) warning
+				fprintf(stderr, "INFO: Attempting a parallel tempering simulation.\n");
+				/* parallel tempering: upto max(rank) initial configs */
+				int i;
+				int retv;
+				for (i = 0; (retv = pdbin(chain, &sim_params, sim_params.infile)) != EOF && i < rank; i++)
+					readin = 1;
+				if (!(retv > 0) && readin == 0)
+					fprintf(stderr, "WARNING! Rank %d did not read in a PDB\n", rank);
+				else
+					readin = 1; //fix rank 0 (readin==0) warning
 
 #else
-				 /* serial MC:  only last entry */
-			fprintf(stderr, "INFO: Attempting a serial MC simulation.\n");
-			unsigned int i;
+				/* serial MC:  only last entry */
+				fprintf(stderr, "INFO: Attempting a serial MC simulation.\n");
+				unsigned int i;
 
-			for (i = 1; pdbin(chain, &sim_params, sim_params.infile) != EOF; i++);
-			if (i>2) fprintf(stderr, "WARNING! First %d entries in the input PDB will be ignored, only using last one for the MC simulation.\n", i - 1);
-			if (i == 1) {
-				stop("ERROR! EOF while reading in from input PDB file.");
-			}
-			readin = 1;
+				for (i = 1; pdbin(chain, &sim_params, sim_params.infile) != EOF; i++)
+					;
+				if (i > 2)
+					fprintf(stderr, "WARNING! First %d entries in the input PDB will be ignored, only using last one for the MC simulation.\n", i - 1);
+				if (i == 1) {
+					stop("ERROR! EOF while reading in from input PDB file.");
+				}
+				readin = 1;
 #endif
 
-			/* project the peptide onto the CRANKITE model and do the initial tests for serial MC */
-			if (readin) {
-				if (sim_params.protein_model.fixit) fixpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
-				chkpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
-				mark_fixed_aa_from_file(chain, &sim_params);
-				mark_constrained_aa_from_file(chain, &sim_params);
-			}
-			update_sim_params_from_chain(chain, &sim_params); // updating NAA and seq
-															  //fprintf(stderr,"Updated sim_params->seq: %s\n",sim_params.seq); //this also has a starting A which is not part of the polypeptide
+				/* project the peptide onto the CRANKITE model and do the initial tests for serial MC */
+				if (readin) {
+					if (sim_params.protein_model.fixit)
+						fixpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
+					chkpeptide(chain->aa, chain->NAA, &(sim_params.protein_model));
+					mark_fixed_aa_from_file(chain, &sim_params);
+					mark_constrained_aa_from_file(chain, &sim_params);
+				}
+				update_sim_params_from_chain(chain, &sim_params); // updating NAA and seq
+										  //fprintf(stderr,"Updated sim_params->seq: %s\n",sim_params.seq); //this also has a starting A which is not part of the polypeptide
 
 #ifndef PARALLEL
-			fprintf(sim_params.outfile, "-+- PLAY BLOCK %5d -+-\n", --i);
-			/* initialise the biasmap and energy matrix before testing in case some pre-initialisation tests need energies */
-			biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
-			energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
-			tests(chain, biasmap, sim_params.tmask, &sim_params, 0x1, NULL);
+				fprintf(sim_params.outfile, "-+- PLAY BLOCK %5d -+-\n", --i);
+				/* initialise the biasmap and energy matrix before testing in case some pre-initialisation tests need energies */
+				biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
+				energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
+				tests(chain, biasmap, sim_params.tmask, &sim_params, 0x1, NULL);
 #endif
-			initialize(chain, chaint, &sim_params); // peptide modification
-													/* allocate energy matrix and read in biasmap */
-			biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
-			AD_init(chain,&sim_params);
-			energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
+				initialize(chain, chaint, &sim_params); // peptide modification
+									/* allocate energy matrix and read in biasmap */
+				biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
+				AD_init(chain, &sim_params);
+				energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
 #ifndef PARALLEL
-			/* initial test */
-			tests(chain, biasmap, sim_params.tmask, &sim_params, 0x10, NULL);
+				/* initial test */
+				tests(chain, biasmap, sim_params.tmask, &sim_params, 0x10, NULL);
 #endif
-		   }
-	   }
+			}
+		}
 
-	/* MC */
-	simulate(chain,chaint,biasmap,&sim_params);
-	/* print last snapshots for restart */
+		/* MC */
+		simulate(chain, chaint, biasmap, &sim_params);
+		/* print last snapshots for restart */
 #ifdef PARALLEL
-	FILE* fptr1;
-	char filename1[1024];
-	sprintf(filename1, "%d_last.pdb", rank);
-	fptr1 = fopen(filename1, "w");
-	pdbprint(chain->aa, chain->NAA, &(sim_params.protein_model), fptr1, NULL);
-	fclose(fptr1);
+		FILE *fptr1;
+		char filename1[1024];
+		sprintf(filename1, "%d_last.pdb", rank);
+		fptr1 = fopen(filename1, "w");
+		pdbprint(chain->aa, chain->NAA, &(sim_params.protein_model), fptr1, NULL);
+		fclose(fptr1);
 #endif
 
-	finalize(chain,chaint,biasmap); //free memory allocated in initialize
-     
+		finalize(chain, chaint, biasmap); //free memory allocated in initialize
+
 	} else { /* Nested Sampling, parallel or serial */
-	  nestedsampling(sim_params.pace,sim_params.stretch,&sim_params);
+		nestedsampling(sim_params.pace, sim_params.stretch, &sim_params);
 	}
-	
+
 	param_finalise(&sim_params);
 
 #ifdef PARALLEL
-    /* finalise MPI */
-    MPI_Finalize();
-	if (rank == 0);
+	/* finalise MPI */
+	MPI_Finalize();
+	if (rank == 0)
+		;
 #endif
 
 	fprintf(stderr, "best target energy %g\n", g_sim.targetBest);
@@ -1121,6 +1132,6 @@ int main(int argc, char *argv[])
 	free(g_map.glyprob);
 
 	//print out the timing
-	fprintf(stderr,"The program has successfully finished in %d seconds. :)  Bye-bye!\n", time(NULL)- startTime);
+	fprintf(stderr, "The program has successfully finished in %d seconds. :)  Bye-bye!\n", time(NULL) - startTime);
 	return EXIT_SUCCESS;
 }

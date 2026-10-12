@@ -1,0 +1,19 @@
+BasedOnStyle: LLVM
+Language: Cpp
+UseTab: Always
+TabWidth: 8
+IndentWidth: 8
+ContinuationIndentWidth: 8
+BreakBeforeBraces: Linux
+ColumnLimit: 0
+SortIncludes: false
+AlignConsecutiveMacros: true        # 作者刻意对齐了 #define
+AlignConsecutiveAssignments: true
+AlignConsecutiveDeclarations: false
+AlignTrailingComments: true         # 及行尾注释
+ReflowComments: false               # 不要重排注释
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+KeepEmptyLinesAtTheStartOfBlocks: false
+SpaceAfterCStyleCast: false
