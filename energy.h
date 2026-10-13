@@ -52,6 +52,10 @@ struct map_state {
 	int gridTotal;				/* NX * NY * NZ */
 	double gridMaxX, gridMaxY, gridMaxZ;	/* N - 1, as doubles */
 	double *gridmapvalues[9];
+	/* Per-table [min,max] of the loaded values.  The trilinear weights are
+	   non-negative and sum to one, so an interpolated value can never leave
+	   this range -- which makes these usable as a rigorous lower bound. */
+	double mapMin[9], mapMax[9];
 	int transPtsCount;
 	double *Xpts;
 	double *Ypts;

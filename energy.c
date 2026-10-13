@@ -647,13 +647,28 @@ void gridmap_initialise(char *filename, int atype)
 	}
 	char line[256];
 	int i = 0;
+	int nseen = 0;
+	double vmin = 0.0, vmax = 0.0;
+
 	while (fgets(line, sizeof(line), gridmap_file)) {
 		if (i < 6) {
 			i++;
 			continue;
 		}
-		curr_gridmap_values[i - 6] = lower_gridenergy(atof(line));
+		{
+			double v = lower_gridenergy(atof(line));
+			curr_gridmap_values[i - 6] = v;
+			if (nseen == 0 || v < vmin)
+				vmin = v;
+			if (nseen == 0 || v > vmax)
+				vmax = v;
+			nseen++;
+		}
 		i++;
+	}
+	if (atype >= 0 && atype < 9 && nseen > 0) {
+		g_map.mapMin[atype] = vmin;
+		g_map.mapMax[atype] = vmax;
 	}
 	fclose(gridmap_file);
 }
@@ -1941,6 +1956,21 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
 	return 0;
 }
 
+/* Rigorous lower bound on gridenergy() for one atom of a given type/charge.
+   See apply_pruning.py: the interpolation weights are non-negative and sum to
+   one, so the interpolated value lies inside the table's range; the clash term
+   and the out-of-box / out-of-range branches are all >= 0. */
+static double gridenergy_lower_bound(int atype, double charge)
+{
+	double ab = (charge >= 0. ? charge : -charge);
+	double eterm = (charge >= 0. ? charge * g_map.mapMin[7]
+				     : charge * g_map.mapMax[7]);
+	double dterm = ab * g_map.mapMin[8];	/* d map is >= 0 */
+	double lo = g_map.mapMin[atype] + eterm + dterm;
+
+	return lo < 0.0 ? lo : 0.0;
+}
+
 double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
@@ -2044,9 +2074,18 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 			}
 		}
 #else
+		/* suffix[j] = sum of the lower bounds of atoms j..nbAtoms-1.  A rotamer
+		   whose running score already exceeds bestScore minus that remainder
+		   cannot win, so the scan can stop early without changing any result. */
+		double suffix[nbAtoms + 1];
+		suffix[nbAtoms] = 0.0;
+		for (int nn = nbAtoms - 1; nn >= 0; nn--)
+			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
+
 		for (i = 0; i < nbRot; i++) {
 			score		   = 0.0;
 			clash		   = 0;
+			int pruned = 0;	/* set once the bound proves this rotamer cannot win */
 			sideChainCenter[0] = 0.0;
 			sideChainCenter[1] = 0.0;
 			sideChainCenter[2] = 0.0;
@@ -2056,6 +2095,8 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
 				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
 				//fprintf(stderr, "test type %i\n", atypes[i]);
+				if (pruned)
+					continue;	/* coordinates are still needed for tc[a->SCRot] */
 				if (atypes[j] != 3) { // ignore H atoms when calculating center of side chain
 					sideChainCenter[0] += tc[i][j][0];
 					sideChainCenter[1] += tc[i][j][1];
@@ -2066,10 +2107,14 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 				}
 
 				score += gridenergy(tc[i][j][0], tc[i][j][1], tc[i][j][2], atypes[j], charges[j]);
+				if (score + suffix[j + 1] >= bestScore)
+					pruned = 1;	/* cannot beat the incumbent */
 			}
 			//fprintf(stderr, "num %d id %c test nbROT %i type %i score %g \n",a->num,a->id, i, atypes[j], score);
 			//if (clash) break;
-			if (score < bestScore) {
+			/* j == nbAtoms means the scan was not pruned, i.e. score is a
+			   complete score; a pruned rotamer's partial score is meaningless. */
+			if (!pruned && score < bestScore) {
 				bestScore	       = score;
 				a->SCRot	       = i;
 				bestSideChainCenter[0] = sideChainCenter[0] / nbHeavyAtoms;
