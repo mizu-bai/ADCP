@@ -1798,154 +1798,90 @@ __attribute__((destructor)) static void clash_stats_dump(void)
 #endif
 
 
-/* --- spatial grid for checkClash -------------------------------------
+
+/* --- clash test over a structure-of-arrays copy of the fixed points ---
  *
- * checkClash scans every fixed-chain point for every rotamer atom, and 95%
- * of its calls walk the whole list and find nothing.  Binning the points
- * into cells of the clash radius turns each query into 27 cell lookups plus
- * a handful of real distance tests.
+ * checkClash() walks the fixed-chain points once per rotamer atom, and 95%
+ * of those walks find nothing.  Two things make the walk slow: the points
+ * are stored interleaved (x,y,z,x,y,z,...), which no vector unit likes, and
+ * the loop returns early, which stops a compiler from vectorising it at all.
  *
- * The test stays exhaustive -- a point closer than 2.2 A always lands in the
- * query's own cell or one of its 26 neighbours -- so checkClash returns
- * exactly the same boolean as the linear scan, just faster.
+ * Copying the points into three parallel arrays once per residue search
+ * fixes the layout, and OR-ing the comparison instead of returning early
+ * fixes the control flow.  Neither changes the arithmetic: each lane
+ * evaluates (x-a)^2 + (y-b)^2 + (z-c)^2 in the same order as before, and
+ * the answer is only ever used as a boolean.
+ *
+ * The loop is written in plain C on purpose.  It is what a SYCL device
+ * kernel would look like, so it can be moved to the device later without
+ * being rewritten, and it lets each build pick its own instruction set
+ * instead of pinning the source to one.
  */
-#define CLASH_R2	4.84
-#define CLASH_CELL	2.2
-#define CLASH_MAXCELLS	200000
+#define CLASH_R2   4.84
+#define CLASH_PAD  1e30		/* far outside any box: never a hit */
 
-typedef struct {
-	const double *owner;	/* setCoords this grid was built from */
-	int owner_ind;
-	int valid;
-	int nx, ny, nz;
-	double ox, oy, oz;
-	int *head, *gen, *next;
-	int cap_cells, cap_pts;
-	int cur_gen;
-} clash_grid_t;
+static double *g_sx = NULL, *g_sy = NULL, *g_sz = NULL;
+static int g_sn = 0, g_sn4 = 0, g_scap = 0, g_svalid = 0;
 
-static clash_grid_t g_cg;
-
-static void clash_grid_build(const double *setCoords, int ind)
+static void clash_soa_build(const double *setCoords, int ind)
 {
-	int i, n = ind / 3;
+	int k, n = ind / 3;
 
-	g_cg.owner     = setCoords;
-	g_cg.owner_ind = ind;
-	g_cg.valid     = 0;
+	g_svalid = 0;
+	g_sn	 = n;
+	g_sn4	 = (n + 3) & ~3;
 	if (n <= 0)
 		return;
-
-	double mn0 = 1e30, mn1 = 1e30, mn2 = 1e30, mx0 = -1e30, mx1 = -1e30, mx2 = -1e30;
-	for (i = 0; i < n; i++) {
-		double a = setCoords[3 * i], b = setCoords[3 * i + 1], c = setCoords[3 * i + 2];
-		if (a < mn0) mn0 = a;
-		if (a > mx0) mx0 = a;
-		if (b < mn1) mn1 = b;
-		if (b > mx1) mx1 = b;
-		if (c < mn2) mn2 = c;
-		if (c > mx2) mx2 = c;
-	}
-	/* One cell of halo on every side.  The halo is never written to, so
-	   its generation stamp stays 0 while cur_gen starts at 1, which lets
-	   clash_grid_query run its 27-cell window without a single bounds
-	   check -- those branches are data dependent and were mispredicting
-	   often enough to cost more than the distance tests themselves. */
-	int nx = (int)((mx0 - mn0) / CLASH_CELL) + 1 + 2;
-	int ny = (int)((mx1 - mn1) / CLASH_CELL) + 1 + 2;
-	int nz = (int)((mx2 - mn2) / CLASH_CELL) + 1 + 2;
-	if ((double)nx * ny * nz > CLASH_MAXCELLS)
-		return; /* pathological box: keep the linear scan */
-
-	if (nx * ny * nz > g_cg.cap_cells) {
-		free(g_cg.head);
-		free(g_cg.gen);
-		g_cg.cap_cells = nx * ny * nz;
-		g_cg.head      = (int *)malloc((size_t)g_cg.cap_cells * sizeof(int));
-		g_cg.gen       = (int *)calloc((size_t)g_cg.cap_cells, sizeof(int));
-		g_cg.cur_gen   = 0;
-	}
-	if (n > g_cg.cap_pts) {
-		free(g_cg.next);
-		g_cg.cap_pts = n;
-		g_cg.next    = (int *)malloc((size_t)n * sizeof(int));
-	}
-	if (!g_cg.head || !g_cg.gen || !g_cg.next)
-		return;
-
-	g_cg.nx = nx; g_cg.ny = ny; g_cg.nz = nz;
-	g_cg.ox = mn0; g_cg.oy = mn1; g_cg.oz = mn2;
-
-	/* generation stamps instead of clearing the grid on every call */
-	if (++g_cg.cur_gen <= 0) {
-		memset(g_cg.gen, 0, (size_t)g_cg.cap_cells * sizeof(int));
-		g_cg.cur_gen = 1;
-	}
-	for (i = 0; i < n; i++) {
-		int cx = (int)((setCoords[3 * i] - mn0) / CLASH_CELL) + 1;
-		int cy = (int)((setCoords[3 * i + 1] - mn1) / CLASH_CELL) + 1;
-		int cz = (int)((setCoords[3 * i + 2] - mn2) / CLASH_CELL) + 1;
-		int c  = (cz * ny + cy) * nx + cx;
-		if (g_cg.gen[c] != g_cg.cur_gen) {
-			g_cg.gen[c]  = g_cg.cur_gen;
-			g_cg.head[c] = -1;
+	if (g_sn4 > g_scap) {
+		double *nx = NULL, *ny = NULL, *nz = NULL;
+		if (posix_memalign((void **)&nx, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
+		    posix_memalign((void **)&ny, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
+		    posix_memalign((void **)&nz, 32, (size_t)g_sn4 * sizeof(double)) != 0) {
+			free(nx);
+			free(ny);
+			free(nz);
+			return;
 		}
-		g_cg.next[i] = g_cg.head[c];
-		g_cg.head[c] = i;
+		free(g_sx);
+		free(g_sy);
+		free(g_sz);
+		g_sx   = nx;
+		g_sy   = ny;
+		g_sz   = nz;
+		g_scap = g_sn4;
 	}
-	g_cg.valid = 1;
-#ifdef NO_CLASH_GRID
-	g_cg.valid = 0;
-#endif
+	if (!g_sx || !g_sy || !g_sz)
+		return;
+	for (k = 0; k < n; k++) {
+		g_sx[k] = setCoords[3 * k];
+		g_sy[k] = setCoords[3 * k + 1];
+		g_sz[k] = setCoords[3 * k + 2];
+	}
+	for (k = n; k < g_sn4; k++)
+		g_sx[k] = g_sy[k] = g_sz[k] = CLASH_PAD;
+	g_svalid = 1;
 }
 
-static int clash_grid_query(double x, double y, double z, const double *setCoords)
+static int clash_soa_query(double x, double y, double z)
 {
-	/* Clamping the cell index into the un-padded range keeps the 3x3x3
-	   window inside the halo.  Cells below 0 hold no points, so shifting
-	   the window right for a query that sits outside the box cannot lose
-	   a point that matters. */
-	int cx = (int)((x - g_cg.ox) / CLASH_CELL);
-	int cy = (int)((y - g_cg.oy) / CLASH_CELL);
-	int cz = (int)((z - g_cg.oz) / CLASH_CELL);
-	if (cx < 0) cx = 0; else if (cx > g_cg.nx - 3) cx = g_cg.nx - 3;
-	if (cy < 0) cy = 0; else if (cy > g_cg.ny - 3) cy = g_cg.ny - 3;
-	if (cz < 0) cz = 0; else if (cz > g_cg.nz - 3) cz = g_cg.nz - 3;
+	int i, hit = 0;
 
-	int base = cz * g_cg.ny * g_cg.nx + cy * g_cg.nx + cx;
-	for (int c = 0; c < 3; c++) {
-		int crow = base + c * g_cg.ny * g_cg.nx;
-		for (int b = 0; b < 3; b++) {
-			int row = crow + b * g_cg.nx;
-			for (int a = 0; a < 3; a++) {
-				int cell = row + a;
-				if (g_cg.gen[cell] != g_cg.cur_gen)
-					continue;
-				for (int p = g_cg.head[cell]; p >= 0; p = g_cg.next[p]) {
-					double dx = x - setCoords[3 * p];
-					double dy = y - setCoords[3 * p + 1];
-					double dz = z - setCoords[3 * p + 2];
-					if (dx * dx + dy * dy + dz * dz < CLASH_R2)
-						return 1;
-				}
-			}
-		}
+	for (i = 0; i < g_sn4; i++) {
+		double dx = x - g_sx[i];
+		double dy = y - g_sy[i];
+		double dz = z - g_sz[i];
+		double d2 = dx * dx + dy * dy + dz * dz;
+		hit |= (d2 < CLASH_R2);
 	}
-	return 0;
+	return hit;
 }
 
 int checkClash(double x, double y, double z, double *setCoords, int ind)
 {
 	double dist = 100;
 
-	if (g_cg.valid && g_cg.owner == setCoords && g_cg.owner_ind == ind) {
-		int _r = clash_grid_query(x, y, z, setCoords);
-		return _r;
-	}
-#ifdef CLASH_STATS
-	g_clash_calls++;
-	g_clash_iters += ind / 3;
-#endif
+	if (g_svalid)
+		return clash_soa_query(x, y, z);
 
 	//if (sizeof(setCoords)/sizeof(double)<ind-1) {
 	//	fprintf(stderr,"error %g %d \n",sizeof(setCoords)/sizeof(double),ind);
@@ -1975,7 +1911,7 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], in
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;
-	clash_grid_build(setCoords, ind);
+	clash_soa_build(setCoords, ind);
 
 	int i, j;
 	double n; /* used to normalized vectors */
