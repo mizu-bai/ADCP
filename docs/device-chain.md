@@ -285,3 +285,40 @@ available to cover L2 latency, and one work group is confined to one SM, so a
 single chain cannot supply more than 891 work items' worth. Chains multiply the
 warps per SM, which is why many chains are not only about throughput — they are
 what makes each individual scoring call efficient.
+
+## Traps hit while moving the engine's own code, and how to avoid them
+
+Recorded because each one cost a build cycle and none of them is specific to
+this engine — any C codebase being made callable from a SYCL kernel will hit the
+same three.
+
+**A macro that replaces a libc call has to live where the callers can see it.**
+The per-chain RNG started as `#define adcp_rand(c)` in `energy_device.h`, which
+is the natural home for device-shareable code and is included by `energy.c`.
+But `rand()` is called from `main.c`, `metropolis.c` and `peptide.c` as well,
+and none of those include that header, so the host build failed to link with
+`undefined reference to adcp_rand`.  It belongs in `peptide.h`, next to the
+`Chain` definition whose field it reads — the header everything already
+includes because it has to.
+
+**Changing a definition is not changing its declaration.** `scoreSideChain` and
+`scoreSideChainNoClash` gained a parameter in `energy.c`, and the build then
+failed with `conflicting types` because `energy.h` declares both.  The
+declarations did not match a naive search either: they spell the parameters
+`acharges`, `aTypes`, `coords` where the definitions say `charges`, `atypes`,
+`coords_`.  Search for the *function name* in the headers, never for the
+signature text.
+
+**A header that mentions a type must be able to see it.**  Giving the two
+functions a `Chain *` parameter meant `energy.h` needed `Chain`, and it is
+included before `peptide.h` in some translation units, so the typedef was not
+visible.  The fix is the C idiom: declare the parameter as `struct _Chain *`
+with a `struct _Chain;` forward declaration, and use the same tag in the
+definition.  Identical type, no include-order dependency.
+
+The common thread: **the device pass forces the engine's headers to be
+self-contained in a way the C build never did.**  In C, files were compiled in
+an order that happened to work; a SYCL translation unit pulls headers in a
+different order and exposes every latent dependency at once.  Treat a
+`conflicting types` or `unknown type name` error during this work as a real
+finding about the headers rather than an obstacle to be worked around locally.
