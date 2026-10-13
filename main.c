@@ -1110,6 +1110,30 @@ int main(int argc, char *argv[])
 				biasmap_initialise(chain, biasmap, &(sim_params.protein_model));
 				AD_init(chain, &sim_params);
 				energy_matrix_calculate(chain, biasmap, &(sim_params.protein_model));
+
+#ifdef SCORE_TERMS
+				/* Diagnostic mode: score the conformation given with -f
+				   over the whole chain, split extE into its three
+				   components, and exit.  It runs before any Monte Carlo
+				   step, so the random number stream is untouched. */
+				if (getenv("ADCP_TERMS")) {
+					int _n = chain->NAA;
+					double *_ae = (double *)calloc((size_t)_n, sizeof(double));
+					double _sum = 0.0;
+					terms_reset();
+					ADenergyNoClash(_ae, 1, _n - 1, chain, NULL,
+							&(sim_params.protein_model), 0);
+					for (int _i = 1; _i <= _n - 1; _i++)
+						_sum += _ae[_i - 1];
+					printf("TERMS pt=%.6f es=%.6f ds=%.6f | pt+es+ds=%.6f | sum_residues=%.6f | diff=%.2e\n",
+					       g_terms_pt, g_terms_es, g_terms_ds,
+					       g_terms_pt + g_terms_es + g_terms_ds, _sum,
+					       (g_terms_pt + g_terms_es + g_terms_ds) - _sum);
+					fflush(stdout);
+					free(_ae);
+					exit(0);
+				}
+#endif
 #ifndef PARALLEL
 				/* initial test */
 				tests(chain, biasmap, sim_params.tmask, &sim_params, 0x10, NULL);

@@ -79,6 +79,14 @@ void gridmap_shm_publish(void);
 
 double gridenergy(double X, double Y, double Z, int i, double charge);
 
+#ifdef SCORE_TERMS
+/* Diagnostic only (-DSCORE_TERMS): the three components of gridenergy()'s
+   result, accumulated so that extE can be split into shape, electrostatics
+   and desolvation.  See the ADCP_TERMS block in main(). */
+extern double g_terms_pt, g_terms_es, g_terms_ds;
+void terms_reset(void);
+#endif
+
 void vectorProduct(float *a, float *b, float *c);
 void normalizedVector(float *a, float *b, float *v);
 

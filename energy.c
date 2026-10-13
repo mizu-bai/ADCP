@@ -359,7 +359,7 @@ void biasmap_finalise(Biasmap *biasmap)
 /*make energy grid map smoother*/
 double lower_gridenergy(double E)
 {
-#ifdef GRID_LOG_COMPRESSION
+#ifndef GRID_NO_LOG_COMPRESSION
 	/* The original behaviour.  Every map value above e becomes log(E)+1.718,
 	   which is continuous at E = e but compresses the repulsive wall about
 	   fourfold: on the 1H6W C map the range [-0.96, 22.0] collapses to
@@ -2132,6 +2132,11 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 	return bestScore;
 }
 
+#ifdef SCORE_TERMS
+double g_terms_pt = 0.0, g_terms_es = 0.0, g_terms_ds = 0.0;
+void terms_reset(void) { g_terms_pt = g_terms_es = g_terms_ds = 0.0; }
+#endif
+
 double gridenergy(double X, double Y, double Z, int i, double charge)
 {
 	//fprintf(stderr, "X %g Y %g Z %g charge \n", X, Y, Z, i);
@@ -2238,6 +2243,11 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 					   highHighHighFrac * dmapvalue[highHighHighIndex]);
 
 		erg = perAtomtype + deSolv + eStatic;
+#ifdef SCORE_TERMS
+		g_terms_pt += perAtomtype;
+		g_terms_es += eStatic;
+		g_terms_ds += deSolv;
+#endif
 	}
 
 	//fprintf(stderr, "index %i exenergy %g atom %g estatic %g des %g \n", highHighHighIndex, erg, perAtomtype, deSolv, eStatic);
