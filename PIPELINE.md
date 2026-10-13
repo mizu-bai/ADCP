@@ -124,7 +124,10 @@ Anything that produces the files and the parsed lines above can substitute for
 
 * the **MPI build** (`make peptmpi`) exists, compiles and runs — it implements
   parallel tempering (`thermoset`/`thermoswap`); `runADCP.py` does not use it,
-  it launches independent serial processes instead;
+  it launches independent serial processes instead.  Measured against the
+  serial engine it is slower per unit of accuracy and its output does not
+  satisfy the contract above, so it is kept buildable for reference only; see
+  `docs/mpi-parallel-tempering.md` for the numbers and the reasoning;
 * because each run is independent, the natural unit of parallelism is *many
   chains*, not one chain: the current driver already treats a run as a black
   box, so batching thousands of chains onto a GPU is the same model with a
