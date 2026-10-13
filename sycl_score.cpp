@@ -18,133 +18,41 @@
 #include <cstring>
 #include <chrono>
 
-namespace {
+/* The engine's own headers, so this file can use the same grid
+   energy the CPU does instead of a transcription.  ADCP_DEVICE
+   compiles out the diagnostics that cannot run on a device. */
+#define ADCP_DEVICE 1
+#include "vec3.h"
+#include "rotation.h"
+#include "params.h"
+#include "peptide.h"
+#include "energy.h"
+#include "energy_device.h"
 
-struct Grid {
-	double *values[9];
-	int NX, NY, NZ;
-	double centerX, centerY, centerZ, spacing;
-};
+namespace {
 
 typedef struct { float v[12]; } Mat;
 
 /* --- device-side copies of the scalar helpers ------------------------- */
 
-inline int dev_getindex(const Grid &g, int x, int y, int z)
-{
-	return (z * g.NX * g.NY + y * g.NX + x);
-}
-
 /* gridenergy() (energy.c:1760).  The two diagnostic blocks that fprintf and
    eventually stop("baddd") are dropped: they fire only on a corrupted map,
    not on a normal trajectory.  All other branches, and the order in which
    the eight corners are summed, are preserved exactly. */
-inline double dev_gridenergy(double X, double Y, double Z, int i, double charge, const Grid &g)
-{
-	double erg = 0.0;
-
-	double exactGridX = (X - g.centerX) / g.spacing + (g.NX - 1) / 2;
-	double exactGridY = (Y - g.centerY) / g.spacing + (g.NY - 1) / 2;
-	double exactGridZ = (Z - g.centerZ) / g.spacing + (g.NZ - 1) / 2;
-	double perAtomtype = 0.0, deSolv = 0.0, eStatic = 0.0;
-	double *mapvalue  = g.values[i];
-	double *emapvalue = g.values[7];
-	double *dmapvalue = g.values[8];
-
-	double abscharge = (charge >= 0. ? charge : -charge);
-	int lowGridX = (int)exactGridX, lowGridY = (int)exactGridY, lowGridZ = (int)exactGridZ;
-	double highFracX = exactGridX - lowGridX,
-	       highFracY = exactGridY - lowGridY,
-	       highFracZ = exactGridZ - lowGridZ;
-	double lowFracX = 1. - highFracX, lowFracY = 1. - highFracY, lowFracZ = 1. - highFracZ;
-	double lowLowLowFrac   = lowFracX * lowFracY * lowFracZ,
-	       lowLowHighFrac  = lowFracX * lowFracY * highFracZ,
-	       lowHighLowFrac  = lowFracX * highFracY * lowFracZ,
-	       lowHighHighFrac = lowFracX * highFracY * highFracZ,
-	       highLowLowFrac  = highFracX * lowFracY * lowFracZ,
-	       highLowHighFrac = highFracX * lowFracY * highFracZ,
-	       highHighLowFrac = highFracX * highFracY * lowFracZ,
-	       highHighHighFrac = highFracX * highFracY * highFracZ;
-
-	int lowLowLowIndex = dev_getindex(g, exactGridX, exactGridY, exactGridZ);
-	if (lowLowLowIndex < 0 || lowLowLowIndex > g.NX * g.NY * g.NZ)
-		return 0;
-	int lowLowHighIndex  = lowLowLowIndex + g.NX * g.NY,
-	    lowHighLowIndex  = lowLowLowIndex + g.NX,
-	    lowHighHighIndex = lowLowHighIndex + g.NX,
-	    highLowLowIndex  = lowLowLowIndex + 1,
-	    highLowHighIndex = lowLowHighIndex + 1,
-	    highHighLowIndex = lowHighLowIndex + 1,
-	    highHighHighIndex = lowHighHighIndex + 1;
-
-	int outofBox	   = 0;
-	double outofBoxPen = 0.0;
-	if (exactGridX < 0 || exactGridX > g.NX - 1) {
-		outofBoxPen = ((exactGridX - g.NX / 2) * (exactGridX - g.NX / 2)) / 20.;
-		outofBox    = 1;
-		if (outofBoxPen > 1000000000)
-			return erg + 10;
-		erg += outofBoxPen;
-	}
-	if (exactGridY < 0 || exactGridY > g.NY - 1) {
-		outofBoxPen = ((exactGridY - g.NY / 2) * (exactGridY - g.NY / 2)) / 20.;
-		outofBox    = 1;
-		if (outofBoxPen > 1000000000)
-			return erg + 10;
-		erg += outofBoxPen;
-	}
-	if (exactGridZ < 0 || exactGridZ > g.NZ - 1) {
-		outofBoxPen = ((exactGridZ - g.NZ / 2) * (exactGridZ - g.NZ / 2)) / 20.;
-		outofBox    = 1;
-		if (outofBoxPen > 1000000000)
-			return erg + 10;
-		erg += outofBoxPen;
-	}
-	if (!outofBox) {
-		perAtomtype = lowLowLowFrac * mapvalue[lowLowLowIndex] +
-			      lowLowHighFrac * mapvalue[lowLowHighIndex] +
-			      lowHighLowFrac * mapvalue[lowHighLowIndex] +
-			      lowHighHighFrac * mapvalue[lowHighHighIndex] +
-			      highLowLowFrac * mapvalue[highLowLowIndex] +
-			      highLowHighFrac * mapvalue[highLowHighIndex] +
-			      highHighLowFrac * mapvalue[highHighLowIndex] +
-			      highHighHighFrac * mapvalue[highHighHighIndex];
-		eStatic = charge * (lowLowLowFrac * emapvalue[lowLowLowIndex] +
-				    lowLowHighFrac * emapvalue[lowLowHighIndex] +
-				    lowHighLowFrac * emapvalue[lowHighLowIndex] +
-				    lowHighHighFrac * emapvalue[lowHighHighIndex] +
-				    highLowLowFrac * emapvalue[highLowLowIndex] +
-				    highLowHighFrac * emapvalue[highLowHighIndex] +
-				    highHighLowFrac * emapvalue[highHighLowIndex] +
-				    highHighHighFrac * emapvalue[highHighHighIndex]);
-		deSolv = abscharge * (lowLowLowFrac * dmapvalue[lowLowLowIndex] +
-				      lowLowHighFrac * dmapvalue[lowLowHighIndex] +
-				      lowHighLowFrac * dmapvalue[lowHighLowIndex] +
-				      lowHighHighFrac * dmapvalue[lowHighHighIndex] +
-				      highLowLowFrac * dmapvalue[highLowLowIndex] +
-				      highLowHighFrac * dmapvalue[highLowHighIndex] +
-				      highHighLowFrac * dmapvalue[highHighLowIndex] +
-				      highHighHighFrac * dmapvalue[highHighHighIndex]);
-
-		erg = perAtomtype + deSolv + eStatic;
-	}
-
-	return erg;
-}
-
 /* checkClash() (energy.c:1577) */
 inline int dev_checkClash(double x, double y, double z, const double *setCoords, int ind)
 {
-	double dist = 100;
+	/* Branchless on purpose: the early return made warps diverge, and the CPU
+	   side already accumulates this way (clash_soa_query).  Same predicate. */
+	int hit = 0;
 
 	for (int i = 0; i < ind; i = i + 3) {
-		dist = (x - setCoords[i]) * (x - setCoords[i]) +
-		       (y - setCoords[i + 1]) * (y - setCoords[i + 1]) +
-		       (z - setCoords[i + 2]) * (z - setCoords[i + 2]);
-		if (dist < 4.84)
-			return 1;
+		double dx = x - setCoords[i];
+		double dy = y - setCoords[i + 1];
+		double dz = z - setCoords[i + 2];
+		hit |= (dx * dx + dy * dy + dz * dz) < 4.84;
 	}
-	return 0;
+	return hit;
 }
 
 } /* namespace */
@@ -155,7 +63,7 @@ namespace {
 
 struct DevState {
 	sycl::queue *q = nullptr;
-	Grid grid{};
+	struct map_state grid{};
 	bool maps_ready = false;
 
 	double *coords = nullptr; size_t cap_coords = 0;
@@ -165,6 +73,12 @@ struct DevState {
 	float *tc = nullptr; size_t cap_tc = 0;
 	float *score = nullptr; size_t cap_score = 0;
 	float *center = nullptr; size_t cap_center = 0;
+
+	/* packed staging: one submission each way instead of seven */
+	double *pk_in = nullptr; size_t cap_pk_in = 0;
+	float *pk_out = nullptr; size_t cap_pk_out = 0;
+	float *clash = nullptr; size_t cap_clash = 0;	/* per (rotamer,atom) */
+	float *ge = nullptr; size_t cap_ge = 0;		/* per (rotamer,atom) */
 
 	double ms_kernel = 0.0, ms_copy = 0.0;
 	long calls = 0;
@@ -181,6 +95,11 @@ sycl::device pick_device()
 		return sycl::device{sycl::default_selector_v};
 	return sycl::device{sycl::cpu_selector_v};
 }
+
+static double *h_stage_in = NULL;
+static size_t h_stage_in_cap = 0;
+static float *h_stage_out = NULL;
+static size_t h_stage_out_cap = 0;
 
 sycl::queue &dev_queue()
 {
@@ -223,11 +142,19 @@ void sycl_maps_upload(double **maps, int NX, int NY, int NZ,
 	g_dev.grid.NX = NX; g_dev.grid.NY = NY; g_dev.grid.NZ = NZ;
 	g_dev.grid.centerX = centerX; g_dev.grid.centerY = centerY;
 	g_dev.grid.centerZ = centerZ; g_dev.grid.spacing = spacing;
+	g_dev.grid.gridHalfX = (NX - 1) / 2;
+	g_dev.grid.gridHalfY = (NY - 1) / 2;
+	g_dev.grid.gridHalfZ = (NZ - 1) / 2;
+	g_dev.grid.planeXY = NX * NY;
+	g_dev.grid.gridTotal = NX * NY * NZ;
+	g_dev.grid.gridMaxX = NX - 1;
+	g_dev.grid.gridMaxY = NY - 1;
+	g_dev.grid.gridMaxZ = NZ - 1;
 	for (int t = 0; t < 9; t++) {
 		double *d = sycl::malloc_device<double>(n, q);
 		if (!d) { fprintf(stderr, "SYCL: cannot allocate grid map %d\n", t); exit(1); }
 		q.memcpy(d, maps[t], n * sizeof(double));
-		g_dev.grid.values[t] = d;
+		g_dev.grid.gridmapvalues[t] = d;
 	}
 	q.wait();
 	g_dev.maps_ready = true;
@@ -260,48 +187,98 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	ensure(g_dev.score, g_dev.cap_score, (size_t)nbRot, "score");
 	ensure(g_dev.center, g_dev.cap_center, (size_t)nbRot * 3, "center");
 
-	q.memcpy(g_dev.coords, coords, (size_t)nbRot * nbAtoms * 3 * sizeof(double));
-	q.memcpy(g_dev.atypes, atypes, (size_t)nbAtoms * sizeof(int));
-	q.memcpy(g_dev.charges, charges, (size_t)nbAtoms * sizeof(double));
-	if (ind > 0)
-		q.memcpy(g_dev.setcoords, setCoords, (size_t)ind * sizeof(double));
+	/* Pack coords/charges/setCoords into one host buffer and move it with a
+	   single submission.  atypes is int and stays in its own tiny buffer. */
+	const size_t n_dbl = (size_t)nbRot * nbAtoms * 3;
+	const size_t n_at  = (size_t)nbAtoms;
+	const size_t n_set = (size_t)(ind > 0 ? ind : 1);
+	const size_t off_chg = n_dbl;
+	const size_t off_set = n_dbl + n_at;
+	const size_t n_pk = n_dbl + n_at + n_set;
 
-	Grid grid = g_dev.grid;
-	double *d_coords = g_dev.coords;
+	ensure(g_dev.pk_in, g_dev.cap_pk_in, n_pk, "pk_in");
+	ensure(g_dev.atypes, g_dev.cap_atypes, n_at, "atypes");
+	if (h_stage_in_cap < n_pk) {
+		free(h_stage_in);
+		h_stage_in = (double *)malloc(n_pk * sizeof(double));
+		h_stage_in_cap = n_pk;
+	}
+	for (size_t z = 0; z < n_dbl; z++)
+		h_stage_in[z] = coords[z];
+	for (size_t z = 0; z < n_at; z++)
+		h_stage_in[off_chg + z] = charges[z];
+	if (ind > 0)
+		for (size_t z = 0; z < n_set; z++)
+			h_stage_in[off_set + z] = setCoords[z];
+
+	q.memcpy(g_dev.pk_in, h_stage_in, n_pk * sizeof(double));
+	q.memcpy(g_dev.atypes, atypes, n_at * sizeof(int));
+
+	struct map_state grid = g_dev.grid;
+	/* pk_out ensured up front: the kernel writes into it. */
+	const size_t o_tc = (size_t)nbRot * nbAtoms * 3;
+	const size_t o_sc = (size_t)nbRot;
+	const size_t o_ct = (size_t)nbRot * 3;
+	const size_t o_all = o_tc + o_sc + o_ct;
+
+	ensure(g_dev.pk_out, g_dev.cap_pk_out, o_all, "pk_out");
+
+	double *d_coords = g_dev.pk_in;
 	int *d_atypes = g_dev.atypes;
-	double *d_charges = g_dev.charges;
-	double *d_set = g_dev.setcoords;
-	float *d_tc = g_dev.tc;
-	float *d_score = g_dev.score;
-	float *d_center = g_dev.center;
+	double *d_charges = g_dev.pk_in + off_chg;
+	double *d_set = g_dev.pk_in + off_set;
+	float *d_tc = g_dev.pk_out;
+	float *d_score = g_dev.pk_out + (size_t)nbRot * nbAtoms * 3;
+	float *d_center = g_dev.pk_out + (size_t)nbRot * nbAtoms * 3 + (size_t)nbRot;
 
 	auto t1 = clk::now();
 
+	/* One work item per (rotamer, atom): nbRot*nbAtoms lanes instead of nbRot.
+	   Each computes its atom's transform, clash flag and gridenergy value; the
+	   ordering that matters is restored by the reduction below. */
+	ensure(g_dev.clash, g_dev.cap_clash, (size_t)nbRot * nbAtoms, "clash");
+	ensure(g_dev.ge, g_dev.cap_ge, (size_t)nbRot * nbAtoms, "ge");
+	float *d_clash = g_dev.clash;
+	float *d_ge = g_dev.ge;
+	const int n_atoms_i = nbAtoms;
+
+	q.parallel_for(sycl::range<1>((size_t)nbRot * nbAtoms), [=](sycl::id<1> idx) {
+		const int i = (int)(idx[0] / (size_t)n_atoms_i);
+		const int j = (int)(idx[0] % (size_t)n_atoms_i);
+		const double *c = d_coords + ((size_t)i * n_atoms_i + j) * 3;
+		float *t = d_tc + ((size_t)i * n_atoms_i + j) * 3;
+
+		t[0] = m.v[0] * c[0] + m.v[1] * c[1] + m.v[2] * c[2] + m.v[3];
+		t[1] = m.v[4] * c[0] + m.v[5] * c[1] + m.v[6] * c[2] + m.v[7];
+		t[2] = m.v[8] * c[0] + m.v[9] * c[1] + m.v[10] * c[2] + m.v[11];
+
+		float cl = 0.0f;
+		if (d_atypes[j] != 3) {
+			if (dev_checkClash(t[0], t[1], t[2], d_set, ind))
+				cl = 6.5f;
+		}
+		d_clash[(size_t)i * n_atoms_i + j] = cl;
+		d_ge[(size_t)i * n_atoms_i + j] =
+			(float)gridenergy_core(&grid, t[0], t[1], t[2], d_atypes[j], d_charges[j]);
+	}).wait();
+
+	/* Reduction in atom order, so the add sequence is identical to the serial
+	   loop: for each atom, add the clash penalty then the grid energy. */
 	q.parallel_for(sycl::range<1>((size_t)nbRot), [=](sycl::id<1> idx) {
 		const int i = (int)idx[0];
 		float score = 0.0f;
 		float sideChainCenter[3] = {0.0f, 0.0f, 0.0f};
 
-		for (int j = 0; j < nbAtoms; j++) {
-			const double *c = d_coords + ((size_t)i * nbAtoms + j) * 3;
-			float *t = d_tc + ((size_t)i * nbAtoms + j) * 3;
-			/* tc is float; the products are double because coords is
-			   double, and narrow on assignment.  Same as energy.c. */
-			t[0] = m.v[0] * c[0] + m.v[1] * c[1] + m.v[2] * c[2] + m.v[3];
-			t[1] = m.v[4] * c[0] + m.v[5] * c[1] + m.v[6] * c[2] + m.v[7];
-			t[2] = m.v[8] * c[0] + m.v[9] * c[1] + m.v[10] * c[2] + m.v[11];
-
-			if (d_atypes[j] != 3) { /* ignore H for the side-chain centre */
+		for (int j = 0; j < n_atoms_i; j++) {
+			const float *t = d_tc + ((size_t)i * n_atoms_i + j) * 3;
+			if (d_atypes[j] != 3) {
 				sideChainCenter[0] += t[0];
 				sideChainCenter[1] += t[1];
 				sideChainCenter[2] += t[2];
-				if (dev_checkClash(t[0], t[1], t[2], d_set, ind))
-					score += 6.5;
+				score += d_clash[(size_t)i * n_atoms_i + j];
 			}
-
-			score += dev_gridenergy(t[0], t[1], t[2], d_atypes[j], d_charges[j], grid);
+			score += d_ge[(size_t)i * n_atoms_i + j];
 		}
-
 		d_score[i] = score;
 		d_center[i * 3 + 0] = sideChainCenter[0];
 		d_center[i * 3 + 1] = sideChainCenter[1];
@@ -310,10 +287,19 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 
 	auto t2 = clk::now();
 
-	q.memcpy(tc_out, d_tc, (size_t)nbRot * nbAtoms * 3 * sizeof(float));
-	q.memcpy(score_out, d_score, (size_t)nbRot * sizeof(float));
-	q.memcpy(center_out, d_center, (size_t)nbRot * 3 * sizeof(float));
+	if (h_stage_out_cap < o_all) {
+		free(h_stage_out);
+		h_stage_out = (float *)malloc(o_all * sizeof(float));
+		h_stage_out_cap = o_all;
+	}
+	q.memcpy(h_stage_out, g_dev.pk_out, o_all * sizeof(float));
 	q.wait();
+	for (size_t z = 0; z < o_tc; z++)
+		tc_out[z] = h_stage_out[z];
+	for (size_t z = 0; z < o_sc; z++)
+		score_out[z] = h_stage_out[o_tc + z];
+	for (size_t z = 0; z < o_ct; z++)
+		center_out[z] = h_stage_out[o_tc + o_sc + z];
 
 	auto t3 = clk::now();
 
