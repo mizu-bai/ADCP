@@ -466,3 +466,80 @@ confident "2048 groups at once" that was pure artefact.
 **Match the instruction/memory mix, or the answer is about a different kernel.**
 The first attempt used a tight read loop, saturated the memory system with 32
 groups, and said nothing about a kernel that is nowhere near that ceiling.
+
+## Track B: what transopt is actually doing, and how much of it is redundant
+
+Reading the loop rather than instrumenting it turned out to be the productive
+part, so it is recorded here.
+
+`transopt` is a **rigid-body translation search**.  Each trial shifts the whole
+chain by a small vector and then re-scores every residue:
+
+```c
+for (step = 0; step < maxStep; step++) {          /* maxStep = 10 */
+    if (noImprovStep >= maxNoImprovStep) break;    /* 3 */
+    for (i = 0; i < 3; i++) {
+        movement[i] = (step == 0) ? 0 : (step == 1) ? random : unchanged;
+        for (j = 1; j < chain->NAA; j++)          /* every atom of every residue */
+            chaint->aat[j].n[i] += movement[i];   /* ... and ca, c, o, cb, g, g2, h */
+    }
+    ADenergyNoClash(currADEnergy, 1, chain->NAA - 1, chain, chaint, ...);
+    ...
+}
+```
+
+One trial is one `ADenergyNoClash` call, which is one `scoreSideChainNoClash`
+call per residue.  At 45 calls per MC step for a 7-mer that is about 7.5 trials
+of 6 residues.
+
+### What a translation leaves unchanged
+
+| term | under a rigid translation |
+|---|---|
+| side-chain internal energy | **unchanged** |
+| residue-residue interactions | **unchanged** |
+| **clash test** | **unchanged** -- all atoms move together, so every pair distance is identical |
+| grid interaction | changes |
+
+The clash test is the single largest item in the profile at **21.4%**, and it is
+being recomputed on every trial to get an answer that cannot have changed.  The
+side-chain geometry is likewise recomputed.  Only the grid interpolation, at
+18.6%, genuinely has to be redone.
+
+So up to about 80% of a translation trial is recomputation of translation-
+invariant quantities.  That is the largest algorithmic headroom found anywhere
+in this investigation, and it is much larger than anything the GPU work offered.
+
+### Why it is not done
+
+Two reasons, both about cost rather than difficulty.
+
+**It is Track B, not Track A.**  The terms are translation-invariant
+analytically, but recomputing them from translated coordinates does not produce
+the same floating-point rounding.  The result would differ in the last bits, so
+`make check` cannot validate it and the ensemble method has to: 30 to 40 pools
+per arm at roughly 2-3 hours each, per candidate change.  That is affordable
+once, not for a sequence of experiments.
+
+**The prize is not yet measured.**  The reasoning above says the work is
+redundant; it does not say what fraction of it survives the v2 rotamer pruning
+already in place, nor whether the rotamer argmax genuinely stays put under a
+small translation (it need not -- the grid interaction does change, so a
+different rotamer could win).  A counter in `scoreSideChainNoClash` would settle
+it in one run.  Four attempts at instrumenting it are recorded below as a
+caution, not as a result.
+
+### The instrumentation that did not report
+
+A counter incremented at the top of `scoreSideChainNoClash` and at the head of
+its rotamer loop, with `atexit(g_rot_report)` in `main` and an unconditional
+print, produced no output across four builds.  The symbols were present in the
+binary, the patch points were in the source, and the engine exited normally
+printing its usual "Bye-bye!" -- so the report simply was not reached.  That was
+not chased further because the reading above already gives the answer to the
+question that mattered, and the counters were reverted rather than left in the
+tree.
+
+If someone does pick this up: start by checking whether `main` is the main that
+runs, since a normal exit that skips an `atexit` handler suggests the process
+doing the work is not the one that registered it.
