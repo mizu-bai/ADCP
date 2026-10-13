@@ -106,10 +106,16 @@ void vectorProduct(float *a, float *b, float *c);
 void normalizedVector(float *a, float *b, float *v);
 #endif
 
+#ifndef ADCP_DEVICE
 int checkClash(double x, double y, double z, double *setCoords, int ind);
+#endif
 struct _Chain;	/* forward: peptide.h defines it */
+#ifndef ADCP_DEVICE
 float scoreSideChain(int nbRot, int nbAtoms, double *acharges, int *aTypes, void *coords, AA *a, int numRand, struct _Chain *chain_rng);
+#endif
+#ifndef ADCP_DEVICE
 double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng);
+#endif
 
 double ramabias(AA *, AA *, AA *);
 

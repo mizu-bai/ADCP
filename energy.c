@@ -1665,6 +1665,11 @@ double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *ch
 	return w;
 }
 
+/* The SoA clash buffers, above the include: checkClash lives in that
+   header and the device branch never reaches them. */
+static double *g_sx = NULL, *g_sy = NULL, *g_sz = NULL;
+static int g_sn = 0, g_sn4 = 0, g_scap = 0, g_svalid = 0;
+
 #include "energy_device.h"
 
 /* Same treatment as gridenergy: the shared core takes the map state, the
@@ -1688,146 +1693,7 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 
 
 //score side chain and also set gamma position
-float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
-{
-	/* VLA pointer alias: keeps the body below unchanged, and lets callers
-	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
-	double (*coords)[3] = (double (*)[3])coords_;
 
-	int i, j;
-	float n; /* used to normalized vectors */
-	float sideChainCenter[3], bestSideChainCenter[3];
-	float N[3]  = {a->n[0], a->n[1], a->n[2]};    /* coordiantes from 1crn.pdb:TYR29:N */
-	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordiantes from 1crn.pdb:TYR29:CA */
-	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordiantes from 1crn.pdb:TYR29:CB */
-	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
-	float tc[nbRot][nbAtoms][3];		      /* list of transformed coordinates */
-						      /*
-					   printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
-					   for (i=0; i<VAL.nbRot; i++) {
-					   printf("Rotamer %d\n", i);
-					   for (j=0; j<VAL.nbAtoms; j++) {
-					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
-					   VAL.coords[(i)*nbAtoms+(j)][1], VAL.coords[(i)*nbAtoms+(j)][2]);
-					   }
-					   }
-					   */
-						      /* compute matrix to align canonical TYR rotamer to 1crn:TYR29 backbone */
-	float score	= 0.0;
-	float bestScore = 99999.0;
-	float randx, randy, randz;
-
-	int nbHeavyAtoms = 0;
-
-	for (int nn = 0; nn < nbAtoms; nn++) {
-		if (atypes[nn] != 3)
-			nbHeavyAtoms++;
-	}
-	/*scan a little bit more space, number of random trials*/
-	for (int pertInd = 0; pertInd < numRand; pertInd++) {
-		if (pertInd != 0) {
-			randx = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			randy = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			randz = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			N[0]  = a->n[0] + randx - 0.25;
-			N[1]  = a->n[1] + randy - 0.25;
-			N[2]  = a->n[2] + randz - 0.25;
-		}
-
-		//N[3] = { a->n[0] + randx - 0.5, a->n[1] + randy - 0.5, a->n[2] + randz - 0.5 }
-		normalizedVector(N, CA, v1); /* X vec3 */
-					     /* printf("V1 %f %f %f %f\n", v1[0], v1[1], v1[2], v1[0]*v1[0]+ v1[1]*v1[1]+ v1[2]*v1[2]); */
-		normalizedVector(CA, CB, v3);
-		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		vectorProduct(v3, v1, v2); /* Y vec3*/
-					   /* printf("V2 %f %f %f %f\n", v2[0], v2[1], v2[2], v2[0]*v2[0]+ v2[1]*v2[1]+ v2[2]*v2[2]); */
-		n = 1. / sqrt(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
-		for (i = 0; i < 3; i++)
-			v2[i] = v2[i] * n;
-		vectorProduct(v1, v2, v3); /* Z vec3*/
-		n = 1. / sqrt(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
-		for (i = 0; i < 3; i++)
-			v3[i] = v3[i] * n;
-		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		/* xform matrix */
-		for (i = 0; i < 3; i++) {
-			mat[i][0] = v1[i];
-			mat[i][1] = v2[i];
-			mat[i][2] = v3[i];
-			mat[i][3] = CA[i];
-		}
-		/*
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[0][0],mat[0][1],mat[0][2],mat[0][3]);
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[1][0],mat[1][1],mat[1][2],mat[1][3]);
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[2][0],mat[2][1],mat[2][2],mat[2][3]);
-		*/
-		/* apply transformation to canonical all rot side chains coordinates */
-		score = 0.0;
-
-		for (i = 0; i < nbRot; i++) {
-			score		   = 0.0;
-			sideChainCenter[0] = 0.0;
-			sideChainCenter[1] = 0.0;
-			sideChainCenter[2] = 0.0;
-			for (j = 0; j < nbAtoms; j++) {
-				//fprintf(stderr, "test type %i score %g \n", atypes[i], score);
-				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
-				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
-				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
-				//fprintf(stderr, "test type %i\n", atypes[i]);
-				if (atypes[j] != 3) {
-					sideChainCenter[0] += tc[i][j][0];
-					sideChainCenter[1] += tc[i][j][1];
-					sideChainCenter[2] += tc[i][j][2];
-				}
-
-				score += gridenergy(tc[i][j][0], tc[i][j][1], tc[i][j][2], atypes[j], charges[j]);
-				//fprintf(stderr, "test nbROT %i type %i score %g \n", i, atypes[j], score);
-			}
-			if (score < bestScore) {
-				bestScore	       = score;
-				a->SCRot	       = i;
-				bestSideChainCenter[0] = sideChainCenter[0] / nbHeavyAtoms;
-				bestSideChainCenter[1] = sideChainCenter[1] / nbHeavyAtoms;
-				bestSideChainCenter[2] = sideChainCenter[2] / nbHeavyAtoms;
-			}
-		}
-	}
-
-	switch (a->id) {
-	case 'I':
-		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
-		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
-		a->g[2]	 = (tc[a->SCRot][0][2] + tc[a->SCRot][1][2]) / 2;
-		a->g2[0] = tc[a->SCRot][2][0];
-		a->g2[1] = tc[a->SCRot][2][1];
-		a->g2[2] = tc[a->SCRot][2][2];
-		break;
-	case 'S':
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		break;
-	case 'P':
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		break;
-	default:
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		//a->g[0] = bestSideChainCenter[0];
-		//a->g[1] = bestSideChainCenter[1];
-		//a->g[2] = bestSideChainCenter[2];
-		break;
-	}
-
-	//fprintf(stderr, "score %g \n", bestScore);
-	//free(tc),free(v1),free(v2),free(v3),free(mat);
-
-	return bestScore;
-}
 
 #ifdef CLASH_STATS
 unsigned long long g_clash_calls = 0, g_clash_iters = 0, g_clash_hits = 0;
@@ -1864,56 +1730,9 @@ __attribute__((destructor)) static void clash_stats_dump(void)
  * being rewritten, and it lets each build pick its own instruction set
  * instead of pinning the source to one.
  */
-#define CLASH_PAD  1e30		/* far outside any box: never a hit */
 
-static double *g_sx = NULL, *g_sy = NULL, *g_sz = NULL;
-static int g_sn = 0, g_sn4 = 0, g_scap = 0, g_svalid = 0;
 
-static void clash_soa_build(const double *setCoords, int ind)
-{
-#ifdef ADCP_DEVICE
-	/* Host optimisation: it exists so the clash scan can be vectorised,
-	   and a device calls clash_scan on setCoords where it lies. */
-	(void)setCoords; (void)ind;
-	return;
-#endif
 
-	int k, n = ind / 3;
-
-	g_svalid = 0;
-	g_sn	 = n;
-	g_sn4	 = (n + 3) & ~3;
-	if (n <= 0)
-		return;
-	if (g_sn4 > g_scap) {
-		double *nx = NULL, *ny = NULL, *nz = NULL;
-		if (posix_memalign((void **)&nx, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
-		    posix_memalign((void **)&ny, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
-		    posix_memalign((void **)&nz, 32, (size_t)g_sn4 * sizeof(double)) != 0) {
-			free(nx);
-			free(ny);
-			free(nz);
-			return;
-		}
-		free(g_sx);
-		free(g_sy);
-		free(g_sz);
-		g_sx   = nx;
-		g_sy   = ny;
-		g_sz   = nz;
-		g_scap = g_sn4;
-	}
-	if (!g_sx || !g_sy || !g_sz)
-		return;
-	for (k = 0; k < n; k++) {
-		g_sx[k] = setCoords[3 * k];
-		g_sy[k] = setCoords[3 * k + 1];
-		g_sz[k] = setCoords[3 * k + 2];
-	}
-	for (k = n; k < g_sn4; k++)
-		g_sx[k] = g_sy[k] = g_sz[k] = CLASH_PAD;
-	g_svalid = 1;
-}
 
 static int clash_soa_query(double x, double y, double z)
 {
@@ -1929,16 +1748,7 @@ static int clash_soa_query(double x, double y, double z)
 	return hit;
 }
 
-int checkClash(double x, double y, double z, double *setCoords, int ind)
-{
-	/* Both forms live in energy_device.h so the device uses the same code. */
-	struct clash_state cs;
 
-	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz; cs.n4 = g_sn4; cs.valid = g_svalid;
-	if (cs.valid)
-		return clash_query(&cs, x, y, z);
-	return clash_scan(x, y, z, setCoords, ind);
-}
 
 /* Rigorous lower bound on gridenergy() for one atom of a given type/charge.
    See apply_pruning.py: the interpolation weights are non-negative and sum to
@@ -1946,213 +1756,7 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
    and the out-of-box / out-of-range branches are all >= 0. */
 
 
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
-{
-	/* VLA pointer alias: keeps the body below unchanged, and lets callers
-	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
-	double (*coords)[3] = (double (*)[3])coords_;
-	clash_soa_build(setCoords, ind);
 
-	int i, j;
-	double n; /* used to normalized vectors */
-	double sideChainCenter[3], bestSideChainCenter[3];
-	float N[3]  = {a->n[0], a->n[1], a->n[2]};    /* coordinates from 1crn.pdb:TYR29:N */
-	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordinates from 1crn.pdb:TYR29:CA */
-	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
-	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
-	float tc[nbRot][nbAtoms][3];		      /* list of transformed coordinates */
-						      /*
-					   printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
-					   for (i=0; i<VAL.nbRot; i++) {
-					   printf("Rotamer %d\n", i);
-					   for (j=0; j<VAL.nbAtoms; j++) {
-					   printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
-					   VAL.coords[(i)*nbAtoms+(j)][1], VAL.coords[(i)*nbAtoms+(j)][2]);
-					   }
-					   }
-					   */
-						      /* compute matrix to align canonical TYR rotamer to 1crn:TYR29 backbone */
-	double score	 = 0.0;
-	double bestScore = 99999.0;
-	double randx, randy, randz;
-	int clash	 = 0;
-	int nbHeavyAtoms = 0;
-
-	for (int nn = 0; nn < nbAtoms; nn++) {
-		if (atypes[nn] != 3)
-			nbHeavyAtoms++;
-	}
-	/*scan a little bit more space, number of random trials*/
-	for (int pertInd = 0; pertInd < numRand; pertInd++) {
-		if (pertInd != 0) {
-			randx = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			randy = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			randz = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
-			N[0]  = a->n[0] + randx - 0.25;
-			N[1]  = a->n[1] + randy - 0.25;
-			N[2]  = a->n[2] + randz - 0.25;
-		}
-
-		//N[3] = { a->n[0] + randx - 0.5, a->n[1] + randy - 0.5, a->n[2] + randz - 0.5 }
-		normalizedVector(N, CA, v1); /* X vec3 */
-					     /* printf("V1 %f %f %f %f\n", v1[0], v1[1], v1[2], v1[0]*v1[0]+ v1[1]*v1[1]+ v1[2]*v1[2]); */
-		normalizedVector(CA, CB, v3);
-		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		vectorProduct(v3, v1, v2); /* Y vec3*/
-					   /* printf("V2 %f %f %f %f\n", v2[0], v2[1], v2[2], v2[0]*v2[0]+ v2[1]*v2[1]+ v2[2]*v2[2]); */
-		n = 1. / sqrt(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
-		for (i = 0; i < 3; i++)
-			v2[i] = v2[i] * n;
-		vectorProduct(v1, v2, v3); /* Z vec3*/
-		n = 1. / sqrt(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
-		for (i = 0; i < 3; i++)
-			v3[i] = v3[i] * n;
-		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		/* xform matrix */
-		for (i = 0; i < 3; i++) {
-			mat[i][0] = v1[i];
-			mat[i][1] = v2[i];
-			mat[i][2] = v3[i];
-			mat[i][3] = CA[i];
-		}
-		/*
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[0][0],mat[0][1],mat[0][2],mat[0][3]);
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[1][0],mat[1][1],mat[1][2],mat[1][3]);
-		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[2][0],mat[2][1],mat[2][2],mat[2][3]);
-		*/
-		/* apply transformation to canonical all rot side chains coordinates */
-
-#ifdef USE_SYCL
-		/* One work-item per rotamer; see sycl_score.cpp.  The device code is a
-		   literal transcription of this loop, so scores and transformed
-		   coordinates come out identical. */
-		static float *h_score = NULL, *h_center = NULL;
-		static int h_cap = 0;
-		if (nbRot > h_cap) {
-			free(h_score);
-			free(h_center);
-			h_score	 = (float *)malloc((size_t)nbRot * sizeof(float));
-			h_center = (float *)malloc((size_t)nbRot * 3 * sizeof(float));
-			h_cap	 = nbRot;
-		}
-		sycl_score_rotamers(nbRot, nbAtoms, &coords[0][0], atypes, charges,
-				    (const float(*)[4])mat, setCoords, ind,
-				    &tc[0][0][0], h_score, h_center);
-		for (i = 0; i < nbRot; i++) {
-			score = h_score[i];
-			if (score < bestScore) {
-				bestScore	       = score;
-				a->SCRot	       = i;
-				bestSideChainCenter[0] = h_center[i * 3 + 0] / nbHeavyAtoms;
-				bestSideChainCenter[1] = h_center[i * 3 + 1] / nbHeavyAtoms;
-				bestSideChainCenter[2] = h_center[i * 3 + 2] / nbHeavyAtoms;
-			}
-		}
-#else
-		/* suffix[j] = sum of the lower bounds of atoms j..nbAtoms-1.  A rotamer
-		   whose running score already exceeds bestScore minus that remainder
-		   cannot win, so the scan can stop early without changing any result. */
-		double suffix[nbAtoms + 1];
-		suffix[nbAtoms] = 0.0;
-		for (int nn = nbAtoms - 1; nn >= 0; nn--)
-			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
-
-		for (i = 0; i < nbRot; i++) {
-			score		   = 0.0;
-			clash		   = 0;
-			int pruned = 0;	/* set once the bound proves this rotamer cannot win */
-			sideChainCenter[0] = 0.0;
-			sideChainCenter[1] = 0.0;
-			sideChainCenter[2] = 0.0;
-			for (j = 0; j < nbAtoms; j++) {
-				//fprintf(stderr, "test type %i score %g \n", atypes[i], score);
-				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
-				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
-				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
-				//fprintf(stderr, "test type %i\n", atypes[i]);
-				if (pruned)
-					continue;	/* coordinates are still needed for tc[a->SCRot] */
-				if (atypes[j] != 3) { // ignore H atoms when calculating center of side chain
-					sideChainCenter[0] += tc[i][j][0];
-					sideChainCenter[1] += tc[i][j][1];
-					sideChainCenter[2] += tc[i][j][2];
-					clash = checkClash(tc[i][j][0], tc[i][j][1], tc[i][j][2], setCoords, ind);
-					if (clash)
-						score += 6.5;
-				}
-
-				score += gridenergy(tc[i][j][0], tc[i][j][1], tc[i][j][2], atypes[j], charges[j]);
-				if (score + suffix[j + 1] >= bestScore)
-					pruned = 1;	/* cannot beat the incumbent */
-			}
-			//fprintf(stderr, "num %d id %c test nbROT %i type %i score %g \n",a->num,a->id, i, atypes[j], score);
-			//if (clash) break;
-			/* j == nbAtoms means the scan was not pruned, i.e. score is a
-			   complete score; a pruned rotamer's partial score is meaningless. */
-			if (!pruned && score < bestScore) {
-				bestScore	       = score;
-				a->SCRot	       = i;
-				bestSideChainCenter[0] = sideChainCenter[0] / nbHeavyAtoms;
-				bestSideChainCenter[1] = sideChainCenter[1] / nbHeavyAtoms;
-				bestSideChainCenter[2] = sideChainCenter[2] / nbHeavyAtoms;
-			}
-		}
-#endif
-	}
-
-	if (bestScore > 90000)
-		return 10.0;
-
-	switch (a->id) {
-	case 'I':
-		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
-		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
-		a->g[2]	 = (tc[a->SCRot][0][2] + tc[a->SCRot][1][2]) / 2;
-		a->g2[0] = tc[a->SCRot][2][0];
-		a->g2[1] = tc[a->SCRot][2][1];
-		a->g2[2] = tc[a->SCRot][2][2];
-		break;
-	case 'S':
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		break;
-	case 'P':
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		break;
-	case 'T':
-		a->g[0]	 = tc[a->SCRot][1][0];
-		a->g[1]	 = tc[a->SCRot][1][1];
-		a->g[2]	 = tc[a->SCRot][1][2];
-		a->g2[0] = tc[a->SCRot][0][0];
-		a->g2[1] = tc[a->SCRot][0][1];
-		a->g2[2] = tc[a->SCRot][0][2];
-		break;
-	case 'V':
-		a->g[0]	 = tc[a->SCRot][1][0];
-		a->g[1]	 = tc[a->SCRot][1][1];
-		a->g[2]	 = tc[a->SCRot][1][2];
-		a->g2[0] = tc[a->SCRot][0][0];
-		a->g2[1] = tc[a->SCRot][0][1];
-		a->g2[2] = tc[a->SCRot][0][2];
-		break;
-	default:
-		a->g[0] = tc[a->SCRot][0][0];
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
-		//a->g[0] = bestSideChainCenter[0];
-		//a->g[1] = bestSideChainCenter[1];
-		//a->g[2] = bestSideChainCenter[2];
-		break;
-	}
-
-	//fprintf(stderr, "score %g \n", bestScore);
-	//free(tc),free(v1),free(v2),free(v3),free(mat);
-
-	return bestScore;
-}
 
 #ifdef SCORE_TERMS
 double g_terms_pt = 0.0, g_terms_es = 0.0, g_terms_ds = 0.0;
