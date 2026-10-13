@@ -1,18 +1,21 @@
 # Handover
 
 State of the ADCP fork and everything needed to pick it up cold.  Written at the
-point where stages 1 and 2 of the device port are done and stage 3a is designed
-but not written.
+point where stages 1 and 2 of the device port are done and stage 3a's
+single-residue half was designed but not written; **stage 3a has since been
+written, measured and closed** -- read `docs/stage3a.md` first, section 6 below
+is superseded by it.
 
 ## 1. Where things are
 
 | | |
 |---|---|
 | repo | `wsl2:~/MetaNovas/ADCP-vibe`, branch `cpp-port` |
-| HEAD | `1310425 Stage 2 complete: the whole scoring path compiles for the device` |
+| HEAD | `4d91319 Stage 3a: a cooperative residue search, verified bit-identical, 0.72x` |
 | tree | clean |
 | regression | `make check` passes, golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` |
 | main doc | `docs/device-chain.md`, 828 lines |
+| stage 3a | `docs/stage3a.md` -- the cooperative search, its measurements, and why the chain kernel was not built |
 | also | `docs/throughput.md` (scheduling and throughput), `docs/mpi-parallel-tempering.md` |
 
 **The golden hash is the contract.** Every change to engine code must leave it
@@ -200,6 +203,20 @@ the tunables first; it takes hours where an algorithmic change takes weeks and a
 ensemble.
 
 ## 6. What is next
+
+**Stage 3a is done and closed.  Read `docs/stage3a.md`.**  One work group can
+hold `coordsSet` across residues, and the cooperative single-residue search is
+built, bit-identical, and 0.72x (1042 steps/s against 1432).  The chain kernel
+was not built: its device work is unchanged by collapsing the launches, and the
+projection is +11% to -3%, not 4x.  The measured reason is that one work group
+is one SM, and on one SM the clash test runs at the SM's fp64 rate (2.4 of 2
+ops/cycle measured) while the flat path spreads the same work over up to 28.
+
+Also note `6aaff00` below: the tree did not build with `make` from `1310425`
+until then, so any measurement claiming a `make check` after that commit was
+reading a binary built before it.
+
+--- The text below is the pre-3a plan, kept for context. ---
 
 **Stage 3a: score every residue of the chain in one launch.**  Today the host
 calls `scoreSideChainNoClash` once per residue and each launches a kernel, so one
