@@ -118,3 +118,52 @@ the second is far less work to reach.
 3. **Replacing `rand()`** without disturbing the swap-pool samplers or the
    proposal moves. This is the only item that touches correctness rather than
    speed.
+
+## Barrier cost, measured
+
+The gating question was whether a work-group barrier is cheap enough to replace
+the host round trip. It is — but the first attempt to measure it was wrong and
+the error is worth recording, because the wrong number would have killed the
+plan.
+
+The bad measurement differenced two benchmarks that differed in more than the
+barrier (264 scattered reads against a 16 MB table versus none) and attributed
+the whole 79 us to the barrier. A sweep over work-group size, with the memory
+work held constant at zero, gives the real figure:
+
+| work items | barrier only (us/round) |
+|---:|---:|
+| 64 | 0.022 |
+| 128 | 0.023 |
+| 256 | 0.026 |
+| 512 | 0.034 |
+| 891 | 0.042 |
+| 1024 | 0.045 |
+
+Twenty to forty-five nanoseconds, and almost flat in the number of work items —
+the signature of a hardware barrier. A software barrier would grow with the
+group. AdaptiveCpp maps `group_barrier` onto the hardware one, so there is no
+reason to leave SYCL for CUDA on this account.
+
+The 79 us was real, but it belongs to something else: **a barrier exposes the
+memory latency of the round instead of letting it overlap with the next round.**
+The reads themselves cost about 13 us per round either way; the barrier stops
+them pipelining across rounds. That is inherent to a synchronous algorithm and
+is not an argument against the port.
+
+### What the port is therefore worth
+
+| | per step | per chain |
+|---|---:|---:|
+| now (chain on host) | 20 x (13.3 compute + 8 launch/sync + 12.6 transfer) = 796 us | 1,256 steps/s |
+| chain on device | 20 x 13.3 us of exposed latency + 20 x 0.04 us of barrier = 267 us | **3,750 steps/s** |
+
+About 3x, with a floor set by memory latency: 266 us per step is what one work
+group, confined to one SM, needs to absorb 264 scattered reads per lane. That
+floor is the argument for many chains rather than a faster single chain — one
+work group cannot use more than one SM, and the reads parallelise across SMs
+only if there are more chains.
+
+Still short of a CPU core (28,200 steps/s on the i9-13900KF), which is why the
+value of this step remains what the earlier section said: it takes the host off
+the critical path so that many chains become possible at all.
