@@ -22,24 +22,24 @@
 /* fixed Ca-Cb bond length and Ca-Ca distance */
 extern const double cacb, caca, caca_;
 /* fixed trans peptide bond atom coordinates in local frames */
-extern vector ca, h, n, c, o;
+extern vec3 ca, h, n, c, o;
 /* fixed cis (proline) peptide bond atom coordinates */
-extern vector ca_, h_, n_;
+extern vec3 ca_, h_, n_;
 /* normalized bond vectors */
-extern vector n1, c1, n1_, cn1, cn1_;
+extern vec3 n1, c1, n1_, cn1, cn1_;
 /* approximate reciprocal Ca-N and Ca-C bond lengths and skew between them */
 extern double ican, icac, ican_, skew, skew_;
 
 /* amino acid type */
 typedef struct _AA {
-	vector h;    /* hydrogen */
-	vector n;    /* nitrogen */
-	vector ca;   /* alpha carbon */
-	vector c;    /* carbonyl carbon */
-	vector o;    /* carbonyl oxygen */
-	vector cb;   /* beta carbon */
-	vector g;    /* gamma carbon, oxygen, or sulfur */
-	vector g2;   /* second gamma atom
+	vec3 h;    /* hydrogen */
+	vec3 n;    /* nitrogen */
+	vec3 ca;   /* alpha carbon */
+	vec3 c;    /* carbonyl carbon */
+	vec3 o;    /* carbonyl oxygen */
+	vec3 cb;   /* beta carbon */
+	vec3 g;    /* gamma carbon, oxygen, or sulfur */
+	vec3 g2;   /* second gamma atom
 				   In case there are 2 (for ILE, THR and VAL)
 				   ILE: g: ethyl group (CG1), g2: methyl group (CG2)
 				   THR: g: oxygen (OG1), g2: carbon (CG2)
@@ -51,7 +51,7 @@ typedef struct _AA {
 	char id;     /* 1-letter type abbreviation */
 	int chainid; /* chain id (1, 2, ...) */
 	int SCRot;   /*best scoring side chain coords*/
-		     //vector *SCAtoms;
+		     //vec3 *SCAtoms;
 } AA;
 
 typedef struct _FLEX_data {
@@ -123,7 +123,7 @@ void copybetween(Chain *, Chain *);
 
 /* more geometry tests */
 int hdonor(AA *, AA *, model_params *mod_params);
-double hstrength(vector, vector, vector, vector, model_params *mod_params);
+double hstrength(vec3, vec3, vec3, vec3, model_params *mod_params);
 int contact(AA *, AA *, model_params *mod_params);
 int aligned(AA *, AA *);
 

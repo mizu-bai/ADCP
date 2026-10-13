@@ -14,7 +14,7 @@
 
 #include "error.h"
 #include "params.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "aadict.h"
 #include "peptide.h"
@@ -144,12 +144,12 @@ void output_stackedin(char *filename)
 	fclose(fptr);
 }
 
-static void get_H_position(vector zz, vector N, vector CA, vector CB, double chi, double theta, double bondlength)
+static void get_H_position(vec3 zz, vec3 N, vec3 CA, vec3 CB, double chi, double theta, double bondlength)
 {
 	double c1;
 	chi *= M_PI_180;
 	triplet x;
-	vector b;
+	vec3 b;
 
 	/* local frame */
 	subtract(x[2], CB, CA);
@@ -166,12 +166,12 @@ static void get_H_position(vector zz, vector N, vector CA, vector CB, double chi
 	add(zz, CB, b);
 }
 
-static void get_HA_position(vector zz, vector CA, vector N, vector C, vector CB, int levo)
+static void get_HA_position(vec3 zz, vec3 CA, vec3 N, vec3 C, vec3 CB, int levo)
 {
 	double p, q;
-	vector xy;
+	vec3 xy;
 
-	vector ca_c, ca_n, ca_cb;
+	vec3 ca_c, ca_n, ca_cb;
 	subtract(ca_n, N, CA);
 	subtract(ca_c, C, CA);
 	subtract(ca_cb, CB, CA);
@@ -215,7 +215,7 @@ static int Hyd_pdbrecord(AA *a, int j, model_params *mod_params, FILE *outfile, 
 
 	if (a->id == 'G') {
 		fprintf(outfile, fmt, ++j, " H  ", a->h[0], a->h[1], a->h[2]);
-		vector HA;
+		vec3 HA;
 		get_HA_position(HA, a->ca, a->n, a->c, a->cb, LEV);
 		fprintf(outfile, fmt, ++j, " HA2", HA[0], HA[1], HA[2]);
 		get_HA_position(HA, a->ca, a->n, a->c, a->cb, !LEV);
@@ -223,10 +223,10 @@ static int Hyd_pdbrecord(AA *a, int j, model_params *mod_params, FILE *outfile, 
 		return j;
 	}
 
-	vector HA;
+	vec3 HA;
 	get_HA_position(HA, a->ca, a->n, a->c, a->cb, !LEV);
 
-	vector HB;
+	vec3 HB;
 
 	if (a->id == 'P') {
 		fprintf(outfile, fmt, ++j, " CB ", a->cb[0], a->cb[1], a->cb[2]);

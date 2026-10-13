@@ -16,7 +16,7 @@
 #endif
 #include "error.h"
 #include "params.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "peptide.h"
 #include "vdw.h"
@@ -84,7 +84,7 @@ void print_checkpoint_entry(Chain *cpoints, simulation_params *sim_params, FILE 
 	//fprintf(stderr,"Printing N=%d molecules\n",N);
 	for (chainloop = 0; chainloop < N; chainloop++) {
 		aaloop = 0;
-		/* print first xaa (CA-CA) vector */
+		/* print first xaa (CA-CA) vec3 */
 		for (i = 0; i < 3; i++) {
 			fprintf(outfile, "%12.8f %12.8f %12.8f\n", cpoints[chainloop].xaa[aaloop][i][0], cpoints[chainloop].xaa[aaloop][i][1], cpoints[chainloop].xaa[aaloop][i][2]);
 		}
@@ -107,7 +107,7 @@ void print_checkpoint_entry(Chain *cpoints, simulation_params *sim_params, FILE 
 					}
 				}
 			}
-			/* print next xaa (CA-CA) vector */
+			/* print next xaa (CA-CA) vec3 */
 			for (i = 0; i < 3; i++) {
 				fprintf(outfile, "%12.8f %12.8f %12.8f\n", cpoints[chainloop].xaa[aaloop][i][0], cpoints[chainloop].xaa[aaloop][i][1], cpoints[chainloop].xaa[aaloop][i][2]);
 			}
@@ -115,7 +115,7 @@ void print_checkpoint_entry(Chain *cpoints, simulation_params *sim_params, FILE 
 			/* print etc and the number of amino acid in the sequence */
 			fprintf(outfile, "%x %d %d\n", cpoints[chainloop].aa[aaloop].etc, cpoints[chainloop].aa[aaloop].num, cpoints[chainloop].aa[aaloop].chainid);
 		}
-		/* print xaa (CA-CA) vector for multiple chain starts */
+		/* print xaa (CA-CA) vec3 for multiple chain starts */
 		for (int chainid = 0; chainid <= cpoints[chainloop].aa[cpoints[chainloop].NAA - 1].chainid; chainid++) {
 			for (i = 0; i < 3; i++) {
 				fprintf(outfile, "%12.8f %12.8f %12.8f\n", cpoints[chainloop].xaa_prev[chainid][i][0], cpoints[chainloop].xaa_prev[chainid][i][1], cpoints[chainloop].xaa_prev[chainid][i][2]);
@@ -254,10 +254,10 @@ void read_checkpoint_entry(Chain *cpoints, simulation_params *sim_params)
 	aaloop = 0;
 
 	int k = 0;
-	/* read in first xaa (CA-CA) vector */
+	/* read in first xaa (CA-CA) vec3 */
 	for (i = 0; i < 3; i++) {
 		if ((k = fscanf(sim_params->checkpoint_file, "%lf %lf %lf\n", &(cpoints->xaa[aaloop][i][0]), &(cpoints->xaa[aaloop][i][1]), &(cpoints->xaa[aaloop][i][2]))) != 3) {
-			stop("read_checkpoint_entry: Could not read first amino acid xaa vector.\n");
+			stop("read_checkpoint_entry: Could not read first amino acid xaa vec3.\n");
 		}
 	}
 
@@ -303,10 +303,10 @@ void read_checkpoint_entry(Chain *cpoints, simulation_params *sim_params)
 				}
 			}
 		}
-		/* read in next xaa (ca-ca) vector */
+		/* read in next xaa (ca-ca) vec3 */
 		for (i = 0; i < 3; i++) {
 			if ((k = fscanf(sim_params->checkpoint_file, "%lf %lf %lf\n", &(cpoints->xaa[aaloop][i][0]), &(cpoints->xaa[aaloop][i][1]), &(cpoints->xaa[aaloop][i][2]))) != 3) {
-				stop("read_checkpoint_entry: Could not read xaa vector.\n");
+				stop("read_checkpoint_entry: Could not read xaa vec3.\n");
 			}
 		}
 		/* read in etc and the number of amino acid in the sequence */
@@ -314,11 +314,11 @@ void read_checkpoint_entry(Chain *cpoints, simulation_params *sim_params)
 			stop("read_checkpoint_entry: Could not read etc and NAA and chainid.\n");
 		}
 	}
-	/* read in the xaa (CA-CA) vector for multiple chain starts */
+	/* read in the xaa (CA-CA) vec3 for multiple chain starts */
 	for (int chainid = 0; chainid <= cpoints->aa[sim_params->NAA - 1].chainid; chainid++) {
 		for (i = 0; i < 3; i++) {
 			if ((k = fscanf(sim_params->checkpoint_file, "%lf %lf %lf\n", &(cpoints->xaa_prev[chainid][i][0]), &(cpoints->xaa_prev[chainid][i][1]), &(cpoints->xaa_prev[chainid][i][2]))) != 3) {
-				stop("read_checkpoint_entry: Could not read xaa vector for multiple chain starts.\n");
+				stop("read_checkpoint_entry: Could not read xaa vec3 for multiple chain starts.\n");
 			}
 		}
 	}

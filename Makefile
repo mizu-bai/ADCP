@@ -75,7 +75,7 @@ SYCLFLAGS = -std=c++17 $(OPT) -w -ffp-model=precise -ffp-contract=off -fsycl
 LDLIBS    = -lm
 
 SERIAL_SRC = nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c \
-             probe.c rotation.c vector.c params.c error.c checkpoint_io.c \
+             probe.c rotation.c vec3.c params.c error.c checkpoint_io.c \
              vdw.c canonicalAA.c
 MPI_SRC    = $(SERIAL_SRC) random16.c
 

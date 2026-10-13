@@ -23,7 +23,7 @@
 #include "canonicalAA.h"
 #include "error.h"
 #include "params.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "aadict.h"
 #include "peptide.h"
@@ -807,7 +807,7 @@ double proline(AA *a, AA *b)
    E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2 */
 double stress(AA *a, model_params *mod_params)
 {
-	vector nca, cac; /* N-Ca and Ca-C bonds */
+	vec3 nca, cac; /* N-Ca and Ca-C bonds */
 	double beta, erg = 0.0;
 
 	subtract(nca, a->ca, a->n);
@@ -943,14 +943,14 @@ double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 
 	/* works for multi-chain proteins */
 	if (max(abs(i - j), 1000 * abs(a->chainid - b->chainid)) > 1) {
-		vector x, y;
+		vec3 x, y;
 		lincomb(x, 1. - mod_params->prt, a->ca, mod_params->prt, a->cb);
 		lincomb(y, 1. - mod_params->prt, b->ca, mod_params->prt, b->cb);
 		dst2 = distance(x, y);
 		dst2 = dst2 - 2 * sqrt(dst2) * r + r * r;
 
 	} else { /* neighbouring amino acids */
-		vector x, y, z;
+		vec3 x, y, z;
 		if (i > j) { /* reorder */
 			AA *temp;
 			temp = a;
@@ -1265,7 +1265,7 @@ double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 			if (hbond_distance < sidechain_hbond_donor_radius(a->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(b->id, mod_params->sidechain_properties) + mod_params->sidechain_hbond_decay_width) {
 				//fprintf(stderr,"%c%d %c%d G-G distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
 				// check B-G,G'-B' angle
-				vector x, z;
+				vec3 x, z;
 				subtract(x, a->g, a->cb);
 				subtract(z, b->g, b->cb);
 				//fprintf(stderr,"cos_gbbg = %g, gb.bg = %g\n",cosine(x,z),dotprod(x,z));
@@ -1283,7 +1283,7 @@ double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 			if (hbond_distance < sidechain_hbond_donor_radius(b->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(a->id, mod_params->sidechain_properties) + mod_params->sidechain_hbond_decay_width) {
 				//fprintf(stderr,"%c%d %c%d G-G distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
 				// check B-G,G'-B' angle
-				vector x, z;
+				vec3 x, z;
 				subtract(x, a->g, a->cb);
 				subtract(z, b->g, b->cb);
 				//fprintf(stderr,"cos_gbbg = %g, gb.bg = %g\n",cosine(x,z),dotprod(x,z));
@@ -1406,7 +1406,7 @@ double lowlevel_sbond(AA *a, AA *b, model_params *mod_params)
 	specific_strength = linear_decay(dis, mod_params->Sbond_distance, mod_params->Sbond_cutoff);
 	if (specific_strength == 0.0)
 		return 0.0;
-	vector x, y, z;
+	vec3 x, y, z;
 	subtract(x, a->g, a->cb);
 	subtract(y, b->g, a->g);
 	subtract(z, b->cb, b->g);
@@ -1454,7 +1454,7 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 		}
 	}
 
-	vector *cyspos = (vector *)malloc(number_of_cys * sizeof(vector));
+	vec3 *cyspos = (vec3 *)malloc(number_of_cys * sizeof(vec3));
 	for (i = 0; i < number_of_cys; i++) {
 		if (cyslist[i] <= end && cyslist[i] >= start) {
 			a = chaint->aat + cyslist[i];
@@ -1565,10 +1565,10 @@ double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *ch
 	}
 
 	double w = 0;
-	vector ri, rc = {0.0, 0.0, 0.0};
-	vector d = {0.0, 0.0, 0.0};
+	vec3 ri, rc = {0.0, 0.0, 0.0};
+	vec3 d = {0.0, 0.0, 0.0};
 
-	vector *s_com	= (vector *)malloc(sizeof(vector) * chain->NAA);
+	vec3 *s_com	= (vec3 *)malloc(sizeof(vec3) * chain->NAA);
 	int *weights	= (int *)malloc(sizeof(int) * chain->NAA);
 	int totalweight = 0;
 	int state	= 0;
@@ -1738,16 +1738,16 @@ float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void 
 		}
 
 		//N[3] = { a->n[0] + randx - 0.5, a->n[1] + randy - 0.5, a->n[2] + randz - 0.5 }
-		normalizedVector(N, CA, v1); /* X vector */
+		normalizedVector(N, CA, v1); /* X vec3 */
 					     /* printf("V1 %f %f %f %f\n", v1[0], v1[1], v1[2], v1[0]*v1[0]+ v1[1]*v1[1]+ v1[2]*v1[2]); */
 		normalizedVector(CA, CB, v3);
 		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		vectorProduct(v3, v1, v2); /* Y vector*/
+		vectorProduct(v3, v1, v2); /* Y vec3*/
 					   /* printf("V2 %f %f %f %f\n", v2[0], v2[1], v2[2], v2[0]*v2[0]+ v2[1]*v2[1]+ v2[2]*v2[2]); */
 		n = 1. / sqrt(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
 		for (i = 0; i < 3; i++)
 			v2[i] = v2[i] * n;
-		vectorProduct(v1, v2, v3); /* Z vector*/
+		vectorProduct(v1, v2, v3); /* Z vec3*/
 		n = 1. / sqrt(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
 		for (i = 0; i < 3; i++)
 			v3[i] = v3[i] * n;
@@ -1853,7 +1853,7 @@ __attribute__((destructor)) static void clash_stats_dump(void)
  *
  * checkClash() walks the fixed-chain points once per rotamer atom, and 95%
  * of those walks find nothing.  Two things make the walk slow: the points
- * are stored interleaved (x,y,z,x,y,z,...), which no vector unit likes, and
+ * are stored interleaved (x,y,z,x,y,z,...), which no vec3 unit likes, and
  * the loop returns early, which stops a compiler from vectorising it at all.
  *
  * Copying the points into three parallel arrays once per residue search
@@ -2019,16 +2019,16 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 		}
 
 		//N[3] = { a->n[0] + randx - 0.5, a->n[1] + randy - 0.5, a->n[2] + randz - 0.5 }
-		normalizedVector(N, CA, v1); /* X vector */
+		normalizedVector(N, CA, v1); /* X vec3 */
 					     /* printf("V1 %f %f %f %f\n", v1[0], v1[1], v1[2], v1[0]*v1[0]+ v1[1]*v1[1]+ v1[2]*v1[2]); */
 		normalizedVector(CA, CB, v3);
 		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
-		vectorProduct(v3, v1, v2); /* Y vector*/
+		vectorProduct(v3, v1, v2); /* Y vec3*/
 					   /* printf("V2 %f %f %f %f\n", v2[0], v2[1], v2[2], v2[0]*v2[0]+ v2[1]*v2[1]+ v2[2]*v2[2]); */
 		n = 1. / sqrt(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
 		for (i = 0; i < 3; i++)
 			v2[i] = v2[i] * n;
-		vectorProduct(v1, v2, v3); /* Z vector*/
+		vectorProduct(v1, v2, v3); /* Z vec3*/
 		n = 1. / sqrt(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
 		for (i = 0; i < 3; i++)
 			v3[i] = v3[i] * n;
@@ -2687,7 +2687,7 @@ void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chain
 }
 
 /* external potential depending on atomic position */
-double external(AA *a, model_params *mod_params, vector molcom)
+double external(AA *a, model_params *mod_params, vec3 molcom)
 {
 	/* only calculate for constrained amino acids */
 	/* TODO: add constraint type other than 1 */
@@ -2695,7 +2695,7 @@ double external(AA *a, model_params *mod_params, vector molcom)
 		return 0.0;
 	/* C-O-M or n, ca, c */
 	//gridmap_initialise();
-	vector com; /* N-Ca and Ca-C bonds */
+	vec3 com; /* N-Ca and Ca-C bonds */
 	double erg = 0.0;
 	double dr;
 
@@ -2775,7 +2775,7 @@ double external(AA *a, model_params *mod_params, vector molcom)
 }
 
 /* external potential depending on atomic position */
-double external2(AA *a, model_params *mod_params, vector molcom)
+double external2(AA *a, model_params *mod_params, vec3 molcom)
 {
 	/* only calculate for constrained amino acids */
 	/* TODO: add constraint type other than 1 */
@@ -2783,7 +2783,7 @@ double external2(AA *a, model_params *mod_params, vector molcom)
 		return 0.0;
 
 	/* C-O-M or n, ca, c */
-	vector com; /* N-Ca and Ca-C bonds */
+	vec3 com; /* N-Ca and Ca-C bonds */
 	double erg = 0.0;
 	double dr;
 
@@ -3021,10 +3021,10 @@ double global_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *
 
 	//fprintf(stderr, "calcuaaalating constraint on amino acidhaha1");
 	/* external potentials (may depend on the molecule centre-of-mass) */
-	vector mol_com;
+	vec3 mol_com;
 	mol_com[0] = mol_com[1] = mol_com[2] = 0.0;
 	for (int i = 1; i < chain->NAA; i++) {
-		vector com;
+		vec3 com;
 		if (i <= end && i >= start) { /* changed peptide section */
 			add(com, ((chaint->aat) + i)->ca, ((chaint->aat) + i)->n);
 			add(com, com, ((chaint->aat) + i)->c);

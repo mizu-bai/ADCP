@@ -15,7 +15,7 @@
 #include "error.h"
 #include "params.h"
 #include "aadict.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "peptide.h"
 #include "energy.h"
@@ -34,19 +34,19 @@
 const double cacb = 1.532, caca = 3.819, caca_ = 2.922322706341652474;
 
 /* fixed trans peptide bond atom coordinates in local frames */
-vector ca = {0.0, 0.0, 3.819};
-vector h  = {0.0, 1.357, -1.643};
-vector n  = {0.0, 0.388, -1.406};
-vector c  = {0.0, -0.520, 1.434};
-vector o  = {0.0, -1.730, 1.650};
+vec3 ca = {0.0, 0.0, 3.819};
+vec3 h  = {0.0, 1.357, -1.643};
+vec3 n  = {0.0, 0.388, -1.406};
+vec3 c  = {0.0, -0.520, 1.434};
+vec3 o  = {0.0, -1.730, 1.650};
 
 /* fixed cis (proline) peptide bond atom coordinates */
-vector ca_ = {0.0, 1.849, 2.263};
-vector h_  = {0.0, -1.812, 1.083};
-vector n_  = {0.0, -1.460, 0.150};
+vec3 ca_ = {0.0, 1.849, 2.263};
+vec3 h_  = {0.0, -1.812, 1.083};
+vec3 n_  = {0.0, -1.460, 0.150};
 
 /* normalized bond vectors */
-vector n1, c1, n1_, cn1, cn1_;
+vec3 n1, c1, n1_, cn1, cn1_;
 
 /* approximate reciprocal Ca-N and Ca-C bond lengths and skew between them */
 double ican  = 0.6854;
@@ -63,7 +63,7 @@ double skew_ = -1.121;
 //void peptide_init(char *prm)
 void peptide_init()
 {
-	vector a;
+	vec3 a;
 
 	ican  = 1.0 / sqrt(square(n));
 	icac  = 1.0 / sqrt(square(c));
@@ -155,7 +155,7 @@ static void calculate_aa_chirality(AA *a)
 	if (a->id == 'G')
 		return;
 
-	vector x, y, z;
+	vec3 x, y, z;
 	subtract(x, a->n, a->ca);
 	subtract(y, a->c, a->ca);
 	subtract(z, a->cb, a->ca);
@@ -328,7 +328,7 @@ void chkpeptide(AA *a, int count, model_params *mod_params)
 /***********************************************************/
 
 /* Calculate the CA position of amino acid *a*, given amino acid *b* and
-   the CA_a->CA_b vector.  Amino acid *a* follows *b* in the sequence. */
+   the CA_a->CA_b vec3.  Amino acid *a* follows *b* in the sequence. */
 void carbonate_f(AA *a, AA *b, triplet x)
 {
 	if (a->etc & CIS) {
@@ -339,7 +339,7 @@ void carbonate_f(AA *a, AA *b, triplet x)
 }
 
 /* Calculate the CA position of amino acid *a*, given amino acid *b* and
-   the CA_a->CA_b vector.  Amino acid *a* precedes *b* in the sequence. */
+   the CA_a->CA_b vec3.  Amino acid *a* precedes *b* in the sequence. */
 void carbonate_b(AA *a, AA *b, triplet x)
 {
 	if (b->etc & CIS) {
@@ -352,10 +352,10 @@ void carbonate_b(AA *a, AA *b, triplet x)
 /* Calculate the position of the CB atom, given the CA->N and CA->C vectors.
    The position of the CB atom depends on the tau = <(N-CA-C) angle.
    TODO: needs checking these numbers. */
-static double *branch(vector zz, vector can, vector cac, int levo)
+static double *branch(vec3 zz, vec3 can, vec3 cac, int levo)
 {
 	double p, q;
-	vector xy;
+	vec3 xy;
 
 	/* normalize bond vectors */
 	scale(can, ican, can);
@@ -385,7 +385,7 @@ void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params)
 {
 	double c1, r, theta;
 	triplet x;
-	vector b;
+	vec3 b;
 	char routine_name[]			      = "gammalate";
 	char error_string[DEFAULT_LONG_STRING_LENGTH] = "";
 
@@ -425,7 +425,7 @@ void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params)
 void acidate(AA *a, triplet xnt, triplet xct, simulation_params *sim_params)
 {
 	double *nn, *hh;
-	vector zz, can, cac; /* bonds Ca-N and Ca-C */
+	vec3 zz, can, cac; /* bonds Ca-N and Ca-C */
 	//double chi1, chi2;
 
 	if (a->etc & CIS) {
@@ -490,7 +490,7 @@ void acidate(AA *a, triplet xnt, triplet xct, simulation_params *sim_params)
 	   cosine(zz, xaa[pos - 1][2]), cosine(zz, xaa[pos][2])); */
 }
 
-static double *atomate(vector a, vector q, vector b, vector c, vector o, model_params *mod_params)
+static double *atomate(vec3 a, vec3 q, vec3 b, vec3 c, vec3 o, model_params *mod_params)
 {
 	lincomb(a, q[0], b, q[1], c);
 	fling(a, a, q[2], o);
@@ -506,7 +506,7 @@ void fixpeptide(AA *a, int count, model_params *mod_params)
 {
 	int i;
 	double q;
-	vector x, y, qq;
+	vec3 x, y, qq;
 
 	//fprintf(stderr,"FIXING PEPTIDE\n");
 
@@ -730,7 +730,7 @@ void ramaset(triplet x, double phi, double psi, double tau, int cis)
 {
 	double *nn, sk;
 	matrix t, tt, ttt;
-	vector a = {1.0, 0.0, 0.0};
+	vec3 a = {1.0, 0.0, 0.0};
 
 	if (cis) {
 		sk = skew_;
@@ -770,7 +770,7 @@ void omegaset(triplet x, double omega, int cis)
 void amidorient(triplet x, AA *a, AA *b)
 {
 	double alpha, beta, gamma;
-	vector zz, pp;
+	vec3 zz, pp;
 
 	if (a == NULL) /* N-terminus */
 		subtract(zz, b->ca, b->n);
@@ -1073,17 +1073,17 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
    to the cutoff values. */
 int hdonor(AA *a, AA *b, model_params *mod_params)
 {
-	vector oh;
+	vec3 oh;
 
 	if (!((a->etc & H__) && (b->etc & O__)))
 		return 0;
 
 	subtract(oh, a->h, b->o);
 	if (square(oh) < mod_params->hboh2) {
-		vector hn;
+		vec3 hn;
 		subtract(hn, a->n, a->h);
 		if (cosine(oh, hn) > mod_params->hbohn) {
-			vector co;
+			vec3 co;
 			subtract(co, b->o, b->c);
 			if (cosine(co, oh) > mod_params->hbcoh) {
 				return 1;
@@ -1096,13 +1096,13 @@ int hdonor(AA *a, AA *b, model_params *mod_params)
 /* Calculate the strength of hbond, using distance and angle hard cutoff functions.
    This is the number, which the H bond strength constant is multiplied with. 
 */
-/* double hstrength_hard_cutoff(vector N, vector H, vector O, vector C, model_params *mod_params){
+/* double hstrength_hard_cutoff(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params){
         double ans = 1.0;
-        vector oh;
+        vec3 oh;
         subtract(oh, H, O);
-        vector hn;
+        vec3 hn;
         subtract(hn, N, H);
-        vector co;
+        vec3 co;
         subtract(co, O, C);
         double cos_oh_hn = cosine(oh,hn);
         if(cos_oh_hn < mod_params->hbohn) return 0;
@@ -1125,13 +1125,13 @@ int hdonor(AA *a, AA *b, model_params *mod_params)
 	if (distance < contact_cutoff) return 1.0;
 	return (distance - contact_cutoff) / decay_width;
 }
-double hstrength_linear(vector N, vector H, vector O, vector C, model_params *mod_params){
+double hstrength_linear(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params){
 	double ans = 1.0;
-	vector oh;
+	vec3 oh;
 	subtract(oh, H, O);
-	vector hn;
+	vec3 hn;
 	subtract(hn, N, H);
-	vector co;
+	vec3 co;
 	subtract(co, O, C);
 	double cos_oh_hn = cosine(oh,hn);
 	if(cos_oh_hn < mod_params->hbohn-mod_params->hbohn_decay_width) return 0;
@@ -1159,14 +1159,14 @@ double hstrength_linear(vector N, vector H, vector O, vector C, model_params *mo
        ( cos (OH,HN) / cos_cut(OH,HN) )^4,    if cos(OH,HN) < cos_cut(OH,HN)
        ( cos (CO,OH) / cos_cut(CO,OH) )^4,    if cos(CO,OH) < cos_cut(CO,OH)
 */
-double hstrength(vector N, vector H, vector O, vector C, model_params *mod_params)
+double hstrength(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params)
 {
 	double ans = 1.0;
-	vector oh;
+	vec3 oh;
 	subtract(oh, H, O);
-	vector hn;
+	vec3 hn;
 	subtract(hn, N, H);
-	vector co;
+	vec3 co;
 	subtract(co, O, C);
 	double cos_oh_hn = cosine(oh, hn);
 	if (cos_oh_hn < 0)
@@ -1189,7 +1189,7 @@ double hstrength(vector N, vector H, vector O, vector C, model_params *mod_param
    This is a very crude algorithm, and it does not work for gamma atoms. */
 int contact(AA *a, AA *b, model_params *mod_params)
 {
-	vector x, y;
+	vec3 x, y;
 
 	lincomb(x, 1. - mod_params->part, a->ca, mod_params->part, a->cb);
 	lincomb(y, 1. - mod_params->part, b->ca, mod_params->part, b->cb);
@@ -1211,7 +1211,7 @@ int contact(AA *a, AA *b, model_params *mod_params)
 /* Check if the side chains of two amino acids point in the same direction. */
 int aligned(AA *a, AA *b)
 {
-	vector x, y;
+	vec3 x, y;
 
 	subtract(x, a->cb, a->ca);
 	subtract(y, b->cb, b->ca);
@@ -1222,7 +1222,7 @@ int aligned(AA *a, AA *b)
 /* calculate phi and psi angles relying on triplets instead of neighbors */
 /*static double phi_angle(struct AA *a, triplet xnt)
 {
-	vector nca, cac;	// N-Ca and Ca-C bonds 
+	vec3 nca, cac;	// N-Ca and Ca-C bonds 
 
 	subtract(nca, a->ca, a->n);
 	subtract(cac, a->c, a->ca);
@@ -1232,7 +1232,7 @@ int aligned(AA *a, AA *b)
 
 static double psi_angle(struct AA *a, triplet xct)
 {
-	vector nca, cac;	// N-Ca and Ca-C bonds 
+	vec3 nca, cac;	// N-Ca and Ca-C bonds 
 
 	subtract(nca, a->ca, a->n);
 	subtract(cac, a->c, a->ca);
@@ -1602,7 +1602,7 @@ static double repair_segment(Chain *chain1, Chain *chain2, int aa_start, int aa_
 	double p, rmse = 0.0;
 	extern const double caca, caca_;
 	double *diag, *cosn, *dl, *ilen;
-	vector a;
+	vec3 a;
 
 	int NAA	    = aa_end - aa_start + 2;
 	int chainid = chain1->aa[aa_start].chainid;
@@ -1797,7 +1797,7 @@ static double repair(Chain *chain1, Chain *chain2)
 	double p, rmse = 0.0;
 	extern const double caca, caca_;
 	double *diag, *cosn, *dl, *ilen;
-	vector a;
+	vec3 a;
 
 	/* borrow some storage */
 	diag = (double *)malloc(sizeof(double) * chain1->NAA * 4);
@@ -1838,7 +1838,7 @@ static double repair(Chain *chain1, Chain *chain2)
 		//CA-CA length difference from the ideal value
 		dl[i] = ((chain2->aa[i + 1].etc & CIS) ? caca_ : caca) - p;
 
-		//xaa[i][2] is the unit vector pointing from CA(i)->CA(i+1)
+		//xaa[i][2] is the unit vec3 pointing from CA(i)->CA(i+1)
 		p = 1. / p;
 		scale(chain1->xaa[i][2], p, a); /* normalize */
 
@@ -2082,7 +2082,7 @@ void initialize(Chain *chain, Chaint *chaint, simulation_params *sim_params)
 {
 	int i;
 	double rmse;
-	vector orig;
+	vec3 orig;
 
 	//	fprintf(stderr,"INITIALIZE!\n");
 
@@ -2103,7 +2103,7 @@ void initialize(Chain *chain, Chaint *chaint, simulation_params *sim_params)
 
 	/* adjust Ca(i) atoms along the Ca(i-1)-Ca(i) and Ca(i)-Ca(i+1) directions
 	   to 3.819 A.  Once that's done, also adjust the C and N distances, proportionally
-	   to the ratio of the length of the Ca(i)-C(i)'s projection onto the Ca(i)-Ca(i+1) vector is. */
+	   to the ratio of the length of the Ca(i)-C(i)'s projection onto the Ca(i)-Ca(i+1) vec3 is. */
 	/* this hardly changes the protein and any of its angles */
 	rmse = repair_multichain(chain, chain);
 	//fprintf(stderr,"CA repair RMSE %g",rmse);
@@ -2130,7 +2130,7 @@ void initialize(Chain *chain, Chaint *chaint, simulation_params *sim_params)
 			amidorient(chain->xaa[i], (chain->aa) + i, NULL);
 			fprintf(stderr, "Orienting chain start differently! %d\n", i + 1);
 			//leave the next chain's first CA (aa[i+1]) alone
-			//and set up its xaa_prev orientation vector
+			//and set up its xaa_prev orientation vec3
 			amidorient(chain->xaa_prev[chain->aa[i + 1].chainid], NULL, (chain->aa) + i + 1);
 		}
 	}

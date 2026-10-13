@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 
 /* intentionally dangerous internal macro */
@@ -47,14 +47,14 @@ void transset(matrix t, triplet x)
 	t[2][2] = x[2][2];
 }
 
-void matrixvector(vector x, matrix t, vector y)
+void matrixvector(vec3 x, matrix t, vec3 y)
 {
 	x[0] = dotprod(t[0], y);
 	x[1] = dotprod(t[1], y);
 	x[2] = dotprod(t[2], y);
 }
 
-void vectortriplet(vector x, vector y, triplet t)
+void vectortriplet(vec3 x, vec3 y, triplet t)
 {
 	x[0] = y[0] * t[0][0] + y[1] * t[1][0] + y[2] * t[2][0];
 	x[1] = y[0] * t[0][1] + y[1] * t[1][1] + y[2] * t[2][1];
@@ -89,8 +89,8 @@ void printout(triplet x)
 	       triprod(x[0], x[1], x[2]));
 }
 
-/* a vector uniformly distributed on a sphere (Knop, 1970; Marsaglia, 1972) */
-void randvector(vector z)
+/* a vec3 uniformly distributed on a sphere (Knop, 1970; Marsaglia, 1972) */
+void randvector(vec3 z)
 {
 	double x1, x2, ll, l;
 	const double discrete = 2.0 / RAND_MAX;
@@ -109,10 +109,10 @@ void randvector(vector z)
 }
 
 /* from local spherical coordinates to lab cartesian coordinates */
-double *sphereframe(vector a, triplet x, double r, double theta, double chi)
+double *sphereframe(vec3 a, triplet x, double r, double theta, double chi)
 {
 	double st, ct, sc, cc;
-	vector b;
+	vec3 b;
 
 	sin_cos(st, ct, theta);
 	sin_cos(sc, cc, chi);
@@ -128,7 +128,7 @@ double *sphereframe(vector a, triplet x, double r, double theta, double chi)
 
 /* setting rotation matrix given the direction and the angle
 using the well-known quaternion-to-matrix transformation */
-void rotmatrix(matrix t, vector x, double alpha)
+void rotmatrix(matrix t, vec3 x, double alpha)
 {
 	double si, co, q0, q1, q2, q3, p;
 

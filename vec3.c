@@ -1,18 +1,18 @@
 /*
-** This is a collection of procedures to determine vector sums and products,
+** This is a collection of procedures to determine vec3 sums and products,
 ** as well as common angles between vectors and their trigonometric functions.
 **
 ** Copyright (c) 2003-2010 Alexei Podtelezhnikov
 */
 
 #include <math.h>
-#include "vector.h"
+#include "vec3.h"
 
 /*
-********** Trivial vector functions
+********** Trivial vec3 functions
 */
 
-double *castvec(vector b, vector a)
+double *castvec(vec3 b, vec3 a)
 {
 	b[0] = a[0];
 	b[1] = a[1];
@@ -21,8 +21,8 @@ double *castvec(vector b, vector a)
 	return b;
 }
 
-/* vector addition */
-double *add(vector apb, vector a, vector b)
+/* vec3 addition */
+double *add(vec3 apb, vec3 a, vec3 b)
 {
 	apb[0] = a[0] + b[0];
 	apb[1] = a[1] + b[1];
@@ -31,8 +31,8 @@ double *add(vector apb, vector a, vector b)
 	return apb;
 }
 
-/* vector subtraction */
-double *subtract(vector amb, vector a, vector b)
+/* vec3 subtraction */
+double *subtract(vec3 amb, vec3 a, vec3 b)
 {
 	amb[0] = a[0] - b[0];
 	amb[1] = a[1] - b[1];
@@ -41,8 +41,8 @@ double *subtract(vector amb, vector a, vector b)
 	return amb;
 }
 
-/* scale a vector */
-double *scale(vector qa, scalar q, vector a)
+/* scale a vec3 */
+double *scale(vec3 qa, scalar q, vec3 a)
 {
 	qa[0] = q * a[0];
 	qa[1] = q * a[1];
@@ -51,8 +51,8 @@ double *scale(vector qa, scalar q, vector a)
 	return qa;
 }
 
-/* update a vector */
-double *fling(vector apb, vector a, double bb, vector b)
+/* update a vec3 */
+double *fling(vec3 apb, vec3 a, double bb, vec3 b)
 {
 	apb[0] = a[0] + bb * b[0];
 	apb[1] = a[1] + bb * b[1];
@@ -62,7 +62,7 @@ double *fling(vector apb, vector a, double bb, vector b)
 }
 
 /* linear combination */
-double *lincomb(vector apb, double aa, vector a, double bb, vector b)
+double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)
 {
 	apb[0] = aa * a[0] + bb * b[0];
 	apb[1] = aa * a[1] + bb * b[1];
@@ -72,25 +72,25 @@ double *lincomb(vector apb, double aa, vector a, double bb, vector b)
 }
 
 /* dot product */
-double dotprod(vector a, vector b)
+double dotprod(vec3 a, vec3 b)
 {
 	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-/* square length of a vector */
-double square(vector a)
+/* square length of a vec3 */
+double square(vec3 a)
 {
 	return a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
 }
 
 /* invsquare calculates inverse square length 1/(aa) */
-double invsquare(vector a)
+double invsquare(vec3 a)
 {
 	return 1.0 / square(a);
 }
 
 /* cross product */
-double *crossprod(vector ab, vector a, vector b)
+double *crossprod(vec3 ab, vec3 a, vec3 b)
 {
 	ab[0] = a[1] * b[2] - a[2] * b[1];
 	ab[1] = a[2] * b[0] - a[0] * b[2];
@@ -100,7 +100,7 @@ double *crossprod(vector ab, vector a, vector b)
 }
 
 /* entry-wise Schur-Hadamard product */
-double *schurprod(vector ab, vector a, vector b)
+double *schurprod(vec3 ab, vec3 a, vec3 b)
 {
 	ab[0] = a[0] * b[0];
 	ab[1] = a[1] * b[1];
@@ -110,19 +110,19 @@ double *schurprod(vector ab, vector a, vector b)
 }
 
 /* scalar triple product */
-double triprod(vector a, vector b, vector c)
+double triprod(vec3 a, vec3 b, vec3 c)
 {
-	vector bc;
+	vec3 bc;
 
 	crossprod(bc, b, c);
 
 	return dotprod(a, bc);
 }
 
-/* vector triangle area */
-double *triarea(vector abc, vector a, vector b, vector c)
+/* vec3 triangle area */
+double *triarea(vec3 abc, vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 
 	subtract(ab, a, b);
 	subtract(bc, b, c);
@@ -132,7 +132,7 @@ double *triarea(vector abc, vector a, vector b, vector c)
 }
 
 /* square distance between two points */
-double distance(vector a, vector b)
+double distance(vec3 a, vec3 b)
 {
 	double x, y, z;
 
@@ -144,9 +144,9 @@ double distance(vector a, vector b)
 }
 
 /* square point-line distance */
-double pointline(vector a, vector b, vector v)
+double pointline(vec3 a, vec3 b, vec3 v)
 {
-	vector ab, abv;
+	vec3 ab, abv;
 
 	subtract(ab, a, b);
 	crossprod(abv, ab, v);
@@ -155,9 +155,9 @@ double pointline(vector a, vector b, vector v)
 }
 
 /* square line-line distance */
-double lineline(vector a, vector b, vector u, vector v)
+double lineline(vec3 a, vec3 b, vec3 u, vec3 v)
 {
-	vector ab, uv;
+	vec3 ab, uv;
 	double vol;
 
 	subtract(ab, a, b);
@@ -168,9 +168,9 @@ double lineline(vector a, vector b, vector u, vector v)
 }
 
 /* non-orthogonal projected components */
-double *triprjct(vector q, vector p, vector a, vector b, vector c)
+double *triprjct(vec3 q, vec3 p, vec3 a, vec3 b, vec3 c)
 {
-	vector abc, x;
+	vec3 abc, x;
 	double d;
 
 	triarea(abc, a, b, c);
@@ -187,7 +187,7 @@ double *triprjct(vector q, vector p, vector a, vector b, vector c)
 }
 
 /* non-orthogonal 2d components a = q0*b + q1*c */
-double *twocomps(vector q, vector a, vector b, vector c)
+double *twocomps(vec3 q, vec3 a, vec3 b, vec3 c)
 {
 	double ab, bc, ca, b2, c2, d;
 
@@ -208,10 +208,10 @@ double *twocomps(vector q, vector a, vector b, vector c)
 }
 
 /* non-orthogonal 3d components */
-double *tricomps(vector q, vector p, vector a, vector b, vector c)
+double *tricomps(vec3 q, vec3 p, vec3 a, vec3 b, vec3 c)
 {
 	double d;
-	vector x;
+	vec3 x;
 
 	crossprod(x, b, c);
 	d = 1.0 / dotprod(a, x);
@@ -225,8 +225,8 @@ double *tricomps(vector q, vector p, vector a, vector b, vector c)
 	return q;
 }
 
-/* vector normalization */
-double normalize(vector a)
+/* vec3 normalization */
+double normalize(vec3 a)
 {
 	double inva;
 
@@ -236,8 +236,8 @@ double normalize(vector a)
 	return inva;
 }
 
-/* quick normalization of an almost unit vector */
-double normalize_1(vector a)
+/* quick normalization of an almost unit vec3 */
+double normalize_1(vec3 a)
 {
 	double inva, a2;
 
@@ -270,9 +270,9 @@ Comp xy_add(Comp a, Comp b)
 	return xy;
 }
 
-Comp xy_angle(vector a, vector b)
+Comp xy_angle(vec3 a, vec3 b)
 {
-	vector ab;
+	vec3 ab;
 	Comp xy;
 
 	xy.x = dotprod(a, b);
@@ -282,9 +282,9 @@ Comp xy_angle(vector a, vector b)
 	return xy;
 }
 
-Comp xy_dihedral(vector a, vector b, vector c)
+Comp xy_dihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 	Comp xy;
 
 	crossprod(ab, a, b);
@@ -299,9 +299,9 @@ Comp xy_dihedral(vector a, vector b, vector c)
 /* The angle between two vectors is given by
 	angle = atan { |[ab]| / (ab) }
 Computing atan2 is significantly faster than acos. */
-double angle(vector a, vector b)
+double angle(vec3 a, vec3 b)
 {
-	vector ab;
+	vec3 ab;
 
 	crossprod(ab, a, b);
 
@@ -312,9 +312,9 @@ double angle(vector a, vector b)
 	dihedral = atan { [abc]|b| / ([ab][bc]) }
 Using atan2 saves CPU cycles and defines the proper quadrant.
 Total: 22 multiplications, 12 additions, 1 sqrt and 1 atan2. */
-double dihedral(vector a, vector b, vector c)
+double dihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 	double b1;
 
 	crossprod(ab, a, b);
@@ -325,9 +325,9 @@ double dihedral(vector a, vector b, vector c)
 }
 
 /* If |b| = 1, dihedral angle calculation avoids sqrt. It is very fast. */
-double dihedral_1(vector a, vector b, vector c)
+double dihedral_1(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 
 	crossprod(ab, a, b);
 	crossprod(bc, b, c);
@@ -335,9 +335,9 @@ double dihedral_1(vector a, vector b, vector c)
 	return atan2(dotprod(ab, c), dotprod(ab, bc));
 }
 
-double dihedral_4(vector a0, vector a1, vector a2, vector a3)
+double dihedral_4(vec3 a0, vec3 a1, vec3 a2, vec3 a3)
 {
-	vector a, b, c;
+	vec3 a, b, c;
 
 	subtract(a, a1, a0);
 	subtract(b, a2, a1);
@@ -346,15 +346,15 @@ double dihedral_4(vector a0, vector a1, vector a2, vector a3)
 	return dihedral(a, b, c);
 }
 
-double dihedral_rama(vector a0, vector a1, vector a2, vector a3, double b1)
+double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double b1)
 {
-	vector a, b, c;
+	vec3 a, b, c;
 
 	subtract(a, a1, a0);
 	subtract(b, a2, a1);
 	subtract(c, a3, a2);
 
-	vector ab, bc;
+	vec3 ab, bc;
 
 	crossprod(ab, a, b);
 	crossprod(bc, b, c);
@@ -364,7 +364,7 @@ double dihedral_rama(vector a0, vector a1, vector a2, vector a3, double b1)
 
 /* solid angle between three vectors according to Oosterom and Strackee (1983).
 Total: 33 multiplications, 20 additions, 3 sqrt's, and 1 atan2  */
-double excess(vector a, vector b, vector c)
+double excess(vec3 a, vec3 b, vec3 c)
 {
 	double abc, ab, bc, ca, a1, b1, c1;
 
@@ -385,7 +385,7 @@ double excess(vector a, vector b, vector c)
 
 /* Square cosine of the angle between two vectors.
 This is the fastest angular measure */
-double sqcosine(vector a, vector b)
+double sqcosine(vec3 a, vec3 b)
 {
 	double ab, a2, b2;
 
@@ -398,7 +398,7 @@ double sqcosine(vector a, vector b)
 
 /* Cosine of the angle between two vectors.
 Total: 10 multiplications, 6 additions, 1 division, and 1 sqrt. */
-double cosine(vector a, vector b)
+double cosine(vec3 a, vec3 b)
 {
 	double ab, a2, b2;
 
@@ -410,16 +410,16 @@ double cosine(vector a, vector b)
 }
 
 /* cosine of a-b-c angle */
-double cosangle(vector a, vector b, vector c)
+double cosangle(vec3 a, vec3 b, vec3 c)
 {
-	vector ba;
+	vec3 ba;
 	subtract(ba, a, b);
-	vector bc;
+	vec3 bc;
 	subtract(bc, c, b);
 	return cosine(ba, bc);
 }
 
-int cosgreater(vector a, vector b, double c)
+int cosgreater(vec3 a, vec3 b, double c)
 {
 	double ab, a2, b2;
 
@@ -431,10 +431,10 @@ int cosgreater(vector a, vector b, double c)
 }
 
 /* Sine of the angle between two vectors */
-double sine(vector a, vector b)
+double sine(vec3 a, vec3 b)
 {
 	double ab, c2;
-	vector c;
+	vec3 c;
 
 	ab = dotprod(a, b);
 	crossprod(c, a, b);
@@ -448,10 +448,10 @@ double sine(vector a, vector b)
 
 /* Sine of an angle with a phase shift specified by its y and x coordinates.
 This calculates linear combination  of y * cos + x * sin. */
-double phasine(vector a, vector b, double y, double x)
+double phasine(vec3 a, vec3 b, double y, double x)
 {
 	double ab, c2;
-	vector c;
+	vec3 c;
 
 	ab = dotprod(a, b);
 	crossprod(c, a, b);
@@ -461,9 +461,9 @@ double phasine(vector a, vector b, double y, double x)
 }
 
 /* Tangent of the angle between two vectors */
-double tangent(vector a, vector b)
+double tangent(vec3 a, vec3 b)
 {
-	vector ab;
+	vec3 ab;
 
 	crossprod(ab, a, b);
 
@@ -471,7 +471,7 @@ double tangent(vector a, vector b)
 }
 
 /* Cosine of the triple angle between two vectors */
-double costri(vector a, vector b)
+double costri(vec3 a, vec3 b)
 {
 	double cosab;
 
@@ -481,9 +481,9 @@ double costri(vector a, vector b)
 }
 
 /* Square cosine of the dihedral angle between three vectors. */
-double sqcosdihedral(vector a, vector b, vector c)
+double sqcosdihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 
 	crossprod(ab, a, b);
 	crossprod(bc, b, c);
@@ -492,9 +492,9 @@ double sqcosdihedral(vector a, vector b, vector c)
 }
 
 /* Cosine of dihedral angle. */
-double cosdihedral(vector a, vector b, vector c)
+double cosdihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 
 	crossprod(ab, a, b);
 	crossprod(bc, b, c);
@@ -503,9 +503,9 @@ double cosdihedral(vector a, vector b, vector c)
 }
 
 /* Sine of dihedral angle. */
-double sindihedral(vector a, vector b, vector c)
+double sindihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 	double pcos, abc, b2;
 
 	crossprod(ab, a, b);
@@ -520,9 +520,9 @@ double sindihedral(vector a, vector b, vector c)
 
 /* Sine of dihedral angle with phase shift specified by y and x coordinates.
 This calculates linear combination  of y * cos + x * sin. */
-double phasindihedral(vector a, vector b, vector c, double y, double x)
+double phasindihedral(vec3 a, vec3 b, vec3 c, double y, double x)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 	double pcos, psin;
 
 	crossprod(ab, a, b);
@@ -535,9 +535,9 @@ double phasindihedral(vector a, vector b, vector c, double y, double x)
 }
 
 /* Tangent of dihedral angle */
-double tandihedral(vector a, vector b, vector c)
+double tandihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 	double pcos, psin;
 
 	crossprod(ab, a, b);
@@ -550,9 +550,9 @@ double tandihedral(vector a, vector b, vector c)
 }
 
 /* Cosine of triple dihedral angle */
-double costridihedral(vector a, vector b, vector c)
+double costridihedral(vec3 a, vec3 b, vec3 c)
 {
-	vector ab, bc;
+	vec3 ab, bc;
 
 	crossprod(ab, a, b);
 	crossprod(bc, b, c);

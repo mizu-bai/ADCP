@@ -150,7 +150,7 @@ typedef struct {
 	int vdw_use_extended_cutoff;		//whether we should use an extended vdW cutoff, and its value
 	double vdw_extended_cutoff;		//the value of the extended vdW cutoff (default: 500 for models including gamma atoms, and 100 if gamma atoms are not used)
 	int vdw_potential;			//the potential form of the vdW interactions
-	double(*vdw_function);			// (vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift); //the vdW function
+	double(*vdw_function);			// (vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift); //the vdW function
 	double vdw_clash_energy_at_hard_cutoff; // energy penalty for clashing atoms
 	int vdw_lj_neighbour_hard;		//whether we should use the hard cutoff part of the LJ potential for those amino acids that are neighbours (useful for CD learning of vdW potential)
 	int vdw_lj_hbonded_hard;		// whether we should use the hard cutoff part of the LJ potential for those amino acids that are neighbours (useful for CD learning of vdW potential)

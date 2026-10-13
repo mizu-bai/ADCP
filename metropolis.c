@@ -17,7 +17,7 @@
 #include "error.h"
 #include "params.h"
 #include "aadict.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "peptide.h"
 #include "vdw.h"
@@ -703,7 +703,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 {
 	int start, end, len, toss;
 	double alpha;
-	vector a;
+	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
 
@@ -997,11 +997,11 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 
 	/* axis of rotation */
 	if (pivot_around_start != 1 && pivot_around_end != 1) {
-		/* CA_start->CA_end vector for internal crankshaft */
+		/* CA_start->CA_end vec3 for internal crankshaft */
 		subtract(a, chain->aa[end].ca, chain->aa[start].ca);
 		normalize(a);
 	} else
-		/* random vector for pivot at chain end */
+		/* random vec3 for pivot at chain end */
 		randvector(a);
 
 	/* rotation matrix */
@@ -1088,7 +1088,7 @@ int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, doubl
 {
 	int start, end, len, toss;
 	double alpha;
-	vector a;
+	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
 
@@ -1205,7 +1205,7 @@ static int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, doub
 {
 	int start, end, len, toss;
 	double alpha;
-	vector a;
+	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
 
@@ -1284,7 +1284,7 @@ static int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, doub
 	alpha = ampl * (discrete * rand() - 1.0);
 
 	/* axis of rotation */
-	/* CA_start->CA_end vector for internal crankshaft */
+	/* CA_start->CA_end vec3 for internal crankshaft */
 	subtract(a, chain->aa[reModNum(end, chain->NAA - 1)].ca, chain->aa[start].ca);
 	normalize(a);
 
@@ -1333,7 +1333,7 @@ int rotate_cyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, d
 {
 	int start, end, len, toss;
 	double alpha;
-	vector a;
+	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
 	//if(sim_params->NS){
@@ -1473,7 +1473,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 {
 	int start, end, len, toss;
 	double alpha;
-	vector a;
+	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
 
@@ -1631,11 +1631,11 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 
 	/* axis of rotation */
 	if (pivot_around_start != 1 && pivot_around_end != 1) {
-		/* CA_start->CA_end vector for internal crankshaft */
+		/* CA_start->CA_end vec3 for internal crankshaft */
 		subtract(a, chain->aa[end].ca, chain->aa[start].ca);
 		normalize(a);
 	} else
-		/* random vector for pivot at chain end */
+		/* random vec3 for pivot at chain end */
 		randvector(a);
 
 	/* rotation matrix */

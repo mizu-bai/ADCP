@@ -16,7 +16,7 @@
 #include "error.h"
 #include "params.h"
 #include "aadict.h"
-#include "vector.h" /* PI/180 */
+#include "vec3.h" /* PI/180 */
 
 /***********************************************************/
 /****  AMINO ACID CHARACTER, CODE AND INDEX CONVERSION  ****/

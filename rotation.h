@@ -10,7 +10,7 @@
 */
 
 typedef double matrix[3][3];
-typedef vector triplet[3];
+typedef vec3 triplet[3];
 
 /*
 ** Triplet and matrix manipulations
@@ -18,19 +18,19 @@ typedef vector triplet[3];
 
 void casttriplet(triplet, triplet);
 void transset(matrix, triplet);
-void matrixvector(vector, matrix, vector);
-void vectortriplet(vector, vector, triplet);
+void matrixvector(vec3, matrix, vec3);
+void vectortriplet(vec3, vec3, triplet);
 void rotation(triplet, matrix, triplet);
 void fixtriplet(triplet);
 void printout(triplet);
-void randvector(vector);
+void randvector(vec3);
 
 /*
 ** Rotation matrix and Euler angles
 */
 
-double *sphereframe(vector, triplet, double, double, double);
-void rotmatrix(matrix, vector, double);
+double *sphereframe(vec3, triplet, double, double, double);
+void rotmatrix(matrix, vec3, double);
 void eulerset(triplet, double, double, double);
 double euler_bend(triplet, triplet);
 double euler_twist(triplet, triplet);

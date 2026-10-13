@@ -1,0 +1,108 @@
+/*
+** This is a collection of procedures to determine vec3 sums and products,
+** as well as common angles between vectors and their trigonometric functions.
+**
+** Copyright (c) 2003-2010 Alexei Podtelezhnikov
+*/
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846 /* pi */
+#endif
+
+#ifndef M_1_PI
+#define M_1_PI 0.31830988618379067154 /* 1/pi */
+#endif
+
+#ifndef M_180_PI
+#define M_180_PI 57.2957795130823208768 /* 180/pi */
+#endif
+
+#ifndef M_PI_180
+#define M_PI_180 .0174532925199432957692 /* pi/180 */
+#endif
+
+#ifndef M_PI_3
+#define M_PI_3 1.04719755119659774615 /* pi/3 */
+#endif
+
+#ifndef M_PI_6
+#define M_PI_6 0.523598775598298873075 /* pi/3 */
+#endif
+
+#ifndef M_SQRT2
+#define M_SQRT2 1.41421356237309504880 /* sqrt(2) */
+#endif
+
+#ifndef M_SQRT3
+#define M_SQRT3 1.73205080756887729353 /* sqrt(3) */
+#endif
+
+/*
+********** Data types
+*/
+
+typedef double scalar;
+typedef double vec3[3];
+typedef struct {
+	double x, y;
+} Comp;
+
+/*
+********** Trivial vec3 functions
+*/
+
+double *castvec(vec3, vec3);
+double *add(vec3, vec3, vec3);
+double *subtract(vec3, vec3, vec3);
+double *scale(vec3, scalar, vec3);
+double *fling(vec3, vec3, scalar, vec3);
+double *lincomb(vec3, scalar, vec3, scalar, vec3);
+double dotprod(vec3, vec3);
+double square(vec3);
+double invsquare(vec3);
+double *crossprod(vec3, vec3, vec3);
+double *schurprod(vec3, vec3, vec3);
+double triprod(vec3, vec3, vec3);
+double *triarea(vec3, vec3, vec3, vec3);
+double distance(vec3, vec3);
+double pointline(vec3, vec3, vec3);
+double lineline(vec3, vec3, vec3, vec3);
+double *triprjct(vec3, vec3, vec3, vec3, vec3);
+double *twocomps(vec3, vec3, vec3, vec3);
+double *tricomps(vec3, vec3, vec3, vec3, vec3);
+double normalize(vec3);
+double normalize_1(vec3);
+
+/*
+********** Angles between vectors (Arcfunctions)
+*/
+
+Comp xy_add(Comp, Comp);
+Comp xy_angle(vec3, vec3);
+Comp xy_dihedral(vec3, vec3, vec3);
+
+double angle(vec3, vec3);
+double dihedral(vec3, vec3, vec3);
+double dihedral_1(vec3, vec3, vec3);
+double dihedral_4(vec3, vec3, vec3, vec3);
+double dihedral_rama(vec3, vec3, vec3, vec3, double);
+double excess(vec3, vec3, vec3);
+
+/*
+********** Trigonometric functions directly from vectors
+*/
+
+double sqcosine(vec3, vec3);
+double cosine(vec3, vec3);
+double cosangle(vec3 a, vec3 b, vec3 c);
+double sine(vec3, vec3);
+double phasine(vec3, vec3, double, double);
+double tangent(vec3, vec3);
+double costri(vec3, vec3);
+
+double sqcosdihedral(vec3, vec3, vec3);
+double cosdihedral(vec3, vec3, vec3);
+double sindihedral(vec3, vec3, vec3);
+double phasindihedral(vec3, vec3, vec3, double, double);
+double tandihedral(vec3, vec3, vec3);
+double costridihedral(vec3, vec3, vec3);

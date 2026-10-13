@@ -1243,7 +1243,7 @@ void model_param_read(char *prm, /* input line */
 			int l;
 			if (obj->external_potential_type == 1) {
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf",
-					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vec3 element
 				fprintf(stderr, "found external potential parameters %d \n", l);
 				//stop("unimplemented");
 				if (l > 1) {
@@ -1295,7 +1295,7 @@ void model_param_read(char *prm, /* input line */
 				}
 			} else if (obj->external_potential_type == 3) { /* conical potential */
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf,%lf",
-					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0]), &(obj->external_ztip)); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0]), &(obj->external_ztip)); //save r0, k into 1st vec3 element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file);
 					obj->external_constrained_aalist_file = (char *)realloc(obj->external_constrained_aalist_file, DEFAULT_SHORT_STRING_LENGTH);
@@ -1305,7 +1305,7 @@ void model_param_read(char *prm, /* input line */
 				}
 			} else if (obj->external_potential_type == 5) {
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf",
-					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type), constraint_file, &(obj->external_k[0]), &(obj->external_r0[0])); //save r0, k into 1st vec3 element
 				fprintf(stderr, "found external potential parameters %d \n", l);
 				//stop("unimplemented");
 				if (l > 1) {
@@ -1328,7 +1328,7 @@ void model_param_read(char *prm, /* input line */
 			int l;
 			if (obj->external_potential_type2 == 1) {
 				l = sscanf(prm + 10, "%d,%255[^,],%lf,%lf",
-					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0])); //save r0, k into 1st vector element
+					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0])); //save r0, k into 1st vec3 element
 				if (l > 1) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
 					obj->external_constrained_aalist_file2 = (char *)realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);
@@ -1336,7 +1336,7 @@ void model_param_read(char *prm, /* input line */
 				}
 			} else if (obj->external_potential_type2 == 3) { /* conical potential */
 				l = sscanf(prm + 9, "%d,%255[^,],%lf,%lf,%lf",
-					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0]), &(obj->external_ztip2)); //save r0, k into 1st vector element
+					   &(obj->external_potential_type2), constraint_file2, &(obj->external_k2[0]), &(obj->external_r02[0]), &(obj->external_ztip2)); //save r0, k into 1st vec3 element
 				if (l == 5) {
 					fprintf(stderr, "setting constrained list file %s\n", constraint_file2);
 					obj->external_constrained_aalist_file2 = (char *)realloc(obj->external_constrained_aalist_file2, DEFAULT_SHORT_STRING_LENGTH);

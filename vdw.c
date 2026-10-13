@@ -14,7 +14,7 @@
 
 #include "error.h"
 #include "params.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "aadict.h"
 #include "peptide.h"
@@ -37,7 +37,7 @@
    r1: position of atom1
    r2: position of atom2
    Rmin: minimum separation between the two atoms, typically sum of covalent radii */
-inline double vdw_hard_cutoff(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+inline double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double p = Rmin;
 	double dis2, sqp;
@@ -62,7 +62,7 @@ inline double vdw_hard_cutoff(vector r1, vector r2, double Rmin, double depth, d
    depth: the energy at the minimum energy separation, that is the depth of the potential well
    vdw_rel_cutoff: the cutoff of the potential is (Rmin * vdw_rel_cutoff)
    energy_shift: the energy at the cutoff, to be subtracted to have continuous a function */
-inline double vdw_lj(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+inline double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double dis2, p6; // p12;
 	int clashing = 0;
@@ -71,10 +71,10 @@ inline double vdw_lj(vector r1, vector r2, double Rmin, double depth, double vdw
 	// apply cutoff
 	//fprintf(stderr,"vdw_rel_cutoff: %g",vdw_rel_cutoff);
 	//fprintf(stderr,"Rmin2: %g",Rmin2);
-	//fprintf(stderr,"vector atom1: %g",r1[0]);
+	//fprintf(stderr,"vec3 atom1: %g",r1[0]);
 	//fprintf(stderr," %g",r1[1]);
 	//fprintf(stderr," %g",r1[2]);
-	//fprintf(stderr,"vector atom2: %g",r2[0]);
+	//fprintf(stderr,"vec3 atom2: %g",r2[0]);
 	//fprintf(stderr," %g",r2[1]);
 	//fprintf(stderr," %g",r2[2]);
 	//fprintf(stderr," dis2: %g\n",dis2);
@@ -117,7 +117,7 @@ double clash(AA *a, model_params *mod_params)
 	double erg_tmp = 0.0;
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -212,7 +212,7 @@ double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 	rg_a = rg2_a = rg_b = rg2_b = 0.0;
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -427,7 +427,7 @@ double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 	double depth						    = 0;
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -668,7 +668,7 @@ double exclude_hard(AA *a, AA *b, double d2, model_params *mod_params, int hbond
 	const double backbone_constants[3] = {mod_params->vdw_backbone_cutoff, mod_params->vdw_backbone_cutoff, mod_params->vdw_backbone_cutoff};
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -970,7 +970,7 @@ double exclude(AA *a, AA *b, double d2, model_params *mod_params)
 	erg += HHvDW(a, b);
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -1283,7 +1283,7 @@ double exclude(AA *a, AA *b, double d2, model_params *mod_params)
 /****               FOR  VDW INTERACTIONS               ****/
 /***********************************************************/
 
-double vdw_low_level(vector CA_1, vector CA_2, vector A_1, vector A_2, double radii_1, double radii_2)
+double vdw_low_level(vec3 CA_1, vec3 CA_2, vec3 A_1, vec3 A_2, double radii_1, double radii_2)
 {
 	const double vdw_cutoff = 2.0;
 	double y1		= sqrt(distance(CA_1, A_1));

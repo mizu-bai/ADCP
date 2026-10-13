@@ -12,7 +12,7 @@
 #include "error.h"
 #include "params.h"
 #include "aadict.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "peptide.h"
 #include "vdw.h"
@@ -153,7 +153,7 @@ void vdw_contributions(Chain *chain, Biasmap *biasmap, simulation_params *sim_pa
 	model_params *mod_params = &sim_params->protein_model;
 
 	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vector r1, vector r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_at_vdw_cutoff) = NULL;
+	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_at_vdw_cutoff) = NULL;
 	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
 		vdw_fn = vdw_hard_cutoff;
 	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
@@ -440,7 +440,7 @@ void initialize_displacement(Chain *chain, Biasmap *biasmap, simulation_params *
 
 void torsion(Chain *chain, Biasmap *biasmap, double *phi, double *psi, int i)
 {
-	vector nca, cac; /* N-Ca and Ca-C bonds */
+	vec3 nca, cac; /* N-Ca and Ca-C bonds */
 
 	subtract(nca, chain->aa[i].ca, chain->aa[i].n);
 	subtract(cac, chain->aa[i].c, chain->aa[i].ca);
@@ -455,8 +455,8 @@ void torsion(Chain *chain, Biasmap *biasmap, double *phi, double *psi, int i)
 
 void all_torsions(Chain *chain, Biasmap *biasmap, double *phi, double *psi, double *chi1, double *chi2, int i)
 {
-	vector nca, cacb, cbg, cbg2; /* N-Ca, Ca-Cb, Cb-G, Cb-G2 bonds */
-	vector cbca;
+	vec3 nca, cacb, cbg, cbg2; /* N-Ca, Ca-Cb, Cb-G, Cb-G2 bonds */
+	vec3 cbca;
 	double NaN;
 	NaN = strtod("NaN", NULL);
 
@@ -518,7 +518,7 @@ void cos_dihedral_naac(Chain *chain, Biasmap *biasmap, simulation_params *sim_pa
 			ch = 'C';
 		}
 		// naac dihedral angle's cosine
-		vector x, y, z;
+		vec3 x, y, z;
 		subtract(x, chain->aa[i].ca, chain->aa[i].n);
 		subtract(y, chain->aa[i + 1].ca, chain->aa[i].ca);
 		subtract(z, chain->aa[i + 1].c, chain->aa[i + 1].ca);
@@ -1267,7 +1267,7 @@ void hydrophobic_distances(Chain *chain, Biasmap *biasmap, simulation_params *si
 /*calc the half angle between CB-CA-HA*/
 double half_cb_ca_ha_angle(AA *a)
 {
-	vector can, cac, cn, cacb;
+	vec3 can, cac, cn, cacb;
 
 	subtract(can, a->n, a->ca);
 	subtract(cac, a->c, a->ca);
@@ -1287,9 +1287,9 @@ void phipsi(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 {
 	int i;
 	double phi, psi, tau, chi1, chi2, cb_ca_angle;
-	vector cac, can;
+	vec3 cac, can;
 	char *omega;
-	vector x, y, z;
+	vec3 x, y, z;
 	double dihedral_etaA_NAAC;
 	double dihedral_etaB_NAAC;
 	double dihedral_etaA_BAAB;
@@ -1349,9 +1349,9 @@ void phipsi(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 void hbond_geometry(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void *mpi_comm)
 {
 	int i, j;
-	vector oh;
-	vector hn;
-	vector co;
+	vec3 oh;
+	vec3 hn;
+	vec3 co;
 
 	for (i = 1; i < chain->NAA; i++) {
 		for (j = 1; j < chain->NAA; j++) {
@@ -1556,10 +1556,10 @@ void pdbout(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 	//fprintf(stderr,"Outputting PDB, %d amino acids.\n", chain->NAA-1);
 	double E_tot = totenergy(chain);
 	pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), sim_params->outfile, &E_tot);
-	/*  vector mol_com;
+	/*  vec3 mol_com;
   mol_com[0] = mol_com[1] = mol_com[2] = 0.0;
   for (int i = 1; i < chain->NAA; i++){
-	vector com;
+	vec3 com;
 	add(com, ((chain->aa) + i)->ca, ((chain->aa) + i)->n);
 	add(com, com, ((chain->aa) + i)->c);
 	scale(com,1.0/3.0, com);
@@ -2020,9 +2020,9 @@ void exclude_energy_contributions(Chain *chain, Biasmap *biasmap, simulation_par
 	exclude_energy_contributions_in_energy_c(chain, biasmap, totenergy(chain), &(sim_params->protein_model), sim_params->outfile);
 }
 
-void wrinkle(struct phasor *a, vector zi, vector p, vector q, vector zk)
+void wrinkle(struct phasor *a, vec3 zi, vec3 p, vec3 q, vec3 zk)
 {
-	vector r, ri, rk;
+	vec3 r, ri, rk;
 	struct phasor b;
 
 	subtract(r, q, p);
@@ -2042,7 +2042,7 @@ void wrinkle(struct phasor *a, vector zi, vector p, vector q, vector zk)
 void writhe(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void *mpi_comm)
 {
 	int i, k;
-	vector zi, zk;
+	vec3 zi, zk;
 	struct phasor a = {0., 1., 0};
 
 	for (i = 1; i < chain->NAA - 3; i++) {
@@ -2062,7 +2062,7 @@ void writhe(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 
 /* explicit eigenvalues of symmetric 3x3 matrix given by two vectors,
 implemented according to Oliver Smith 1961 */
-static void eigensmith(vector eig, vector d, vector c)
+static void eigensmith(vec3 eig, vec3 d, vec3 c)
 {
 	double m, p, q, phi;
 
@@ -2096,8 +2096,8 @@ void rgyr(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void *m
 {
 	int i;
 	double w;
-	vector ri, rc = {0.0, 0.0, 0.0};
-	vector d = {0.0, 0.0, 0.0}, c = {
+	vec3 ri, rc = {0.0, 0.0, 0.0};
+	vec3 d = {0.0, 0.0, 0.0}, c = {
 					    0.0, 0.0, 0.0};
 
 	w = 1.0 / (chain->NAA - 1);
@@ -2135,8 +2135,8 @@ void hydrophobic_rgyr(Chain *chain, Biasmap *biasmap, simulation_params *sim_par
 {
 	int i;
 	double w;
-	vector ri, rc = {0.0, 0.0, 0.0};
-	vector d = {0.0, 0.0, 0.0}, c = {
+	vec3 ri, rc = {0.0, 0.0, 0.0};
+	vec3 d = {0.0, 0.0, 0.0}, c = {
 					    0.0, 0.0, 0.0};
 
 	int *hydrophobic_aa = NULL;

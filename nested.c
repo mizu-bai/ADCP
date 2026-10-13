@@ -15,7 +15,7 @@
 #include <time.h>
 #include "error.h"
 #include "params.h"
-#include "vector.h"
+#include "vec3.h"
 #include "rotation.h"
 #include "peptide.h"
 #include "vdw.h"
