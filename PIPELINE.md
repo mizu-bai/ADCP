@@ -130,5 +130,11 @@ Anything that produces the files and the parsed lines above can substitute for
   `docs/mpi-parallel-tempering.md` for the numbers and the reasoning;
 * because each run is independent, the natural unit of parallelism is *many
   chains*, not one chain: the current driver already treats a run as a black
-  box, so batching thousands of chains onto a GPU is the same model with a
-  different launcher.
+  box.  That makes the schedule matter more than the engine does -- replicas
+  should be at least the node's core count, since the driver runs
+  `min(nbRuns, ncpu)` of them concurrently and a 20-replica job therefore uses
+  half of a 40-core node, and each docking should own its node, because
+  `runADCP.py` detects cores itself and ignores the Slurm allocation.
+  `docs/throughput.md` has those measurements, the pool counts behind the
+  15%-against-0% failure rate, and why the GPU port is limited by submission
+  count rather than by fp64 throughput or by the card.
