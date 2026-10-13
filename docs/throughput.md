@@ -1,0 +1,215 @@
+# Throughput: what actually makes a docking faster
+
+Everything here is measured, on 3NJG unless stated otherwise, with the stock
+driver and the `w025` engine. The numbers come from three sources: the cluster's
+workq nodes (Xeon E5-2682 v4, 40/64/96 cores), the i9-13900KF node in `gworkq`,
+and wsl2 (Xeon E5-2680 v4).
+
+**Verdict up front:** the cost per docking is dominated by how the job is
+scheduled, not by the engine. Two scheduling mistakes cost more than every code
+optimisation found so far, and one of them — running fewer replicas than the
+node has cores — is in the current default.
+
+
+## 1. Sampling budget is the knob that decides reliability
+
+30–40 independent pools per configuration, one pool = one full docking
+(20 or 80 replicas + clustering). Unit of analysis is the pool; seeds are never
+compared one-to-one.
+
+| config | pools | mean DockQ | SD | worst | failures |
+|---|---:|---:|---:|---:|---:|
+| `20 x 1M` (the default) | 40 | 0.798 | 0.159 | 0.165 | **6/40 = 15%** (CI 7–29%) |
+| `20 x 4M` | 30 | 0.859 | 0.036 | 0.759 | **0/30 = 0%** (CI 0–11%) |
+| `80 x 1M` | 30 | 0.853 | 0.028 | 0.760 | **0/30 = 0%** (CI 0–11%) |
+
+Pooling both 4x arms against the baseline: `0/60 vs 6/40`, Fisher one-sided
+**p = 0.0032**. Mean improves by +0.061 (p = 0.024) and +0.055 (p = 0.038);
+the spread collapses, F = 19.4 (p = 1.6e-12) and F = 32.9 (p = 1.3e-15).
+
+The failure composition matters for anyone hoping to fix this in the ranking:
+**4 of the 6 failures are generation failures** (the pool never contained a good
+pose), only 2 are selection failures (a good pose was present and ranked badly).
+Better ranking can address at most a third of the problem.
+
+### Replicas vs steps does not matter; total sampling does
+
+`20 x 4M` and `80 x 1M` are the same 80M steps split differently, and they are
+statistically indistinguishable: mean difference -0.006, t = -0.71, **p = 0.479**;
+SD 0.036 vs 0.028. That is the ergodic hypothesis holding — the time average
+over few long chains equals the ensemble average over many short ones. It means
+the split can be chosen freely for scheduling reasons, which is what makes
+section 2 free.
+
+
+## 2. Scheduling: the two mistakes
+
+### 2.1 Fewer replicas than cores wastes half the machine
+
+The driver runs `min(nbRuns, ncpu)` replicas concurrently and starts the next
+one as soon as one finishes, so the node stays busy as long as replicas >= cores.
+Below that, the idle cores are simply lost.
+
+On a 40-core node, for the same 80M total steps:
+
+| config | cores busy | wall |
+|---|---:|---:|
+| `20 x 4M` | 20 of 40 | **1,880 s** |
+| `80 x 1M` | 40 of 40 | **941 s** |
+
+Exactly 2x, and it is not a subtle effect. `20 x 4M` also has the same
+reliability as `80 x 1M`, so there is no trade-off being bought — the current
+default just runs at half occupancy on any modern node.
+
+Replicas should be **at least the core count, and a whole multiple of it**: a
+remainder wave (say 80 replicas on 64 cores) leaves most of the node idle while
+the last 16 run. Dynamic scheduling keeps the machine busy; it cannot conjure
+work that does not exist.
+
+### 2.2 The driver ignores the Slurm allocation
+
+`runADCP.py` detects cores itself (`Detected 64 cores, using 64 cores`) and does
+not read the `-c` value from Slurm. Submitting several dockings per node with
+`-c 40` therefore oversubscribes: every job's driver still spawns 64 processes.
+A measured `80 x 1M` job took **1,875 s** under that contention against the 941 s
+it takes alone.
+
+Use `--exclusive`. That also turns the "detects all cores" behaviour from a bug
+into the correct thing to do.
+
+
+## 3. Rotamer pruning: 1.23x, bit-identical
+
+`scoreSideChainNoClash` scored every rotamer of a residue in full — 891
+`gridenergy()` calls for an 81-rotamer arginine — although most cannot beat the
+incumbent. The trilinear weights are non-negative and sum to one, so an
+interpolated value always lies inside the table range; with the clash term and
+the out-of-box branches being >= 0, each atom has a rigorous lower bound
+
+    L = min(0, min_type + charge*min_or_max_elec + |charge|*min_desolv)
+
+so a rotamer's scan can stop as soon as
+`score_so_far + sum of the remaining atoms' bounds >= bestScore`. See commit
+`Prune rotamers that cannot win, exactly`.
+
+The coordinate transform must keep running for every atom: `tc[a->SCRot]` is
+read after the loop to place the side chain, and `SCRot` can name a rotamer that
+a later perturbation pruned. A partially written row leaks stale coordinates —
+the first attempt did exactly that and changed 11,515 atom lines while every
+bound check still passed.
+
+Measured on nine targets, same seed, 300k steps, unpatched vs patched:
+
+| target | len | unpatched | patched | speedup | identical |
+|---|---:|---:|---:|---:|---|
+| 2HPL | 5 | 10.32 s | 8.45 s | 1.22x | yes |
+| 1SVZ | 6 | 25.25 s | 19.78 s | 1.28x | yes |
+| 4NNM | 6 | 17.28 s | 14.38 s | 1.20x | yes |
+| 3D1E | 6 | 16.31 s | 12.55 s | 1.30x | yes |
+| 3IDG | 6 | 44.54 s | 34.31 s | 1.30x | yes |
+| 3NJG | 7 | 74.77 s | 57.02 s | 1.31x | yes |
+| 3Q47 | 7 | 15.76 s | 13.72 s | 1.15x | yes |
+| 3UPV | 7 | 37.90 s | 31.49 s | 1.20x | yes |
+| 1ELW | 8 | 21.59 s | 19.32 s | 1.12x | yes |
+
+Every run is byte-identical in ATOM, Energy and Rotamers output, so the change
+is free in precision terms.
+
+
+## 4. Clustering is not a bottleneck
+
+The driver calls `clusterADCP` in-process after the search, so its cost is
+invisible in the log. Replica PDB mtimes mark the end of the search; everything
+after is clustering and post-processing.
+
+| config | pool | search | cluster + post | share |
+|---|---:|---:|---:|---:|
+| `20 x 1M` | 2,994 | 661 s | **6 s** | 0.9% |
+| `80 x 1M` | 11,577 | 941 s | **9 s** | 0.95% |
+
+A 3.9x larger pool costs 1.5x more time — sub-linear. Extrapolating to a paper
+protocol pool (~240k poses) still leaves it around a hundred seconds against
+hours of search. The Python side is not where the time goes, and a bad
+`80 x 1M` measurement (1,875 s) should not be attributed to it; that was the
+oversubscription of 2.2.
+
+
+## 5. The GPU path: slower on every card, and the host decides by how much
+
+One SYCL process per GPU, 20,000 steps, all three GPU types exposed by `gworkq`,
+with the host recorded. Steps/s is for a single process.
+
+| node | host CPU | GPU | GPU steps/s | kernel | data movement |
+|---|---|---|---:|---:|---:|
+| node-ada89x1-02 | i9-13900KF | RTX 4090 | **681** | 17.9 s | **10.4 s** |
+| node-ada89x4-01 | EPYC 7302P | RTX 4080 SUPER | 413 | 20.1 s | 27.3 s |
+| node-volta70x3-01 | EPYC 7302P | TITAN V | 468 | 14.1 s | 27.6 s |
+
+**The RTX 4090 wins despite having the worst fp64 of the three** (1/64 versus
+the Titan V's 1/2). The arithmetic is not what limits this port.
+
+Estimated single-core CPU throughput on the same machines — measured 28,200
+steps/s on the 13900KF (200k steps in 7.09 s) and 2,080 on the Xeon workq nodes,
+with the EPYC extrapolated to ~3,300 from those two — gives:
+
+| host | GPU | CPU | GPU is |
+|---|---:|---:|---:|
+| i9-13900KF | 681 | 28,200 | **41x slower** |
+| EPYC 7302P | 413-468 | ~3,300 | **~8x slower** |
+
+Same binary, same target: the faster host makes the GPU look *worse*, because it
+lifts the CPU baseline. It also cuts the port's own overhead — data movement is
+10.4 s on the 13900KF against 27.3 s on the EPYC, a 2.6x host effect.
+
+The per-call accounting explains the whole port: 407,440 submissions for 20,000
+steps, 44 us of kernel launch plus 26 us of data movement each. A kernel holding
+~50 work items cannot amortise 44 us, and the GPU is idle between submissions
+regardless of how many processes share it. **Multi-process aggregation (MPS)
+overlaps the host-side submissions but cannot lower their number**; 24 cores'
+worth of overlap on the 13900KF lands near 16,000 steps/s, still below one CPU
+core of that machine. Making the GPU worthwhile needs two to three orders of
+magnitude fewer submissions — batched or persistent kernels — which is a
+different program, not a faster card.
+
+
+## 6. Compiler and precision options are numerically inert
+
+Every combination below was built from the same sources and run on the same
+seed; ATOM, Energy and Rotamers output compared byte for byte.
+
+| build | verdict |
+|---|---|
+| gcc, g++, icc, icx, icpx | identical |
+| icpx `-O1`, `-ipo` (LTO), `-xHost`, `-funroll-loops` | identical |
+| gcc `-mfma`, `-march=native` | identical |
+| icpx `-ffast-math`, `-Ofast` | **differs** — and 28% slower |
+
+Two things keep it stable: `-std=c99` leaves `-ffp-contract` off, and `-mavx2`
+does not include FMA, so there is nothing for the compiler to fuse. Enabling
+fast-math breaks that and changes results, but it is also the slowest variant
+measured, so there is no reason to use it and no reason to spend ensembles
+measuring its bias.
+
+The practical consequence: the C++ path is numerically transparent. No
+systematic precision effect exists, and none can, because identical seeds still
+produce identical output.
+
+
+## 7. Methodology notes, for whoever repeats this
+
+- **The pool is the unit of analysis, never the seed.** Two pools from different
+  configurations are independent samples; the same seed does not make them
+  paired, because the two builds consume random numbers differently.
+- **Compare distributions, not single runs.** 3NJG spans 0.15–0.86 across seeds.
+  A three-seed comparison can only detect effects around 0.5; the effects worth
+  acting on are 0.05–0.15, which needs roughly 30–40 pools per arm. The failure
+  rate is worse still: at 10 pools, "0/10 vs 1/10" has confidence intervals that
+  almost entirely overlap.
+- **Use within-pool pairing where the variable allows it.** Ranking weight
+  changes which pose is picked from a finished pool, so one pool serves both
+  arms. That is why the weight question could be settled with a handful of
+  pools: the paired difference is -0.001 against a pool-to-pool SD of 0.159.
+- **Bit-identity is the right test only when the floating-point operations are
+  unchanged.** It proves a great deal when it holds — no bias is possible — but
+  it says nothing useful when a change alters rounding on purpose. For those,
+  only the distribution tells you whether the result moved.
