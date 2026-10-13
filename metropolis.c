@@ -520,6 +520,15 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 /* Do a translational optimization in a Solis-Wets fashion. */
 int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod)
 {
+#ifdef NO_TRANSOPT
+	/* Ablation switch: transopt() is 72% of the runtime at the paper's
+	   goodEnergyDiff and the paper never describes it.  Returning here
+	   leaves the chain untouched, which is what the function does anyway
+	   when it finds no improvement. */
+	(void)chain; (void)chaint; (void)biasmap; (void)ampl; (void)logLstar;
+	(void)currE; (void)sim_params; (void)mod;
+	return 0;
+#endif
 	for (int i = 1; i < sim_params->NAA; i++) {
 		if (chain->aa[i].etc & FIXED)
 			return 0;
@@ -577,6 +586,13 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	   behaviour change to be measured, not a typo to be corrected. */
 	int maxStep	    = 10;
 	int maxNoImprovStep = 3;
+#ifdef TRANSOPT_MOD1_FULL
+	/* What the shadowed declarations above were meant to do. */
+	if (mod == 1) {
+		maxStep		= 30;
+		maxNoImprovStep = 5;
+	}
+#endif
 
 	for (step = 0; step < maxStep; step++) {
 		if (noImprovStep >= maxNoImprovStep)
