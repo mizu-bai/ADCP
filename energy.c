@@ -23,6 +23,7 @@
 #ifdef USE_SYCL
 #include "sycl_score.h"
 #endif
+
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -366,6 +367,8 @@ void gridbox_initialise()
 {
 	FILE *gridmap = NULL;
 	gridmap	      = fopen("rigidReceptor.C.map", "r");
+	if (gridmap == NULL)
+		stop("Missing rigidReceptor.C.map; run agfr first.");
 	char line[256];
 	int i = 0, j = 0;
 	while (fgets(line, sizeof(line), gridmap)) {
@@ -1835,9 +1838,14 @@ static void clash_grid_build(const double *setCoords, int ind)
 		if (c < mn2) mn2 = c;
 		if (c > mx2) mx2 = c;
 	}
-	int nx = (int)((mx0 - mn0) / CLASH_CELL) + 1;
-	int ny = (int)((mx1 - mn1) / CLASH_CELL) + 1;
-	int nz = (int)((mx2 - mn2) / CLASH_CELL) + 1;
+	/* One cell of halo on every side.  The halo is never written to, so
+	   its generation stamp stays 0 while cur_gen starts at 1, which lets
+	   clash_grid_query run its 27-cell window without a single bounds
+	   check -- those branches are data dependent and were mispredicting
+	   often enough to cost more than the distance tests themselves. */
+	int nx = (int)((mx0 - mn0) / CLASH_CELL) + 1 + 2;
+	int ny = (int)((mx1 - mn1) / CLASH_CELL) + 1 + 2;
+	int nz = (int)((mx2 - mn2) / CLASH_CELL) + 1 + 2;
 	if ((double)nx * ny * nz > CLASH_MAXCELLS)
 		return; /* pathological box: keep the linear scan */
 
@@ -1866,9 +1874,9 @@ static void clash_grid_build(const double *setCoords, int ind)
 		g_cg.cur_gen = 1;
 	}
 	for (i = 0; i < n; i++) {
-		int cx = (int)((setCoords[3 * i] - mn0) / CLASH_CELL);
-		int cy = (int)((setCoords[3 * i + 1] - mn1) / CLASH_CELL);
-		int cz = (int)((setCoords[3 * i + 2] - mn2) / CLASH_CELL);
+		int cx = (int)((setCoords[3 * i] - mn0) / CLASH_CELL) + 1;
+		int cy = (int)((setCoords[3 * i + 1] - mn1) / CLASH_CELL) + 1;
+		int cz = (int)((setCoords[3 * i + 2] - mn2) / CLASH_CELL) + 1;
 		int c  = (cz * ny + cy) * nx + cx;
 		if (g_cg.gen[c] != g_cg.cur_gen) {
 			g_cg.gen[c]  = g_cg.cur_gen;
@@ -1878,26 +1886,31 @@ static void clash_grid_build(const double *setCoords, int ind)
 		g_cg.head[c] = i;
 	}
 	g_cg.valid = 1;
+#ifdef NO_CLASH_GRID
+	g_cg.valid = 0;
+#endif
 }
 
 static int clash_grid_query(double x, double y, double z, const double *setCoords)
 {
+	/* Clamping the cell index into the un-padded range keeps the 3x3x3
+	   window inside the halo.  Cells below 0 hold no points, so shifting
+	   the window right for a query that sits outside the box cannot lose
+	   a point that matters. */
 	int cx = (int)((x - g_cg.ox) / CLASH_CELL);
 	int cy = (int)((y - g_cg.oy) / CLASH_CELL);
 	int cz = (int)((z - g_cg.oz) / CLASH_CELL);
+	if (cx < 0) cx = 0; else if (cx > g_cg.nx - 3) cx = g_cg.nx - 3;
+	if (cy < 0) cy = 0; else if (cy > g_cg.ny - 3) cy = g_cg.ny - 3;
+	if (cz < 0) cz = 0; else if (cz > g_cg.nz - 3) cz = g_cg.nz - 3;
 
-	for (int c = cz - 1; c <= cz + 1; c++) {
-		if (c < 0 || c >= g_cg.nz)
-			continue;
-		for (int b = cy - 1; b <= cy + 1; b++) {
-			if (b < 0 || b >= g_cg.ny)
-				continue;
-			int row = (c * g_cg.ny + b) * g_cg.nx;
-			for (int a = cx - 1; a <= cx + 1; a++) {
-				int cell;
-				if (a < 0 || a >= g_cg.nx)
-					continue;
-				cell = row + a;
+	int base = cz * g_cg.ny * g_cg.nx + cy * g_cg.nx + cx;
+	for (int c = 0; c < 3; c++) {
+		int crow = base + c * g_cg.ny * g_cg.nx;
+		for (int b = 0; b < 3; b++) {
+			int row = crow + b * g_cg.nx;
+			for (int a = 0; a < 3; a++) {
+				int cell = row + a;
 				if (g_cg.gen[cell] != g_cg.cur_gen)
 					continue;
 				for (int p = g_cg.head[cell]; p >= 0; p = g_cg.next[p]) {
@@ -1917,8 +1930,10 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
 {
 	double dist = 100;
 
-	if (g_cg.valid && g_cg.owner == setCoords && g_cg.owner_ind == ind)
-		return clash_grid_query(x, y, z, setCoords);
+	if (g_cg.valid && g_cg.owner == setCoords && g_cg.owner_ind == ind) {
+		int _r = clash_grid_query(x, y, z, setCoords);
+		return _r;
+	}
 #ifdef CLASH_STATS
 	g_clash_calls++;
 	g_clash_iters += ind / 3;
