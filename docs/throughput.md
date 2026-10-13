@@ -214,17 +214,18 @@ produce identical output.
   it says nothing useful when a change alters rounding on purpose. For those,
   only the distribution tells you whether the result moved.
 
-## 8. The SYCL port: what was optimised and what is left
+## 8. The SYCL port: what was optimised, and what actually limits it
 
-Section 5 left the port at ~70 us of overhead per submission. Looking at the
-wrapper explains where it comes from: each `scoreSideChainNoClash` call issued
-**seven queue operations** — four input memcpys (coords, atypes, charges,
-setCoords), the kernel, and three output ones (tc, score, centre) — against a
-kernel whose execution is under a microsecond.
+Section 5 left the port at ~70 us per submission and blamed launch overhead. That
+explanation was **wrong**, and the correction matters because it changes what is
+worth doing.
 
-Packing the arrays into one host staging buffer each way turns seven
-submissions into two. Arithmetic is untouched; only the number of submissions
-changes. On the RTX 4090:
+### What the wrapper was doing
+
+Each `scoreSideChainNoClash` call issued **seven queue operations** — four input
+memcpys (coords, atypes, charges, setCoords), the kernel, and three output ones
+(tc, score, centre). Packing the arrays into one host staging buffer each way
+turns seven submissions into two, with the arithmetic untouched. On the RTX 4090:
 
 | build | steps/s | kernel per call | transfer per call | total per call |
 |---|---:|---:|---:|---:|
@@ -232,23 +233,57 @@ changes. On the RTX 4090:
 | `cuda:sm_89` (AOT for the actual arch) | 620 | 44.5 us | 25.4 us | 69.9 us |
 | `cuda:sm_89` + packed transfers | **753** | 45.1 us | **12.6 us** | **57.7 us** |
 
-Transfer halves exactly as intended; **1.21x** overall. Two things this rules out:
+Transfer halves exactly as intended; **1.21x** overall, and ahead-of-time
+compilation for the real architecture changes nothing (so the 44 us is not a JIT
+artefact either way).
 
-* **Ahead-of-time compilation for the actual architecture does nothing.** The
-  per-call cost is identical whether the kernel is JIT-compiled from PTX or
-  built for `sm_89`, so the 44 us is not a JIT artefact.
-* **The transfer path is now nearly exhausted.** It went from 25.4 to 12.6 us
-  and is 22% of what remains.
+### Why the 45 us is execution, not launch
 
-What dominates now is the 45 us of kernel launch plus synchronisation, and that
-does not scale with the amount of data or with the card. Since each MC step
-makes about twenty of these calls and each one must wait for its result before
-the next residue can be optimised, the port sits at roughly
-`20 x 58 us ~ 1.16 ms per step`, which is the 753 steps/s measured. The only
-levers left are structural: put a whole step on the device (one round trip
-instead of twenty), or carry several replicas per process and batch their
-submissions. Both are rewrites rather than micro-optimisations.
+A kernel holding three to eighty-one work items should take well under a
+microsecond to *launch into*. It takes 45 us because of what it computes:
+`dev_checkClash` is a **linear scan over every placed atom**, and it runs for
+every atom of every rotamer:
 
-For scale, after all of the above the port is **37x slower than one CPU core**
-of the i9-13900KF (753 against 28,200 steps/s), and multi-process aggregation
-does not change the per-submission cost. The cheap wins on this path are spent.
+```c
+for (int i = 0; i < ind; i = i + 3) {          /* the whole setCoords array */
+        dist = (x-setCoords[i])^2 + ... ;
+        if (dist < 4.84) return 1;
+}
+```
+
+The CPU version does not do this — it uses the SoA spatial grid built during the
+A-track work (`clash_soa_query`), branchless and AVX2-vectorised. The device side
+never got that optimisation, so each call performs
+
+    nbRot x nbAtoms x (ind / 3)
+
+distance tests, each loading three doubles, with every work item re-reading the
+entire `setCoords` array. For an 81-rotamer arginine with eleven atoms that is
+hundreds of thousands of tests and megabytes of global traffic **per call**, and
+about twenty calls per MC step. Observing the GPU during a run shows it busy,
+which is consistent: this is a bandwidth-bound kernel, not an idle one waiting on
+its launcher.
+
+That also explains why AOT and JIT are indistinguishable here. Compilation
+strategy affects launch cost; this kernel's cost is in its loop.
+
+### What is left
+
+The port is still **37x slower than one CPU core** of the i9-13900KF (753 against
+28,200 steps/s), but for a different reason than the earlier note claimed, and
+with a concrete fix that has not been tried:
+
+1. **Put `setCoords` in shared memory.** It is a few kilobytes; every block can
+   load it once and then serve all of its work items from on-chip memory
+   instead of re-reading it per atom. This attacks the measured bottleneck
+   directly.
+2. **Port the SoA spatial grid to the device**, so the test count stops scaling
+   with `ind` at all. This is what the CPU side already does, and it is the
+   larger but more complete fix.
+3. Only after those, the structural options from the earlier note — a whole step
+   on the device, or several replicas batched per submission — become the
+   remaining levers.
+
+The distinction matters: the earlier version of this section called the cheap
+wins spent and pointed at rewrites. The cheap wins were spent on the *transfer*
+path, which was never the bottleneck.
