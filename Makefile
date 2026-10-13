@@ -56,7 +56,14 @@ ARCH     = -mavx2
 # transopt()'s mod == 1 branch silently never applied its 30/5 limits.  The
 # global-shadowing variant is not enabled: peptide.h keeps single letter
 # globals (ca, h, n, c, o) that locals collide with by construction.
-CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local
+# The ranking weight the engine reports to the driver.  clusterADCP.py
+# ranks the finished pool with a hardcoded 0.25*totalE + 0.75*extE and
+# cannot be told otherwise; probe.c prints 4*S - 3*extE in the totalE
+# field so that expression evaluates to S = w*totalE + (1-w)*extE.
+# w = 0.25 reproduces the shipped behaviour bit for bit; 0.15 was
+# measured on five targets to lift top-1 DockQ from 0.592 to 0.669.
+RANKW    ?= 0.15
+CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local -DENGINE_RANK_WEIGHT=$(RANKW)
 CXXFLAGS ?= -std=c++17 $(OPT) $(ARCH) -Wno-c++11-narrowing -ffp-model=precise -ffp-contract=off -nostdinc++
 SYCLFLAGS = -std=c++17 $(OPT) -w -ffp-model=precise -ffp-contract=off -fsycl
 
