@@ -1,0 +1,120 @@
+# Running one MC chain on the device: what has to move
+
+The port puts only `scoreSideChainNoClash` on the GPU. The chain itself — nested
+sampling, the swap pool, Metropolis, `transopt` — runs on the host, so every
+scoring call is a synchronous round trip. Where the time goes, and therefore
+what this step is worth, was misread twice before being measured properly; the
+corrected accounting is below because it changes the plan.
+
+## Where the time actually goes
+
+A step on the RTX 4090 with the current best build costs 796 us across about
+twenty scoring calls. Two candidate explanations were tested and both were
+wrong:
+
+* **Not the clash scan.** `dev_checkClash` walks `setCoords`, but that array is
+  `double coordsSet[30 * chain->NAA]` filled with at most three atoms per
+  residue, so `ind` is at most 9*NAA doubles — 63 doubles, twenty-one atoms, for
+  a 7-mer. The whole scan is roughly 190 instructions per rotamer atom. A
+  spatial index here would optimise something that is already 0.1 us.
+* **Not, mostly, the launch.** Launch and synchronisation are real but small;
+  the parallelism change below cut the kernel time in half without touching the
+  submission count, which a pure launch cost could not explain.
+
+What is left is **memory latency on the grid maps**: each atom interpolates
+three tables at eight scattered indices, so a call issues about
+891 * 11 * 24 = 21,000 scattered reads against a 17.3 MB resident map set.
+At a couple of hundred cycles each, and with only `nbRot` work items to hide
+them, that lands in the tens of microseconds — the measured figure.
+
+This is why giving the kernel more lanes helped: `nbRot` work items meant 3 to
+81 lanes trying to hide that latency, and going to `nbRot * nbAtoms` (up to 891)
+gave eleven times the warps for the same memory traffic. Measured: 20.4 s of
+kernel time down to 9.7 s, 753 to 1256 steps/s.
+
+**The consequence for planning: the lever is occupancy, not algorithmic
+cleverness. There is no scan to index away; there is latency to hide, and hiding
+it needs warps.**
+
+## What this step is worth, and what it is not
+
+Moving the chain onto the device removes the ~15 us per call that is pure
+crossing cost — about 2.1x on a single chain, which on its own is not enough to
+beat a CPU core (about 2,632 against 28,200 steps/s on the i9-13900KF).
+
+Its real value is different: **it takes the host off the critical path.** Today
+each process runs the whole chain and spends roughly 0.7 of a host core doing
+it, so sixteen processes need sixteen cores and MPS aggregation dies at about
+2,645 steps/s for reasons that have nothing to do with the GPU. With the chain
+resident on the device a process only launches a kernel and collects, and the
+ceiling moves from "host cores available" to "what the GPU can execute" — a
+change of two orders of magnitude in what is worth attempting.
+
+So this step is a prerequisite for running many chains, not a performance item
+in its own right.
+
+## Must move: state
+
+| item | where it lives now | note |
+|---|---|---|
+| `Chain` (one per run) | `peptide.h` | `xaa`, `aa[]`, `Erg`, `NAA`, `Nchains` |
+| the energy matrix `Erg` | in `Chain` | `(NAA+1)^2` doubles; 64 for a 7-mer |
+| swap pool: `swapChains[11]`, `swapEnergy[11]` | `simulate()` locals | eleven `Chain`s |
+| nested-sampling threshold | `nested.c` | the shrinking energy bound |
+| `bestEnergy`, counters | `simulate()` locals | includes the dead-lock guard from the A-track work |
+
+Tens of kilobytes. Fitting this in device memory is not the problem.
+
+## Must move: control flow
+
+| item | file |
+|---|---|
+| the step loop (1M iterations) | `main.c` |
+| `metropolis()` accept-reject | `metropolis.c` |
+| `transopt()` hill climbing | `metropolis.c` — the 72% hotspot, calls the scorer |
+| `crankshaft`, `transMutate`, `flipChain` | `metropolis.c` |
+| `nestedsampling()` | `nested.c` |
+| swap-pool logic | `main.c` — five rejection samplers, now bounded |
+| `energy_matrix_calculate`, `energy1`, `energy2` | `energy.c` |
+| `ramabias`, bias-map interactions | `energy.c` |
+
+## Must move or be replaced
+
+| item | problem |
+|---|---|
+| `rand()` | glibc's generator does not exist on device. A device-side generator changes the trajectory — acceptable, since this path already differs numerically, but it must be stated rather than discovered |
+| `printf`/`fprintf` diagnostics | scattered through the loop; must go or be buffered |
+| `swapFile`, `sprintf("swap%d.pdb")` | file I/O inside the run |
+| output frames | written whenever the pose improves, ~150 per 1M steps; needs a device buffer (150 x 50 x 3 floats, 90 KB) copied back at the end |
+| `stop()` / `exit()` | called from deep inside; a device path cannot abort |
+| `malloc`/`free` in the loop | hoist or replace with fixed buffers |
+
+## Can stay on the host
+
+* reading the `.trg`, maps, `transpoints`, sequence, `constrains`;
+* the one-time upload of the nine maps (17.3 MB, already resident);
+* writing frames and the results table at the end;
+* the driver's orchestration.
+
+## The structural decision
+
+A work group can synchronise itself; a grid cannot, without cooperative groups.
+So the unit is **one work group per chain**, with `group_barrier` between the
+phases of a step — caps a chain at the device work-group size (1024), which is
+what the scoring needs anyway (at most 891).
+
+Occupancy is *not* fixed by this step. One work group of 891 lanes uses 5% of
+the card. Lanes get filled by running many chains, either as many work groups in
+one submission or as many processes under MPS — equivalent for occupancy, and
+the second is far less work to reach.
+
+## Verify before porting
+
+1. **Barrier cost.** A work group looping over `group_barrier` many times,
+   timed. Twenty barriers per step must be cheap against the 300 us of crossing
+   cost they replace. This is the one number that could invalidate the step.
+2. **Register and local memory pressure** for `Chain`, the swap pool and the
+   frame buffer, per work group.
+3. **Replacing `rand()`** without disturbing the swap-pool samplers or the
+   proposal moves. This is the only item that touches correctness rather than
+   speed.
