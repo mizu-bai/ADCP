@@ -1965,10 +1965,13 @@ void ergtot(Chain *chain, Biasmap *biasmap, simulation_params *sim_params, void 
 	   for here, with no change to any driver file.  Only the totalE field is
 	   repurposed; diagnolE, extE and firstlastE keep their real values.
 
-	   Measured on the five-target pool (same pools, post-processing only):
-	   w = 0.25 reproduces the shipped ranking exactly; w = 0.15 lifts the
-	   mean top-1 DockQ from 0.592 to 0.669, entirely by recovering 1ELW
-	   (0.284 -> 0.680) with no target regressing. */
+	   w = 0.25 reproduces the shipped ranking exactly, which is why it is the
+	   default.  w = 0.15 first looked like a clear win (mean top-1 DockQ
+	   0.596 -> 0.683 over five targets) but that was one run per target, and
+	   the two weights were being compared across different seed sets.  Nine
+	   targets x three seeds each, same seed bases for both weights, put the
+	   two within 0.022 of each other on every target while the seed-to-seed
+	   spread ran 0.03-0.68: the gain was sampling, not the weight. */
 	double S = ENGINE_RANK_WEIGHT * totenergy(chain) +
 	           (1.0 - ENGINE_RANK_WEIGHT) * extenergy(chain);
 	tote = 4.0 * S - 3.0 * extenergy(chain);

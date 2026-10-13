@@ -60,9 +60,14 @@ ARCH     = -mavx2
 # ranks the finished pool with a hardcoded 0.25*totalE + 0.75*extE and
 # cannot be told otherwise; probe.c prints 4*S - 3*extE in the totalE
 # field so that expression evaluates to S = w*totalE + (1-w)*extE.
-# w = 0.25 reproduces the shipped behaviour bit for bit; 0.15 was
-# measured on five targets to lift top-1 DockQ from 0.592 to 0.669.
-RANKW    ?= 0.15
+#
+# w = 0.25 reproduces the shipped behaviour bit for bit and is the default.
+# w = 0.15 looked promising on a single run per target (mean top-1 DockQ
+# 0.596 -> 0.683) but that compared different seed sets.  Repeating nine
+# targets three times each on the SAME seed bases put the two weights within
+# 0.022 of each other everywhere, against seed-to-seed spreads of 0.03-0.68,
+# so the apparent gain was sampling.  Kept as a knob, not as a new default.
+RANKW    ?= 0.25
 CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local -DENGINE_RANK_WEIGHT=$(RANKW)
 CXXFLAGS ?= -std=c++17 $(OPT) $(ARCH) -Wno-c++11-narrowing -ffp-model=precise -ffp-contract=off -nostdinc++
 SYCLFLAGS = -std=c++17 $(OPT) -w -ffp-model=precise -ffp-contract=off -fsycl
