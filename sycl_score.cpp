@@ -40,21 +40,6 @@ typedef struct { float v[12]; } Mat;
    not on a normal trajectory.  All other branches, and the order in which
    the eight corners are summed, are preserved exactly. */
 /* checkClash() (energy.c:1577) */
-inline int dev_checkClash(double x, double y, double z, const double *setCoords, int ind)
-{
-	/* Branchless on purpose: the early return made warps diverge, and the CPU
-	   side already accumulates this way (clash_soa_query).  Same predicate. */
-	int hit = 0;
-
-	for (int i = 0; i < ind; i = i + 3) {
-		double dx = x - setCoords[i];
-		double dy = y - setCoords[i + 1];
-		double dz = z - setCoords[i + 2];
-		hit |= (dx * dx + dy * dy + dz * dz) < 4.84;
-	}
-	return hit;
-}
-
 } /* namespace */
 
 /* --- device state ----------------------------------------------------- */
@@ -254,7 +239,7 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 
 		float cl = 0.0f;
 		if (d_atypes[j] != 3) {
-			if (dev_checkClash(t[0], t[1], t[2], d_set, ind))
+			if (clash_scan(t[0], t[1], t[2], d_set, ind))
 				cl = 6.5f;
 		}
 		d_clash[(size_t)i * n_atoms_i + j] = cl;

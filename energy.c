@@ -1880,7 +1880,6 @@ __attribute__((destructor)) static void clash_stats_dump(void)
  * being rewritten, and it lets each build pick its own instruction set
  * instead of pinning the source to one.
  */
-#define CLASH_R2   4.84
 #define CLASH_PAD  1e30		/* far outside any box: never a hit */
 
 static double *g_sx = NULL, *g_sy = NULL, *g_sz = NULL;
@@ -1941,32 +1940,13 @@ static int clash_soa_query(double x, double y, double z)
 
 int checkClash(double x, double y, double z, double *setCoords, int ind)
 {
-	double dist = 100;
+	/* Both forms live in energy_device.h so the device uses the same code. */
+	struct clash_state cs;
 
-	if (g_svalid)
-		return clash_soa_query(x, y, z);
-
-	//if (sizeof(setCoords)/sizeof(double)<ind-1) {
-	//	fprintf(stderr,"error %g %d \n",sizeof(setCoords)/sizeof(double),ind);
-	//}
-	//fprintf(stderr,"error %g %d \n",sizeof(setCoords)/sizeof(double),ind);
-	for (int i = 0; i < ind; i = i + 3) {
-		//if (setCoords)
-		//fprintf(stderr,"error %g %g \n",setCoords[i], setCoords[i+1]);
-		dist = (x - setCoords[i]) * (x - setCoords[i]) + (y - setCoords[i + 1]) * (y - setCoords[i + 1]) + (z - setCoords[i + 2]) * (z - setCoords[i + 2]);
-#ifdef CLASH_STATS
-		g_clash_points++;
-		if (setCoords[i] > 9000.) g_clash_sentinel++;
-		if (dist < g_clash_mindist) g_clash_mindist = dist;
-#endif
-		if (dist < 4.84) {
-#ifdef CLASH_STATS
-			g_clash_hits++;
-#endif
-			return 1;
-		}
-	}
-	return 0;
+	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz; cs.n4 = g_sn4; cs.valid = g_svalid;
+	if (cs.valid)
+		return clash_query(&cs, x, y, z);
+	return clash_scan(x, y, z, setCoords, ind);
 }
 
 /* Rigorous lower bound on gridenergy() for one atom of a given type/charge.

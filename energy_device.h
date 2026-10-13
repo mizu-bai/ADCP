@@ -21,6 +21,58 @@
 #define ADCP_DEV_INLINE
 #endif
 
+#ifndef CLASH_R2
+#define CLASH_R2 4.84
+#endif
+
+/* --- clash test ------------------------------------------------------------
+ *
+ * Two shapes, both needed.  The host builds an SoA copy of setCoords once per
+ * scoring call and scans it branchlessly, which the compiler vectorises to
+ * AVX2; the device reads setCoords where it lies, interleaved, and cannot
+ * afford the transpose for twenty-odd atoms.  Both are defined here so there is
+ * one copy of each -- they drifted apart once already, when the host scan
+ * gained vectorisation and the device copy kept an early return.
+ */
+struct clash_state {
+	const double *sx;
+	const double *sy;
+	const double *sz;
+	int n4;		/* padded to a multiple of four for the vector loop */
+	int valid;
+};
+
+/* SoA, branchless.  Caller guarantees cs->valid. */
+ADCP_DEV_INLINE int clash_query(const struct clash_state *cs,
+				double x, double y, double z)
+{
+	int i, hit = 0;
+
+	for (i = 0; i < cs->n4; i++) {
+		double dx = x - cs->sx[i];
+		double dy = y - cs->sy[i];
+		double dz = z - cs->sz[i];
+		hit |= (dx * dx + dy * dy + dz * dz) < CLASH_R2;
+	}
+	return hit;
+}
+
+/* Interleaved setCoords, branchless, no transpose needed. */
+ADCP_DEV_INLINE int clash_scan(double x, double y, double z,
+			       const double *setCoords, int ind)
+{
+	int i, hit = 0;
+
+	for (i = 0; i < ind; i += 3) {
+		double dx = x - setCoords[i];
+		double dy = y - setCoords[i + 1];
+		double dz = z - setCoords[i + 2];
+		hit |= (dx * dx + dy * dy + dz * dz) < CLASH_R2;
+	}
+	return hit;
+}
+
+
 ADCP_DEV_INLINE int getindex_core(const struct map_state *gmp, int x, int y, int z)
 {
 	return (z * gmp->NX * gmp->NY + y * gmp->NX + x);
