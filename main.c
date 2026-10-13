@@ -219,15 +219,32 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		int swapBadSteps      = 50000;
 		int swapMutateSteps   = 200000;
 		int swapGoodSteps     = 100000;
-		/* Threshold (in kT) for "this conformation is worth a hard
-		   minimisation".  Measured on 1H6W: at 5 this fires on ~24% of
-		   all steps and roughly 2.5x the runtime is spent in transopt()
-		   hard minimisations, with no gain in solution quality - over 4
-		   seeds the final energies were a wash (5.0: -18.8/-18.2/-10.4/
-		   -7.9, 1.0: -14.7/-14.4/-12.5/-11.7) while the wall time went
-		   from 30-44 s to 13-15 s.  1.0 keeps the quality and drops most
-		   of the wasted work. */
-		double goodEnergyDiff = 1.0;
+		/* Energy window, in kT, used in two places: whether a conformation is
+		   close enough to the best to be worth a transopt() hard minimisation,
+		   and which poses the swap pool will accept.
+
+		   The paper's value is 3 kcal/mol -- 3 / 0.59219 = 5.07 -- and it pairs
+		   with swapGoodSteps below, which is the paper's "100 000 consecutive
+		   poses worse than the best" restart rule.  The two were tuned together
+		   and changing one without the other redefines when a search restarts.
+
+		   This was briefly lowered to 1.0 to avoid the transopt() calls it
+		   gates, which cost about 2.5x the runtime on 1H6W.  That was a
+		   mistake.  Over four seeds the final energies looked like a wash, but
+		   over twenty runs it wrecks the sampling reach -- the backbone RMSD of
+		   the closest model found in 20 runs x 1M steps:
+
+		                    goodEnergyDiff=1.0   goodEnergyDiff=5.0
+		        3UPV              2.1 A                0.7 A
+		        3NJG              3.2 A                1.6 A
+		        1ELW              2.2 A                1.4 A
+		        2HPL              0.9 A                1.1 A
+		        3D1E              1.2 A                0.6 A
+
+		   and the top-1 DockQ on 3UPV goes from 0.230 to 0.905.  The extra
+		   runtime buys the search that finds the native basin, so it is not
+		   waste. */
+		double goodEnergyDiff = 5.0;
 		double rmsdCutoff     = 4;     // swapping clusters rmsd cutoff
 		double heatFactor     = 0.5;   // starting temp while annealing
 		double annealFactor   = 1.02;  // 2 = 1.02^35 = 1.015^47 = 1.012^58 = 2 ,first 35 *10000 to reach room temperature
