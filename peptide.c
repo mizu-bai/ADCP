@@ -885,9 +885,9 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
 	//if external AD grid choose the 8 corners of the box as starting position
 	if ((sim_params->protein_model).external_potential_type == 5) {
 		//fprintf(stderr, "random number %g %g %g \n", (double)rand(), RAND_MAX, sim_params->seed);
-		randx = (round((double)rand() / RAND_MAX) * 2 - 1);
-		randy = (round((double)rand() / RAND_MAX) * 2 - 1);
-		randz = (round((double)rand() / RAND_MAX) * 2 - 1);
+		randx = (round((double)adcp_rand(chain) / RAND_MAX) * 2 - 1);
+		randy = (round((double)adcp_rand(chain) / RAND_MAX) * 2 - 1);
+		randz = (round((double)adcp_rand(chain) / RAND_MAX) * 2 - 1);
 		//randx = (((double)rand() / RAND_MAX) * 2 - 1);
 		//randy = (((double)rand() / RAND_MAX) * 2 - 1);
 		//randz = (((double)rand() / RAND_MAX) * 2 - 1);
@@ -998,7 +998,7 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
 
 	if ((sim_params->protein_model).external_potential_type == 5 && g_map.transPtsCount != 0) {
 		//srand(sim_params->seed);
-		int transPtsID	   = rand() % g_map.transPtsCount;
+		int transPtsID	   = adcp_rand(chain) % g_map.transPtsCount;
 		chain->aa[0].ca[0] = g_map.Xpts[transPtsID];
 		chain->aa[0].ca[1] = g_map.Ypts[transPtsID];
 		chain->aa[0].ca[2] = g_map.Zpts[transPtsID];

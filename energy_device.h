@@ -15,6 +15,7 @@
 /* self-contained: map_state comes from energy.h */
 #include "energy.h"
 
+
 #ifdef ADCP_DEVICE
 #define ADCP_DEV_INLINE static inline
 #else

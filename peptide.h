@@ -73,7 +73,38 @@ typedef struct _Chain {
 	int NAA;
 	int Nchains;
 	FLEX_data *flex_data; //only used in nma.c otherwise ignored
+	unsigned rng;	/* device RNG stream; unused on the host */
+
 } Chain;
+
+/* --- per-chain randomness --------------------------------------------------
+ *
+ * rand() is process-global, which is fine on the host and useless on a device:
+ * every work group would draw the same sequence.  Each chain carries its own
+ * state instead.  The host deliberately still calls rand() so that this change
+ * cannot move the golden hash -- that is the test.
+ */
+#ifdef ADCP_DEVICE
+
+static inline unsigned adcp_rng_next(unsigned *s)
+{
+	unsigned x = *s;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	return (*s = x);
+}
+
+#define adcp_rand(c)	   ((int)(adcp_rng_next(&(c)->rng) >> 1))
+#define ADCP_RAND_MAX	   ((double)(RAND_MAX))
+
+#else
+
+#define adcp_rand(c)	   rand()
+#define ADCP_RAND_MAX	   ((double)(RAND_MAX))
+
+#endif
+
 
 /* temporary amino acid chain type */
 typedef struct _Chaint {

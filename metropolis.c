@@ -8,7 +8,7 @@
 ** Copyright (c) 2007 - 2013 Nikolas Burkoff, Csilla Varnai and David Wild
 */
 
-#include <stdlib.h> /* rand() */
+#include <stdlib.h> /* adcp_rand(chain) */
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -200,7 +200,7 @@ static int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int start, in
 	//	return 0;	/* disregard rejected changes */
 	//}
 	//
-	if (loss < 0.0 && !sim_params->NS && exp(sim_params->thermobeta * loss * external_k) * RAND_MAX < rand()) {
+	if (loss < 0.0 && !sim_params->NS && exp(sim_params->thermobeta * loss * external_k) * RAND_MAX < adcp_rand(chain)) {
 		//fprintf(stderr," rejected\n", );
 		//if (sim_params->protein_model.external_potential_type == 5)
 		//free(ADEnergy_Chaint);
@@ -296,7 +296,7 @@ void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, do
 	casttriplet(chaint->xaat_prev[chain->aa[1].chainid], chain->xaa_prev[chain->aa[1].chainid]);
 
 	//get a random transpoints
-	int transPtsID = rand() % g_map.transPtsCount;
+	int transPtsID = adcp_rand(chain) % g_map.transPtsCount;
 
 	//get the transvec
 	int centerAAID = (chain->NAA + 1) / 2;
@@ -416,27 +416,27 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 
 	double movement[3];
 	int vecind1 = 0;
-	vecind1	    = rand() % (chain->NAA - 1) + 1;
+	vecind1	    = adcp_rand(chain) % (chain->NAA - 1) + 1;
 	int vecind2 = vecind1;
 	while (vecind2 == vecind1) {
-		vecind2 = rand() % (chain->NAA - 1) + 1;
+		vecind2 = adcp_rand(chain) % (chain->NAA - 1) + 1;
 	}
 	transvec[0]   = chain->aa[vecind1].c[0] - chain->aa[vecind2].c[0];
 	transvec[1]   = chain->aa[vecind1].c[1] - chain->aa[vecind2].c[1];
 	transvec[2]   = chain->aa[vecind1].c[2] - chain->aa[vecind2].c[2];
-	double length = (double)rand() / RAND_MAX;
+	double length = (double)adcp_rand(chain) / RAND_MAX;
 	//fprintf(stderr, "translational move %g %g %g %d \n", transvec[0][vecind], transvec[1][vecind], transvec[2][vecind],chain->NAA);
 	for (i = 0; i < 3; i++) {
 		movement[i] = 0.0;
 		if (chain->Erg(0, 0) > 0) {
 			if (length > 0.4) {
-				movement[i] = 2. * rand() / RAND_MAX - 1;
+				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
 			} else {
 				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
 			}
 		} else {
 			if (length > 0.4) {
-				movement[i] = 2. * rand() / RAND_MAX - 1;
+				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
 			} else {
 				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
 			}
@@ -489,7 +489,7 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 	//if (chain->Erg(0, 0) > 50) external_k = 0.2 * external_k;
 
 	//if (moved && allowed(chain, chaint, biasmap, 1, chain->NAA - 1, logLstar, currE, sim_params)) {
-	if (externalloss < 0.0 && externalloss * RAND_MAX * external_k < -rand()) {
+	if (externalloss < 0.0 && externalloss * RAND_MAX * external_k < -adcp_rand(chain)) {
 		//free(ADEnergy_Chaint);
 		return 0;
 	}
@@ -601,7 +601,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 			if (step == 0)
 				movement[i] = 0.0;
 			if (step == 1)
-				movement[i] = 0.2 * rand() / RAND_MAX - 0.1;
+				movement[i] = 0.2 * adcp_rand(chain) / RAND_MAX - 0.1;
 			for (j = 1; j < chain->NAA; j++) {
 				if (chaint->aat[j].etc & G__) {
 					chaint->aat[j].g[i] += movement[i];
@@ -637,7 +637,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 			}
 			noImprovStep = 0;
 			for (i = 0; i < 3; i++)
-				movement[i] = 0.2 * rand() / RAND_MAX - 0.1;
+				movement[i] = 0.2 * adcp_rand(chain) / RAND_MAX - 0.1;
 		} else {
 			//redo the change and make the step smaller
 			for (i = 0; i < 3; i++) {
@@ -659,7 +659,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 						chaint->aat[j].cb[i] -= movement[i];
 					}
 				}
-				if (rand() % 100 > 20)
+				if (adcp_rand(chain) % 100 > 20)
 					movement[i] = -movement[i] / 2;
 			}
 			noImprovStep += 1;
@@ -720,7 +720,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 	/* setup sidechain dihedral angles */
 	/* They change with P = 1/4 (unless fixed) */
 	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
-		if (!(sim_params->protein_model).fix_chi_angles && rand() / (double)RAND_MAX < 0.25) { /* change chi angles */
+		if (!(sim_params->protein_model).fix_chi_angles && adcp_rand(chain) / (double)RAND_MAX < 0.25) { /* change chi angles */
 			for (int i = 1; i < chain->NAA; i++) {
 				//fprintf(stderr,"chi angles of amino acid %d",i);
 				//fprintf(stderr," %c",chain->aa[i].id);
@@ -871,7 +871,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 	int pivot_around_end   = 0;
 	int pivot_around_start = 0;
 
-	toss = rand();
+	toss = adcp_rand(chain);
 	/* segment length */
 	len = toss & 0x3; /* segment length minus one */
 	if (len > chain->NAA - 2)
@@ -908,7 +908,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 	int swappp = 0;
 	//for cyclic peptide Gary Hack
 	while (sim_params->protein_model.external_potential_type2 == 4 && (start == 0 || end == chain->NAA) && ((toss % 50) > chain->Erg(1, 0))) {
-		toss = rand();
+		toss = adcp_rand(chain);
 		len  = toss & 0x3; /* segment length minus one */
 		if (len > chain->NAA - 2)
 			len = chain->NAA - 2;
@@ -941,7 +941,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 		//fprintf(stderr,"  chainid[start] = %d, chainid[end] = %d\n",chain->aa[start].chainid,chain->aa[end].chainid);
 		if (len == 0) {
 			/* special case for multi-chain protein at chain break for len=0 (2 amino acids) */
-			if (rand() & 0x2) {
+			if (adcp_rand(chain) & 0x2) {
 				pivot_around_start = 1;
 				//fprintf(stderr," pivot around start\n");
 			} else {
@@ -993,7 +993,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
-	alpha = ampl * (discrete * rand() - 1.0);
+	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
 
 	/* axis of rotation */
 	if (pivot_around_start != 1 && pivot_around_end != 1) {
@@ -1106,7 +1106,7 @@ int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, doubl
 	int pivot_around_end   = 0;
 	int pivot_around_start = 0;
 
-	toss = rand();
+	toss = adcp_rand(chain);
 
 	start = 1;
 	end   = chain->NAA - 1;
@@ -1236,7 +1236,7 @@ static int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, doub
 	/* setup sidechain dihedral angles */
 	/* They change with P = 1/4 (unless fixed) */
 	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
-		if (!(sim_params->protein_model).fix_chi_angles && rand() / (double)RAND_MAX < 0.25) { /* change chi angles */
+		if (!(sim_params->protein_model).fix_chi_angles && adcp_rand(chain) / (double)RAND_MAX < 0.25) { /* change chi angles */
 			for (int i = 1; i < chain->NAA; i++) {
 				//fprintf(stderr,"chi angles of amino acid %d",i);
 				//fprintf(stderr," %c",chain->aa[i].id);
@@ -1259,14 +1259,14 @@ static int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, doub
 		}
 	}
 
-	toss = rand();
+	toss = adcp_rand(chain);
 	/* segment length */
 	len = toss & 0x3; /* segment length minus one */
 	if (len > chain->NAA - 2)
 		len = chain->NAA - 2;
 
 	/* segment start */
-	start = reModNum(rand(), chain->NAA - 1);
+	start = reModNum(adcp_rand(chain), chain->NAA - 1);
 	/* segment end */
 	end = (start + len + 1);
 
@@ -1281,7 +1281,7 @@ static int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, doub
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
 	//ampl = ampl/5;
-	alpha = ampl * (discrete * rand() - 1.0);
+	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
 
 	/* axis of rotation */
 	/* CA_start->CA_end vec3 for internal crankshaft */
@@ -1350,7 +1350,7 @@ int rotate_cyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, d
 	int pivot_around_end   = 0;
 	int pivot_around_start = 0;
 
-	toss = rand();
+	toss = adcp_rand(chain);
 
 	start = 1;
 	end   = chain->NAA - 1;
@@ -1490,7 +1490,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 	/* setup sidechain dihedral angles */
 	/* They change with P = 1/4 (unless fixed) */
 	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
-		if (!(sim_params->protein_model).fix_chi_angles && rand() / (double)RAND_MAX < 0.25) { /* change chi angles */
+		if (!(sim_params->protein_model).fix_chi_angles && adcp_rand(chain) / (double)RAND_MAX < 0.25) { /* change chi angles */
 			for (int i = 1; i < chain->NAA; i++) {
 				//fprintf(stderr,"chi angles of amino acid %d",i);
 				//fprintf(stderr," %c",chain->aa[i].id);
@@ -1523,7 +1523,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 	int pivot_around_end   = 0;
 	int pivot_around_start = 0;
 
-	toss = rand();
+	toss = adcp_rand(chain);
 
 	/* segment length */
 	//if (chain->NAA > 12) len = toss % 8;	/* segment length minus one */
@@ -1575,7 +1575,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 		//fprintf(stderr,"  chainid[start] = %d, chainid[end] = %d\n",chain->aa[start].chainid,chain->aa[end].chainid);
 		if (len == 0) {
 			/* special case for multi-chain protein at chain break for len=0 (2 amino acids) */
-			if (rand() & 0x2) {
+			if (adcp_rand(chain) & 0x2) {
 				pivot_around_start = 1;
 				//fprintf(stderr," pivot around start\n");
 			} else {
@@ -1627,7 +1627,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
-	alpha = ampl * (discrete * rand() - 1.0);
+	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
 
 	/* axis of rotation */
 	if (pivot_around_start != 1 && pivot_around_end != 1) {
@@ -1753,7 +1753,7 @@ int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double logLstar, double
 		}*/
 	}
 
-	else if (sim_params->protein_model.external_potential_type == 5 && rand() % 100 < 10 && transmove(chain, chaint, biasmap, sim_params->amplitude, logLstar, currE, sim_params)) { /* accepted */
+	else if (sim_params->protein_model.external_potential_type == 5 && adcp_rand(chain) % 100 < 10 && transmove(chain, chaint, biasmap, sim_params->amplitude, logLstar, currE, sim_params)) { /* accepted */
 																							 //	//sim_params->accept_counter++;
 		transaccept++;
 		moved = 1;

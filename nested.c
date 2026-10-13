@@ -1176,7 +1176,7 @@ void nestedsampling(int thinning, int maxiter, simulation_params *sim_params)
 		collect_chains(chainhash, cpoints, chaincopies, sim_params, rank, P, N, &NS_WORLD, instructions);
 #else
 		do
-			copies = 1 + ((int)(rand() / (double)RAND_MAX * N)) % N;
+			copies = 1 + ((int)(adcp_rand(&cpoints[0]) / (double)RAND_MAX * N)) % N;
 		while (copies == 1 && N > 1);
 		copybetween(&chaincopies[0], &cpoints[chainhash[copies].index]);
 #endif

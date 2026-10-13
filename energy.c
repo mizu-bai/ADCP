@@ -2304,7 +2304,7 @@ void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chain
 	}
 	int direction = 1;
 	if (mod == 0)
-		direction = rand() % 100 < 50 ? 1 : 0;
+		direction = adcp_rand(chain) % 100 < 50 ? 1 : 0;
 
 	for (m = 0; m < numDir; m++) {
 		for (int ii = notmovedind; ii <= 30 * chain->NAA - 1; ii++) {
