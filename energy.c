@@ -665,6 +665,8 @@ void transpts_initialise()
 	transpts_file	    = fopen("transpoints", "r");
 	char line[256];
 	int i = 0, j = 0;
+	if (transpts_file == NULL)
+		stop("Missing transpoints; run agfr first.");
 	fgets(line, sizeof(line), transpts_file);
 	g_map.transPtsCount = atoi(line);
 	if (g_map.transPtsCount == 0 || transpts_file == NULL) {
