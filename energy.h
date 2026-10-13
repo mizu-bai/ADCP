@@ -71,6 +71,13 @@ struct sim_state {
 };
 
 extern struct map_state g_map;
+
+#ifdef ADCP_DEVICE
+/* The device keeps its own copy, filled once at upload time.  It is read-only
+   and identical for every chain, so it does not need to be passed down the call
+   chain -- every function below reads `g_map` exactly as the host does. */
+#define g_map g_map_dev
+#endif
 extern struct sim_state g_sim;
 
 double lower_gridenergy(double);

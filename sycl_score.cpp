@@ -29,6 +29,13 @@
 #include "energy.h"
 #include "energy_device.h"
 
+#ifdef ADCP_DEVICE
+/* Defined here rather than in energy.c: this is the translation unit the device
+   pass compiles, and a kernel cannot reach another unit's globals on this
+   target (see the SYCL_EXTERNAL note in docs/device-chain.h). */
+struct map_state g_map_dev;
+#endif
+
 namespace {
 
 typedef struct { float v[12]; } Mat;
@@ -142,6 +149,11 @@ void sycl_maps_upload(double **maps, int NX, int NY, int NZ,
 		g_dev.grid.gridmapvalues[t] = d;
 	}
 	q.wait();
+	/* Publish the map state to the device before anything reads it. */
+	{
+		struct map_state ms = g_dev.grid;
+		q.single_task([ms]() { g_map_dev = ms; }).wait();
+	}
 	g_dev.maps_ready = true;
 	fprintf(stderr, "SYCL: %d grid maps resident on device (%.1f MB)\n",
 		9, 9.0 * n * sizeof(double) / (1024 * 1024));
