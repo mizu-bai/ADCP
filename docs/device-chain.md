@@ -543,3 +543,54 @@ tree.
 If someone does pick this up: start by checking whether `main` is the main that
 runs, since a normal exit that skips an `atexit` handler suggests the process
 doing the work is not the one that registered it.
+
+### What the counters eventually said
+
+Two numbers, from a run of 2,000 steps on 3NJG:
+
+```
+ROTSTAT noClash: calls=40210  rotamers=3403985 (84.7/call)
+        clash:   calls=15388
+```
+
+**27.8 scoring calls per MC step** -- 20.1 without the clash-aware variant and 7.7
+with it -- and **84.7 rotamer iterations per call**, which is essentially the
+whole library each time.
+
+That second number is not the one wanted.  The counter sits at the top of the
+rotamer loop, so it counts iterations, and the v2 pruning does not remove
+iterations: it skips the *work* inside them by bounding what a rotamer could
+score.  So 84.7 says the loop always runs the full library and says nothing
+about how much of it is being scored, which is the quantity that decides whether
+a warm start would pay.
+
+To answer that, the counter has to go *after* the pruning test, counting
+rotamers that were actually scored rather than visited.  That is one more build
+and one more run.
+
+What the numbers already establish is the shape of the cost: about 28 calls a
+step, each walking a full rotamer library.  That is where an MC step's time goes
+and why the per-step memory traffic is what it is.
+
+### Why the instrumentation took five attempts
+
+Both failures are worth recording because neither announced itself.
+
+**The first patch landed inside a comment.**  The function contains a
+commented-out rotamer loop before the real one, and the pattern that found "the
+first `for` in the body" found that one.  The counter sat in dead code and read
+zero, which looks exactly like "the function is never called".  Counters that
+read zero are ambiguous between not running and not being reachable; print
+something unconditional alongside them.
+
+**The binary being run was not the binary being built.**  The patch was applied
+and compiled on wsl2, and the run was executed on the cluster, where an older
+`adcp_Linux-x86_64` still sat.  Four attempts produced no output for that
+reason, and the `atexit` handler was blamed, then a missing `main`, then a
+skipped exit path -- none of which was the problem.  The giveaway was there all
+along: the two binaries were different sizes.
+
+This is the same failure as the `*.h *.c` sync that cost a day earlier in this
+port.  **A build or a measurement that succeeds against the wrong input is the
+recurring trap here**, and the defence is the same both times: state what you
+read, and compare it, before believing a number.
