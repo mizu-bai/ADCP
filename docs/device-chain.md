@@ -216,3 +216,38 @@ chains is set by compute resources rather than by memory:
 So a few hundred chains is plausible, each a work group absorbing its own 264
 reads. At that width the L2 stops being a latency problem and becomes a
 bandwidth problem, and bandwidth is something concurrency can actually feed.
+
+## Two ways this port wasted a day, and how to notice
+
+Both cost real time and neither announced itself with an error, so they are
+recorded here rather than in a commit message nobody will read.
+
+**The source sync dropped a file.** The command that carried edits to the build
+machine was `tar czf - *.h *.c`, and the SYCL file is `sycl_score.cpp`. It was
+never in the archive. Every build after that compiled whatever version happened
+to be sitting on the cluster, which is a version that had been patched there
+directly and so looked plausible. Three consecutive measurements came back
+948, 952, 952 steps/s, stable enough to look credible, and they were readings of
+a file that had not changed in hours. The tell was chasing a 1.5x regression
+that made no sense, and checking an md5.
+
+*Fix:* include `*.cpp` in the sync, and **print the source md5 in the build
+log**. The job scripts already printed the engine binary's md5, which is why the
+binary changing never looked suspicious — the binary *had* changed, it had just
+been built from the wrong source.
+
+**`/tmp` is per-node.** Scripts, backups and intermediate files written to `/tmp`
+on the login node are invisible to a compute node, because `srun`/`sbatch` run
+elsewhere. A backup taken there read as missing, so a script silently fell back
+to whatever was in the working tree, and later a patch ran against a file that
+was not the one intended. Anything a job needs must live under `~/MetaNovas/`.
+
+*Fix:* nothing under `/tmp` for anything a job touches. And when a script relies
+on a backup, have it fail loudly if the backup is absent rather than proceeding
+— the first version printed "cannot stat" and carried on, which is worse than
+stopping.
+
+The general shape of both: **a build or measurement that succeeds against the
+wrong input**, which is harder to catch than one that fails. The defence is to
+have each step state what it read — source md5, file size, patch markers — so a
+silent substitution shows up as a changed number instead of a plausible one.
