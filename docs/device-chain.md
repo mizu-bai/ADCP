@@ -167,3 +167,52 @@ only if there are more chains.
 Still short of a CPU core (28,200 steps/s on the i9-13900KF), which is why the
 value of this step remains what the earlier section said: it takes the host off
 the critical path so that many chains become possible at all.
+
+## What fits in L2, and why it changes what the latency means
+
+The chain state turns out to be tiny — one contiguous block per chain, measured
+at 2,664 bytes for a 7-mer (aa 1.6 KB, erg 0.4 KB, xaa and xaa_prev 0.6 KB), so
+the whole eleven-chain swap pool is **28.6 KB**. Against any modern L2 that is
+nothing. But the more useful comparison is with the maps, because they are what
+the kernel actually reads:
+
+| | size | RTX 4090 (72 MB L2) | Titan V (6 MB L2) |
+|---|---:|---|---|
+| chain pool (11 chains) | 28.6 KB | fits | fits |
+| **pocket grid, 9 tables** | **17.3 MB** | **fits entirely** | does not |
+| whole-receptor grid, 9 tables | 510 MB | does not | does not |
+
+**The 17.3 MB pocket grid is already L2-resident on a 4090.** That reframes the
+bottleneck measured earlier: the benchmark that put 264 scattered reads at
+13.3 us used a 16 MB table, almost exactly the size of the real pocket grid, and
+50 ns per read is about 90 cycles. That is L2 latency, not DRAM latency, which
+is 400-600 cycles. So the memory cost is already as good as caching can make it
+— it cannot be reduced further by better locality, only hidden by more warps.
+
+That is not a new obstacle; it is the same argument for many chains that the
+latency floor already made, and it points the same way. Latency that cannot be
+shortened has to be covered, and covering it is a matter of how many warps are
+in flight.
+
+There is one case that does not hold, and it should be checked before promising
+anything: **whole-receptor grids are 510 MB and do not fit.** Blind docking would
+run against DRAM instead of L2, four to six times the latency per read. That is
+consistent with what the docking runs themselves showed — the blind pools reach
+much worse poses than the redocking ones on the same target. If the GPU path is
+pursued, redocking is the case to validate it on; blind needs its own
+measurement rather than an assumption that it inherits the result.
+
+### Concurrency is not limited by memory
+
+At 28.6 KB a pool, and the maps shared by every chain, the number of concurrent
+chains is set by compute resources rather than by memory:
+
+| factor | estimate |
+|---|---|
+| register and local usage per work group | measured to fit |
+| SMs available (128 on a 4090) | 1-4 work groups each -> **128-512 chains** |
+| L2 footprint of the maps | 17.3 MB, independent of chain count |
+
+So a few hundred chains is plausible, each a work group absorbing its own 264
+reads. At that width the L2 stops being a latency problem and becomes a
+bandwidth problem, and bandwidth is something concurrency can actually feed.
