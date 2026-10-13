@@ -1,3 +1,4 @@
+#pragma once
 /*
 ** This is an implementation of model interactions between two amino acids
 ** as well within a single amino acid. This is a rather simple force-field.

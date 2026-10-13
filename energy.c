@@ -1667,6 +1667,21 @@ double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *ch
 
 #include "energy_device.h"
 
+/* Same treatment as gridenergy: the shared core takes the map state, the
+   engine keeps calling the original signature. */
+int getindex(int x, int y, int z)
+{
+	return getindex_core(&g_map, x, y, z);
+}
+
+/* The rest of the engine keeps calling gridenergy(X, Y, Z, i, charge) and reads
+   the global map state; the shared core takes it as a parameter so a kernel can
+   pass its own.  Nothing about the callers changes. */
+double gridenergy(double X, double Y, double Z, int i, double charge)
+{
+	return gridenergy_core(&g_map, X, Y, Z, i, charge);
+}
+
 
 void vectorProduct(float *a, float *b, float *c)
 {

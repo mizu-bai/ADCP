@@ -1,3 +1,4 @@
+#pragma once
 /*
 ** Header with all the simulation parameters **
 ** and its default values

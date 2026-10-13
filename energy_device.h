@@ -3,7 +3,7 @@
  * These are the functions energy.c uses.  They live here so that the host build
  * and a SYCL kernel include one definition rather than keeping two copies in
  * step by hand -- the transcription in sycl_score.cpp had already drifted from
- * the original once.  Include after energy.h: they read g_map.
+ * the original once.  Include after energy.h: they read gmp->
  *
  * Define ADCP_DEVICE to compile out the diagnostics, which a device call
  * cannot service (`stop()` becomes a return of the same value).  The control
@@ -12,31 +12,35 @@
 #ifndef ADCP_ENERGY_DEVICE_H
 #define ADCP_ENERGY_DEVICE_H
 
+/* self-contained: map_state comes from energy.h */
+#include "energy.h"
+
 #ifdef ADCP_DEVICE
 #define ADCP_DEV_INLINE static inline
 #else
 #define ADCP_DEV_INLINE
 #endif
 
-ADCP_DEV_INLINE int getindex(int x, int y, int z)
+ADCP_DEV_INLINE int getindex_core(const struct map_state *gmp, int x, int y, int z)
 {
-	return (z * g_map.NX * g_map.NY + y * g_map.NX + x);
+	return (z * gmp->NX * gmp->NY + y * gmp->NX + x);
 }
 
-ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double charge)
+ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
+				      double X, double Y, double Z, int i, double charge)
 {
 	//fprintf(stderr, "X %g Y %g Z %g charge \n", X, Y, Z, i);
 	double erg = 0.0;
 
-	double exactGridX  = (X - g_map.centerX) / g_map.spacing + g_map.gridHalfX;
-	double exactGridY  = (Y - g_map.centerY) / g_map.spacing + g_map.gridHalfY;
-	double exactGridZ  = (Z - g_map.centerZ) / g_map.spacing + g_map.gridHalfZ;
+	double exactGridX  = (X - gmp->centerX) / gmp->spacing + gmp->gridHalfX;
+	double exactGridY  = (Y - gmp->centerY) / gmp->spacing + gmp->gridHalfY;
+	double exactGridZ  = (Z - gmp->centerZ) / gmp->spacing + gmp->gridHalfZ;
 	double perAtomtype = 0.0, deSolv = 0.0, eStatic = 0.0;
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
-	double *mapvalue = g_map.gridmapvalues[i];
+	double *mapvalue = gmp->gridmapvalues[i];
 	;
-	double *emapvalue = g_map.gridmapvalues[7];
-	double *dmapvalue = g_map.gridmapvalues[8];
+	double *emapvalue = gmp->gridmapvalues[7];
+	double *dmapvalue = gmp->gridmapvalues[8];
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
 	/* elements are 0:C, 1:N, 2:O, 3:H, 4:S, 5:CA, 6:NA ,7:elec 8:desolv      */
 
@@ -60,12 +64,12 @@ ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double ch
 	       highHighLowFrac	= highFracX * highFracY * lowFracZ,
 	       highHighHighFrac = highFracX * highFracY * highFracZ;
 
-	int lowLowLowIndex = getindex(exactGridX, exactGridY, exactGridZ);
-	if (lowLowLowIndex < 0 || lowLowLowIndex > g_map.gridTotal)
+	int lowLowLowIndex = getindex_core(gmp, exactGridX, exactGridY, exactGridZ);
+	if (lowLowLowIndex < 0 || lowLowLowIndex > gmp->gridTotal)
 		return 0;
-	int lowLowHighIndex   = lowLowLowIndex + g_map.planeXY,
-	    lowHighLowIndex   = lowLowLowIndex + g_map.NX,
-	    lowHighHighIndex  = lowLowHighIndex + g_map.NX,
+	int lowLowHighIndex   = lowLowLowIndex + gmp->planeXY,
+	    lowHighLowIndex   = lowLowLowIndex + gmp->NX,
+	    lowHighHighIndex  = lowLowHighIndex + gmp->NX,
 	    highLowLowIndex   = lowLowLowIndex + 1,
 	    highLowHighIndex  = lowLowHighIndex + 1,
 	    highHighLowIndex  = lowHighLowIndex + 1,
@@ -73,8 +77,8 @@ ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double ch
 
 	int outofBox	   = 0;
 	double outofBoxPen = 0.0;
-	if (exactGridX < 0 || exactGridX > g_map.gridMaxX) {
-		outofBoxPen = ((exactGridX - g_map.NX / 2) * (exactGridX - g_map.NX / 2)) / 20.;
+	if (exactGridX < 0 || exactGridX > gmp->gridMaxX) {
+		outofBoxPen = ((exactGridX - gmp->NX / 2) * (exactGridX - gmp->NX / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {
 			#ifndef ADCP_DEVICE
@@ -84,8 +88,8 @@ fprintf(stderr, "xX %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridY < 0 || exactGridY > g_map.gridMaxY) {
-		outofBoxPen = ((exactGridY - g_map.NY / 2) * (exactGridY - g_map.NY / 2)) / 20.;
+	if (exactGridY < 0 || exactGridY > gmp->gridMaxY) {
+		outofBoxPen = ((exactGridY - gmp->NY / 2) * (exactGridY - gmp->NY / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {
 			#ifndef ADCP_DEVICE
@@ -95,8 +99,8 @@ fprintf(stderr, "X %g yY %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridZ < 0 || exactGridZ > g_map.gridMaxZ) {
-		outofBoxPen = ((exactGridZ - g_map.NZ / 2) * (exactGridZ - g_map.NZ / 2)) / 20.;
+	if (exactGridZ < 0 || exactGridZ > gmp->gridMaxZ) {
+		outofBoxPen = ((exactGridZ - gmp->NZ / 2) * (exactGridZ - gmp->NZ / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {
 			#ifndef ADCP_DEVICE
