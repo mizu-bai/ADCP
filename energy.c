@@ -1704,7 +1704,7 @@ void normalizedVector(float *a, float *b, float *v)
 }
 
 //score side chain and also set gamma position
-float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand)
+float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
@@ -1742,9 +1742,9 @@ float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void 
 	/*scan a little bit more space, number of random trials*/
 	for (int pertInd = 0; pertInd < numRand; pertInd++) {
 		if (pertInd != 0) {
-			randx = 0.5 * rand() / (double)RAND_MAX;
-			randy = 0.5 * rand() / (double)RAND_MAX;
-			randz = 0.5 * rand() / (double)RAND_MAX;
+			randx = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
+			randy = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
+			randz = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
 			N[0]  = a->n[0] + randx - 0.25;
 			N[1]  = a->n[1] + randy - 0.25;
 			N[2]  = a->n[2] + randz - 0.25;
@@ -1964,7 +1964,7 @@ static double gridenergy_lower_bound(int atype, double charge)
 	return lo < 0.0 ? lo : 0.0;
 }
 
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand)
+double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
@@ -2003,9 +2003,9 @@ double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atype
 	/*scan a little bit more space, number of random trials*/
 	for (int pertInd = 0; pertInd < numRand; pertInd++) {
 		if (pertInd != 0) {
-			randx = 0.5 * rand() / (double)RAND_MAX;
-			randy = 0.5 * rand() / (double)RAND_MAX;
-			randz = 0.5 * rand() / (double)RAND_MAX;
+			randx = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
+			randy = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
+			randz = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
 			N[0]  = a->n[0] + randx - 0.25;
 			N[1]  = a->n[1] + randy - 0.25;
 			N[2]  = a->n[2] + randz - 0.25;
@@ -2392,62 +2392,62 @@ void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chain
 				switch (a->id) {
 				case 'I':
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 0, 0.012) + gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.012);
-					sideChainEnergy = scoreSideChainNoClash(ILE.nbRot, ILE.nbAtoms, ILE.charges, ILE.atypes, ILE.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(ILE.nbRot, ILE.nbAtoms, ILE.charges, ILE.atypes, ILE.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'L':
-					sideChainEnergy = scoreSideChainNoClash(LEU.nbRot, LEU.nbAtoms, LEU.charges, LEU.atypes, LEU.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(LEU.nbRot, LEU.nbAtoms, LEU.charges, LEU.atypes, LEU.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'P':
-					sideChainEnergy = scoreSideChain(PRO.nbRot, PRO.nbAtoms, PRO.charges, PRO.atypes, PRO.coords, a, 1);
+					sideChainEnergy = scoreSideChain(PRO.nbRot, PRO.nbAtoms, PRO.charges, PRO.atypes, PRO.coords, a, 1, chain);
 					break;
 				case 'V':
-					sideChainEnergy = scoreSideChainNoClash(VAL.nbRot, VAL.nbAtoms, VAL.charges, VAL.atypes, VAL.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(VAL.nbRot, VAL.nbAtoms, VAL.charges, VAL.atypes, VAL.coords, a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 0, 0.012) + gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.012);
 					break;
 				case 'F':
-					sideChainEnergy = scoreSideChainNoClash(PHE.nbRot, PHE.nbAtoms, PHE.charges, PHE.atypes, PHE.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(PHE.nbRot, PHE.nbAtoms, PHE.charges, PHE.atypes, PHE.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'W':
-					sideChainEnergy = scoreSideChainNoClash(TRP.nbRot, TRP.nbAtoms, TRP.charges, TRP.atypes, TRP.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(TRP.nbRot, TRP.nbAtoms, TRP.charges, TRP.atypes, TRP.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'Y':
-					sideChainEnergy = scoreSideChainNoClash(TYR.nbRot, TYR.nbAtoms, TYR.charges, TYR.atypes, TYR.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(TYR.nbRot, TYR.nbAtoms, TYR.charges, TYR.atypes, TYR.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'D':
-					sideChainEnergy = scoreSideChainNoClash(ASP.nbRot, ASP.nbAtoms, ASP.charges, ASP.atypes, ASP.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(ASP.nbRot, ASP.nbAtoms, ASP.charges, ASP.atypes, ASP.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'E':
-					sideChainEnergy = scoreSideChainNoClash(GLU.nbRot, GLU.nbAtoms, GLU.charges, GLU.atypes, GLU.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(GLU.nbRot, GLU.nbAtoms, GLU.charges, GLU.atypes, GLU.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'R':
-					sideChainEnergy = scoreSideChainNoClash(ARG.nbRot, ARG.nbAtoms, ARG.charges, ARG.atypes, ARG.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(ARG.nbRot, ARG.nbAtoms, ARG.charges, ARG.atypes, ARG.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'H':
-					sideChainEnergy = scoreSideChainNoClash(HIS.nbRot, HIS.nbAtoms, HIS.charges, HIS.atypes, HIS.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(HIS.nbRot, HIS.nbAtoms, HIS.charges, HIS.atypes, HIS.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'K':
-					sideChainEnergy = scoreSideChainNoClash(LYS.nbRot, LYS.nbAtoms, LYS.charges, LYS.atypes, LYS.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(LYS.nbRot, LYS.nbAtoms, LYS.charges, LYS.atypes, LYS.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'S':
-					sideChainEnergy = scoreSideChainNoClash(SER.nbRot, SER.nbAtoms, SER.charges, SER.atypes, SER.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(SER.nbRot, SER.nbAtoms, SER.charges, SER.atypes, SER.coords, a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g[0], a->g[1], a->g[2], 2, -0.398);
 					break;
 				case 'T':
-					sideChainEnergy = scoreSideChainNoClash(THR.nbRot, THR.nbAtoms, THR.charges, THR.atypes, THR.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(THR.nbRot, THR.nbAtoms, THR.charges, THR.atypes, THR.coords, a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 2, -0.393) +  gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.042);
 					break;
 				case 'C':
-					//sideChainEnergy = scoreSideChainNoClash(CYS.nbRot, CYS.nbAtoms, CYS.charges, CYS.atypes, CYS.coords, a, coordsSet, ind, numRand);
+					//sideChainEnergy = scoreSideChainNoClash(CYS.nbRot, CYS.nbAtoms, CYS.charges, CYS.atypes, CYS.coords, a, coordsSet, ind, numRand, chain);
 					sideChainEnergy = gridenergy(a->g[0], a->g[1], a->g[2], 4, -0.095);
 					break;
 				case 'M':
-					sideChainEnergy = scoreSideChainNoClash(MET.nbRot, MET.nbAtoms, MET.charges, MET.atypes, MET.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(MET.nbRot, MET.nbAtoms, MET.charges, MET.atypes, MET.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'N':
-					sideChainEnergy = scoreSideChainNoClash(ASN.nbRot, ASN.nbAtoms, ASN.charges, ASN.atypes, ASN.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(ASN.nbRot, ASN.nbAtoms, ASN.charges, ASN.atypes, ASN.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				case 'Q':
-					sideChainEnergy = scoreSideChainNoClash(GLN.nbRot, GLN.nbAtoms, GLN.charges, GLN.atypes, GLN.coords, a, coordsSet, ind, numRand);
+					sideChainEnergy = scoreSideChainNoClash(GLN.nbRot, GLN.nbAtoms, GLN.charges, GLN.atypes, GLN.coords, a, coordsSet, ind, numRand, chain);
 					break;
 				default:
 					break;
