@@ -403,6 +403,14 @@ void gridbox_initialise()
 		if (i > 5)
 			break;
 	}
+	g_map.gridHalfX = (g_map.NX - 1) / 2;
+	g_map.gridHalfY = (g_map.NY - 1) / 2;
+	g_map.gridHalfZ = (g_map.NZ - 1) / 2;
+	g_map.planeXY   = g_map.NX * g_map.NY;
+	g_map.gridTotal = g_map.NX * g_map.NY * g_map.NZ;
+	g_map.gridMaxX  = g_map.NX - 1;
+	g_map.gridMaxY  = g_map.NY - 1;
+	g_map.gridMaxZ  = g_map.NZ - 1;
 	printf("grid box initialise succuss %i %i %i \n", g_map.NX, g_map.NY, g_map.NZ);
 	fclose(gridmap);
 }
@@ -2160,9 +2168,9 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 	//fprintf(stderr, "X %g Y %g Z %g charge \n", X, Y, Z, i);
 	double erg = 0.0;
 
-	double exactGridX  = (X - g_map.centerX) / g_map.spacing + (g_map.NX - 1) / 2;
-	double exactGridY  = (Y - g_map.centerY) / g_map.spacing + (g_map.NY - 1) / 2;
-	double exactGridZ  = (Z - g_map.centerZ) / g_map.spacing + (g_map.NZ - 1) / 2;
+	double exactGridX  = (X - g_map.centerX) / g_map.spacing + g_map.gridHalfX;
+	double exactGridY  = (Y - g_map.centerY) / g_map.spacing + g_map.gridHalfY;
+	double exactGridZ  = (Z - g_map.centerZ) / g_map.spacing + g_map.gridHalfZ;
 	double perAtomtype = 0.0, deSolv = 0.0, eStatic = 0.0;
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
 	double *mapvalue = g_map.gridmapvalues[i];
@@ -2193,9 +2201,9 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 	       highHighHighFrac = highFracX * highFracY * highFracZ;
 
 	int lowLowLowIndex = getindex(exactGridX, exactGridY, exactGridZ);
-	if (lowLowLowIndex < 0 || lowLowLowIndex > g_map.NX * g_map.NY * g_map.NZ)
+	if (lowLowLowIndex < 0 || lowLowLowIndex > g_map.gridTotal)
 		return 0;
-	int lowLowHighIndex   = lowLowLowIndex + g_map.NX * g_map.NY,
+	int lowLowHighIndex   = lowLowLowIndex + g_map.planeXY,
 	    lowHighLowIndex   = lowLowLowIndex + g_map.NX,
 	    lowHighHighIndex  = lowLowHighIndex + g_map.NX,
 	    highLowLowIndex   = lowLowLowIndex + 1,
@@ -2205,7 +2213,7 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 
 	int outofBox	   = 0;
 	double outofBoxPen = 0.0;
-	if (exactGridX < 0 || exactGridX > g_map.NX - 1) {
+	if (exactGridX < 0 || exactGridX > g_map.gridMaxX) {
 		outofBoxPen = ((exactGridX - g_map.NX / 2) * (exactGridX - g_map.NX / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {
@@ -2214,7 +2222,7 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridY < 0 || exactGridY > g_map.NY - 1) {
+	if (exactGridY < 0 || exactGridY > g_map.gridMaxY) {
 		outofBoxPen = ((exactGridY - g_map.NY / 2) * (exactGridY - g_map.NY / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {
@@ -2223,7 +2231,7 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 		}
 		erg += outofBoxPen;
 	}
-	if (exactGridZ < 0 || exactGridZ > g_map.NZ - 1) {
+	if (exactGridZ < 0 || exactGridZ > g_map.gridMaxZ) {
 		outofBoxPen = ((exactGridZ - g_map.NZ / 2) * (exactGridZ - g_map.NZ / 2)) / 20.;
 		outofBox    = 1;
 		if (outofBoxPen > 1000000000) {

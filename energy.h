@@ -42,6 +42,15 @@ void biasmap_finalise(Biasmap *biasmap);
 struct map_state {
 	double centerX, centerY, centerZ, spacing;
 	int NX, NY, NZ;
+	/* Precomputed from NX/NY/NZ in gridbox_initialise().  gridenergy()
+	   used to recompute (N-1)/2 and NX*NY on every call, and could not
+	   keep them in registers because the diagnostic fprintf() calls in
+	   its out-of-box branches may legally modify any global.  The values
+	   and the arithmetic that produces them are unchanged. */
+	int gridHalfX, gridHalfY, gridHalfZ;	/* (N - 1) / 2, integer division */
+	int planeXY;				/* NX * NY */
+	int gridTotal;				/* NX * NY * NZ */
+	double gridMaxX, gridMaxY, gridMaxZ;	/* N - 1, as doubles */
 	double *gridmapvalues[9];
 	int transPtsCount;
 	double *Xpts;
