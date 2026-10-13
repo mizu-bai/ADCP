@@ -251,3 +251,37 @@ The general shape of both: **a build or measurement that succeeds against the
 wrong input**, which is harder to catch than one that fails. The defence is to
 have each step state what it read — source md5, file size, patch markers — so a
 silent substitution shows up as a changed number instead of a plausible one.
+
+## GPU utilisation is the wrong instrument here
+
+Watching a run in `nvidia-smi` shows something that looks backwards: the *slow*
+builds sit at high utilisation and the fast one sits lower.
+
+| build | work items | kernel | steps/s | what the GPU is doing |
+|---|---:|---:|---:|---|
+| original, and with packed transfers | **81** (3 warps) | 20.1-20.3 s | 623-754 | three warps waiting on memory, kernel resident the whole time |
+| with the per-atom split | **891** (28 warps) | **9.8 s** | **1,254** | 28 warps hiding the same latency, same work done in half the time |
+
+`nvidia-smi` reports residency, not efficiency: one resident kernel reads as
+busy whether it is issuing arithmetic or stalled on a load. A kernel with three
+warps that spends its life waiting therefore looks *busier* than one with
+twenty-eight that finishes in half the time. The metric is unusable for this
+workload, and it briefly sent the diagnosis the wrong way — "the GPU is busy"
+was read as "the GPU is computing", when it was waiting.
+
+The useful number is the SYCL report's kernel time, which measures device
+execution directly. That, plus the arithmetic in the section above — 594k
+distance tests per call spread over only `nbRot` lanes — is what identified the
+real limit.
+
+**This is a second, independent line of evidence for the same conclusion.** The
+first was arithmetic: 7337 sequential iterations per lane at roughly nine
+instructions each is about 38 us, which is the kernel time measured. The second
+is this: the GPU reports busy precisely because so few warps are available to
+hide the latency. Two different instruments, same answer.
+
+It also says what the many-chain step is really for. The bottleneck is warps
+available to cover L2 latency, and one work group is confined to one SM, so a
+single chain cannot supply more than 891 work items' worth. Chains multiply the
+warps per SM, which is why many chains are not only about throughput — they are
+what makes each individual scoring call efficient.
