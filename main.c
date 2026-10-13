@@ -327,8 +327,16 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				stuckcount++;
 				if (stuckcount >= 1000) {
 					swapInd = rand() % (swapLength + 1);
-					while (swapEnergy[swapInd] >= g_sim.currTargetEnergy)
-						swapInd = rand() % (swapLength + 1);
+					{
+						int cand = swapInd;
+						int swapTries = 1000;
+						while (swapTries-- > 0) {
+							if (swapEnergy[cand] <  g_sim.currTargetEnergy)
+								break;
+							cand = rand() % (swapLength + 1);
+						}
+						swapInd = cand;
+					}
 					//swapInd = swapLength;
 					fprintf(stderr, "swap out stuck curr %g swap %g best %g\n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 					copybetween(chain, swapChains[swapInd]);
@@ -421,8 +429,16 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				sim_params->protein_model.external_k[0] = external_k * heatFactor;
 				fprintf(stderr, "No improvement after %d, Heat up system\n", noImprovHeatSteps);
 				swapInd = rand() % (swapLength + 1);
-				while (swapEnergy[swapInd] > g_sim.targetBest + goodEnergyDiff)
-					swapInd = rand() % (swapLength + 1);
+				{
+					int cand = swapInd;
+					int swapTries = 1000;
+					while (swapTries-- > 0) {
+						if (swapEnergy[cand] <= g_sim.targetBest + goodEnergyDiff)
+							break;
+						cand = rand() % (swapLength + 1);
+					}
+					swapInd = cand;
+				}
 				//fprintf(stderr, "swap in best %d \n", swapInd);
 				//swapInd = swapLength;
 
@@ -498,8 +514,16 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				if (currIndex - lastGoodIndex > swapGoodSteps && currIndex - mutateIndex > swapMutateSteps && rand() % 10000 < swapGoodProb) {
 					if (swapAneal || external_k == sim_params->protein_model.external_k[0]) {
 						swapInd = rand() % (swapLength + 1);
-						while (swapEnergy[swapInd] > g_sim.currTargetEnergy)
-							swapInd = rand() % (swapLength + 1);
+						{
+							int cand = swapInd;
+							int swapTries = 1000;
+							while (swapTries-- > 0) {
+								if (swapEnergy[cand] <= g_sim.currTargetEnergy)
+									break;
+								cand = rand() % (swapLength + 1);
+							}
+							swapInd = cand;
+						}
 						//swapInd = swapLength;
 						fprintf(stderr, "swap out good curr %g swap %g best %g\n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest);
 						copybetween(chain, swapChains[swapInd]);
@@ -518,10 +542,18 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 			} else if (currIndex - lastIndex > swapBadSteps && currIndex - mutateIndex > swapMutateSteps) {
 				if (rand() % 10000 < swapBadProb) {
 					if (swapAneal || external_k == sim_params->protein_model.external_k[0]) {
-						swapInd = rand() % (swapLength + 1);
 						//energy_matrix_print(chain, biasmap, &(sim_params->protein_model));
-						while (swapEnergy[swapInd] - g_sim.targetBest > goodEnergyDiff)
-							swapInd = rand() % (swapLength + 1);
+						swapInd = rand() % (swapLength + 1);
+						{
+							int cand = swapInd;
+							int swapTries = 1000;
+							while (swapTries-- > 0) {
+								if (swapEnergy[cand] - g_sim.targetBest <= goodEnergyDiff)
+									break;
+								cand = rand() % (swapLength + 1);
+							}
+							swapInd = cand;
+						}
 						//swapInd = swapLength;
 						fprintf(stderr, "swap out bad curr %g swap %g best %g curriter %d \n", g_sim.currTargetEnergy, swapEnergy[swapInd], g_sim.targetBest, i);
 						copybetween(chain, swapChains[swapInd]);
@@ -537,10 +569,18 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						//sim_params->protein_model.external_k[0] = external_k;
 					}
 				} else if (swapTransMutate == 1) {
-					swapInd = rand() % (swapLength + 1);
 					//energy_matrix_print(chain, biasmap, &(sim_params->protein_model));
-					while (swapEnergy[swapInd] > g_sim.currTargetEnergy)
-						swapInd = rand() % (swapLength + 1);
+					swapInd = rand() % (swapLength + 1);
+					{
+						int cand = swapInd;
+						int swapTries = 1000;
+						while (swapTries-- > 0) {
+							if (swapEnergy[cand] <= g_sim.currTargetEnergy)
+								break;
+							cand = rand() % (swapLength + 1);
+						}
+						swapInd = cand;
+					}
 					//swapInd = swapLength;
 					fprintf(stderr, "transmutate bad curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
 					copybetween(chain, swapChains[swapInd]);
