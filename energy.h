@@ -70,14 +70,15 @@ struct sim_state {
 	double targetBest, currTargetEnergy;
 };
 
-extern struct map_state g_map;
-
 #ifdef ADCP_DEVICE
 /* The device keeps its own copy, filled once at upload time.  It is read-only
    and identical for every chain, so it does not need to be passed down the call
    chain -- every function below reads `g_map` exactly as the host does. */
 #define g_map g_map_dev
 #endif
+
+extern struct map_state g_map;
+
 extern struct sim_state g_sim;
 
 double lower_gridenergy(double);
@@ -114,7 +115,7 @@ struct _Chain;	/* forward: peptide.h defines it */
 float scoreSideChain(int nbRot, int nbAtoms, double *acharges, int *aTypes, void *coords, AA *a, int numRand, struct _Chain *chain_rng);
 #endif
 #ifndef ADCP_DEVICE
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng);
+double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng);
 #endif
 
 double ramabias(AA *, AA *, AA *);
@@ -129,7 +130,9 @@ double energy2(Biasmap *, AA *, AA *, model_params *mod_params);
 double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params);
 /* the energy terms from terms that don't involve 1 or 2 residues */
 double cyclic_energy(AA *, AA *, int);
+#ifndef ADCP_DEVICE
 void ADenergyNoClash(double *, int, int, Chain *, Chaint *, model_params *, int);
+#endif
 
 double global_energy(int, int, Chain *, Chaint *, Biasmap *, model_params *mod_params);
 double all_vdw(Biasmap *biasmap, Chain *chain, model_params *mod_params);

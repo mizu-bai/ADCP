@@ -69,24 +69,6 @@ const double hbond_cutoff = 49.;
 struct map_state g_map;
 struct sim_state g_sim;
 
-extern struct _ILE ILE;
-extern struct _LEU LEU;
-extern struct _PRO PRO;
-extern struct _VAL VAL;
-extern struct _PHE PHE;
-extern struct _TRP TRP;
-extern struct _TYR TYR;
-extern struct _ASP ASP;
-extern struct _GLU GLU;
-extern struct _ARG ARG;
-extern struct _HIS HIS;
-extern struct _LYS LYS;
-extern struct _SER SER;
-extern struct _THR THR;
-extern struct _CYS CYS;
-extern struct _MET MET;
-extern struct _ASN ASN;
-extern struct _GLN GLN;
 
 /***********************************************************/
 /****       ENERGY MATRIX AND BIASMAP  OPERATIONS       ****/

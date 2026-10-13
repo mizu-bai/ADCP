@@ -27,6 +27,8 @@
 #include "params.h"
 #include "peptide.h"
 #include "energy.h"
+#include "aadict.h"
+#include "canonicalAA.h"
 #include "energy_device.h"
 
 #ifdef ADCP_DEVICE

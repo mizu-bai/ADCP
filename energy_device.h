@@ -72,6 +72,11 @@ static int indMoved(int ind, int start, int end)
 	}
 }
 
+/* forward: ADenergyNoClash calls these and they are defined further down */
+ADCP_DEV_INLINE int checkClash(double, double, double, double *, int);
+ADCP_DEV_INLINE float scoreSideChain(int, int, double *, int *, void *, AA *, int, struct _Chain *);
+ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, double *, int *, void *, AA *, double *, int, int, struct _Chain *);
+
 ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chaint *chaint, model_params *mod_params, int mod)
 {
 	//MS what does mod do in ADenergyNoClash
@@ -484,6 +489,12 @@ ADCP_DEV_INLINE int clash_scan(double x, double y, double z,
 static void clash_soa_build(const double *setCoords, int ind)
 {
 #ifdef ADCP_DEVICE
+	/* Body excluded, not merely skipped: it reads the host SoA buffers and
+	   an early return would still have to compile them.  A device calls
+	   clash_scan on setCoords where it lies. */
+	(void)setCoords; (void)ind;
+#else
+#ifdef ADCP_DEVICE
 	(void)setCoords; (void)ind;
 	return;
 #endif
@@ -530,6 +541,7 @@ static void clash_soa_build(const double *setCoords, int ind)
 	for (k = n; k < g_sn4; k++)
 		g_sx[k] = g_sy[k] = g_sz[k] = CLASH_PAD;
 	g_svalid = 1;
+#endif
 }
 
 ADCP_DEV_INLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
@@ -907,12 +919,16 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 
 ADCP_DEV_INLINE int checkClash(double x, double y, double z, double *setCoords, int ind)
 {
-	/* Both forms live in energy_device.h so the device uses the same code. */
+#ifndef ADCP_DEVICE
+	/* The host keeps a transposed copy of setCoords and scans it branchlessly
+	   so the compiler can vectorise.  A device never builds that copy, so the
+	   SoA state is host-only and must not be compiled there. */
 	struct clash_state cs;
 
 	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz; cs.n4 = g_sn4; cs.valid = g_svalid;
 	if (cs.valid)
 		return clash_query(&cs, x, y, z);
+#endif
 	return clash_scan(x, y, z, setCoords, ind);
 }
 
