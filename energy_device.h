@@ -22,6 +22,39 @@
 #define ADCP_DEV_INLINE
 #endif
 
+/* --- small helpers, shared with the device ------------------------- */
+
+ADCP_DEV_INLINE void vectorProduct(float *a, float *b, float *c)
+{
+	c[0] = a[1] * b[2] - a[2] * b[1];
+	c[1] = a[2] * b[0] - a[0] * b[2];
+	c[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+ADCP_DEV_INLINE void normalizedVector(float *a, float *b, float *v)
+{
+	int i;
+	float n;
+
+	for (i = 0; i < 3; i++) {
+		v[i] = b[i] - a[i];
+	}
+	n = 1. / sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	for (i = 0; i < 3; i++)
+		v[i] = v[i] * n;
+}
+
+ADCP_DEV_INLINE double gridenergy_lower_bound(int atype, double charge)
+{
+	double ab = (charge >= 0. ? charge : -charge);
+	double eterm = (charge >= 0. ? charge * g_map.mapMin[7]
+				     : charge * g_map.mapMax[7]);
+	double dterm = ab * g_map.mapMin[8];	/* d map is >= 0 */
+	double lo = g_map.mapMin[atype] + eterm + dterm;
+
+	return lo < 0.0 ? lo : 0.0;
+}
+
 /* --- the per-atom energy, the hot path ---------------------------- */
 
 static int indMoved(int ind, int start, int end)

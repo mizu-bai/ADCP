@@ -1683,25 +1683,9 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 }
 
 
-void vectorProduct(float *a, float *b, float *c)
-{
-	c[0] = a[1] * b[2] - a[2] * b[1];
-	c[1] = a[2] * b[0] - a[0] * b[2];
-	c[2] = a[0] * b[1] - a[1] * b[0];
-}
 
-void normalizedVector(float *a, float *b, float *v)
-{
-	int i;
-	float n;
 
-	for (i = 0; i < 3; i++) {
-		v[i] = b[i] - a[i];
-	}
-	n = 1. / sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-	for (i = 0; i < 3; i++)
-		v[i] = v[i] * n;
-}
+
 
 //score side chain and also set gamma position
 float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
@@ -1887,6 +1871,13 @@ static int g_sn = 0, g_sn4 = 0, g_scap = 0, g_svalid = 0;
 
 static void clash_soa_build(const double *setCoords, int ind)
 {
+#ifdef ADCP_DEVICE
+	/* Host optimisation: it exists so the clash scan can be vectorised,
+	   and a device calls clash_scan on setCoords where it lies. */
+	(void)setCoords; (void)ind;
+	return;
+#endif
+
 	int k, n = ind / 3;
 
 	g_svalid = 0;
@@ -1953,16 +1944,7 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
    See apply_pruning.py: the interpolation weights are non-negative and sum to
    one, so the interpolated value lies inside the table's range; the clash term
    and the out-of-box / out-of-range branches are all >= 0. */
-static double gridenergy_lower_bound(int atype, double charge)
-{
-	double ab = (charge >= 0. ? charge : -charge);
-	double eterm = (charge >= 0. ? charge * g_map.mapMin[7]
-				     : charge * g_map.mapMax[7]);
-	double dterm = ab * g_map.mapMin[8];	/* d map is >= 0 */
-	double lo = g_map.mapMin[atype] + eterm + dterm;
 
-	return lo < 0.0 ? lo : 0.0;
-}
 
 double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
 {

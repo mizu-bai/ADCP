@@ -99,8 +99,12 @@ extern double g_terms_pt, g_terms_es, g_terms_ds;
 void terms_reset(void);
 #endif
 
+#ifndef ADCP_DEVICE
 void vectorProduct(float *a, float *b, float *c);
+#endif
+#ifndef ADCP_DEVICE
 void normalizedVector(float *a, float *b, float *v);
+#endif
 
 int checkClash(double x, double y, double z, double *setCoords, int ind);
 struct _Chain;	/* forward: peptide.h defines it */
