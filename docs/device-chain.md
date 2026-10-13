@@ -377,3 +377,92 @@ a reason to prefer B; it is the size of the job.
 `copybetween` are in headers.  `ADenergyNoClash` is next and is the awkward one:
 349 lines, and it reaches `gridmap_initialise`, which is setup code a device
 call should not be able to reach at all.
+
+## What to measure with what
+
+A list of the instruments used on this port, what each one actually answers, and
+the traps each has.  Kept because the wrong instrument gave a wrong answer more
+than once here, and the cost of that was days.
+
+### CPU: where the time goes
+
+**Intel Advisor**, from `/opt/hpc4you/apps/intel/`.  `perf` is not reliably
+present on these nodes; Advisor is, and it attributes rather than just counts.
+
+```sh
+source /opt/hpc4you/apps/intel/oneapi/setvars.sh    # wrap in set +u / set -u
+advisor --collect survey -project-dir adv_x -- ./adcp_Linux-x86_64 <args>
+advisor --report=survey --format=text --report-output=adv_x/report.txt \
+        -project-dir adv_x
+```
+
+Survey answers: which functions dominate self time, and which loops the compiler
+vectorised and with what instruction set.  It is what showed `clash_soa_query`
+at 7.5% of runtime after the AVX2 rewrite, and `gridenergy`'s map reads as the
+largest single cost.
+
+For cache behaviour specifically, Survey is not enough — it reports time, not
+misses.  Use the memory-level collections (`--collect uarch`, or Roofline
+`--collect roofline`) when the question is whether a loop is missing in L1, L2
+or LLC.  That distinction is what decides whether a layout change is worth
+anything: an L1 miss costs a few cycles and a layout that fixes it buys little,
+while an LLC miss costs hundreds and the same change buys a lot.
+
+Two traps, both hit: `--search-dir all:r` fails with "Cannot find search
+directory" (omit it), and `--report-output=-` is not supported (write a file).
+`source setvars.sh` also aborts silently under `set -u`, because Intel's script
+references unset variables — bracket it with `set +u` / `set -u`.
+
+### GPU: how long each part takes
+
+The engine prints its own breakdown, and it is the most useful number on the
+device side:
+
+```
+SYCL report: 451987 calls, kernel 9.8 s, data movement 5.7 s
+```
+
+Kernel versus transfer, and the call count, per run.  This is what separated
+"the kernel is slow" from "the transfers are slow" — they needed opposite fixes
+— and the call count doubles as a trajectory check: if two builds disagree on
+it, they are not computing the same thing.
+
+### GPU: whether the hardware is actually busy
+
+`nvidia-smi dmon`, run inside the job:
+
+```sh
+nvidia-smi dmon -s pucvmte -o T > nvdmon_job-$SLURM_JOB_ID.log &
+# ... work ...
+exit 0        # explicit, so dmon does not outlive the work
+```
+
+**It samples once per second by default, so it is only meaningful for jobs that
+run for tens of seconds.**  Both attempts here were jobs whose GPU work lasted
+tens of milliseconds, and the logs came back at 0% utilisation and 25 W — the
+idle values — which says nothing about the phases that mattered.
+
+Also worth knowing: on this workload `nvidia-smi`'s utilisation number reads
+**backwards**.  It reports residency, not efficiency, so a kernel with three
+warps stalled on memory looks busier than one with twenty-eight that finishes in
+half the time.  The slow builds showed higher utilisation than the fast one.
+
+### GPU: ceilings, which no profiler gives directly
+
+The limits that decided this port are not reported by any tool; they were
+measured with purpose-built kernels, all of which are short and cheap:
+
+| question | kernel | what it found |
+|---|---|---|
+| how many chain-shaped groups run at once | 891-item groups, scattered reads, sweep N | flat to N=32, then linear: 32 |
+| is that a concurrency or a throughput limit | same shape, correct instruction/memory mix | 32, and it is memory traffic that sets it |
+| how much does the grid layout cost | same reads scattered vs in 2x2x2 blocks | 1.4-2.7x, and 64 groups instead of 32 |
+
+**Sweep N and look for where the total time stops being flat.**  That endpoint is
+the concurrency.  The per-group time cannot show this: it is `T_group / G` in
+both regimes and looks constant either way.  Getting that wrong here produced a
+confident "2048 groups at once" that was pure artefact.
+
+**Match the instruction/memory mix, or the answer is about a different kernel.**
+The first attempt used a tight read loop, saturated the memory system with 32
+groups, and said nothing about a kernel that is nowhere near that ceiling.
