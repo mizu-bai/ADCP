@@ -24,6 +24,32 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
                          const float mat[3][4], const double *setCoords, int ind,
                          float *tc_out, float *score_out, float *center_out);
 
+/* The same search for one whole residue, in one cooperative launch: every
+   perturbation, the transform, the ordered sums and the winner.  The draws
+   are taken from the engine's rand() on the host, in the order the flat path
+   takes them, so the stream is untouched.  Returns 1 when the residue was
+   scored on the device (a->SCRot / a->g / a->g2 updated, *best_out set) and 0
+   when the caller must use the host path.
+
+   `rnd` holds 3*(numRand-1) values, drawn by the *caller* from the engine's
+   rand(): this file is compiled with ADCP_DEVICE, where adcp_rand is the
+   device generator, so the host stream has to be drawn outside it.  Passing
+   them in also lets test_coop.cpp give the flat path and the cooperative path
+   the same perturbations, which is what makes the comparison mean anything.
+
+   tc_all / score_all / ctr_all are optional (NULL in the engine) and exist so
+   that test can compare every perturbation bit for bit. */
+/* 1 when the cooperative path will run for this library, 0 when the caller
+   must use the flat/host path.  Checked before drawing, so that falling back
+   cannot consume randomness. */
+int sycl_score_rotamers_coop_ready(int nbRot, int nbAtoms);
+
+int sycl_score_rotamers_coop(int nbRot, int nbAtoms,
+                             const double *coords, const int *atypes, const double *charges,
+                             struct _AA *a, int numRand, const double *setCoords, int ind,
+                             const double *rnd, int useClash, double *best_out,
+                             float *tc_all, float *score_all, float *ctr_all);
+
 /* Print where the work ran and how much of the time was data movement. */
 void sycl_report(void);
 

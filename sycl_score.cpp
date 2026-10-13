@@ -42,6 +42,31 @@ namespace {
 
 typedef struct { float v[12]; } Mat;
 
+/* --- device-side rotamer libraries ------------------------------------
+ *
+ * The flat kernel is handed one library's arrays by its caller.  A kernel
+ * that walks a whole chain cannot be: which library applies is decided by the
+ * residue, and the whole point is to launch once.  So the seventeen libraries
+ * in canonicalAA.h are uploaded once, into a table indexed by the one-letter
+ * code, and the kernel looks its residue's library up itself.
+ */
+struct AdcpLib {
+	int nbRot;
+	int nbAtoms;
+	const double *coords;	/* [nbRot][nbAtoms][3], flattened */
+	const int *atypes;	/* [nbAtoms] */
+	const double *charges;	/* [nbAtoms] */
+};
+
+#define ADCP_LIB_N 26
+#define ADCP_LIB_IDX(c) ((c) - 'A')
+
+/* Largest library in canonicalAA.h: ARG, 81 rotamers x 11 atoms.  Only used
+   to size the compile-time fallbacks; the kernels size their local memory
+   from the library they are actually given. */
+#define ADCP_MAX_PAIRS 891
+#define ADCP_MAX_ROT   81
+
 /* --- device-side copies of the scalar helpers ------------------------- */
 
 /* gridenergy() (energy.c:1760).  The two diagnostic blocks that fprintf and
@@ -76,6 +101,23 @@ struct DevState {
 
 	double ms_kernel = 0.0, ms_copy = 0.0;
 	long calls = 0;
+	long coop_calls = 0;	/* cooperative launches, for the A/B report */
+	long coop_pairs = 0;	/* (rotamer, atom) pairs staged, whole run */
+
+	/* --- cooperative path ------------------------------------------- */
+	AdcpLib *lib_tbl = nullptr;	/* device copy of the library table */
+	bool lib_ready = false;
+	int coop_wg = 0;		/* work-group size, 0 = unset */
+	AA *aa_in = nullptr; size_t cap_aa_in = 0;
+	double *d_coords1 = nullptr; size_t cap_d_coords1 = 0;
+	int *d_atypes1 = nullptr; size_t cap_d_atypes1 = 0;
+	double *d_charges1 = nullptr; size_t cap_d_charges1 = 0;
+	double *d_set1 = nullptr; size_t cap_d_set1 = 0;
+	double *d_rnd1 = nullptr; size_t cap_d_rnd1 = 0;
+	double *d_out1 = nullptr; size_t cap_d_out1 = 0;
+	float *d_tcall = nullptr; size_t cap_d_tcall = 0;
+	float *d_scall = nullptr; size_t cap_d_scall = 0;
+	float *d_ctall = nullptr; size_t cap_d_ctall = 0;
 };
 
 DevState g_dev;
@@ -313,12 +355,531 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	g_dev.calls++;
 }
 
+/* ===================== cooperative rotamer search ========================
+ *
+ * The flat path launches twice per perturbation: one work item per (rotamer,
+ * atom) stages tc/clash/ge, a second reduction kernel sums each rotamer in
+ * atom order.  That is two round trips per perturbation and 2*numRand per
+ * residue, and 93% of each is fixed overhead (docs/device-chain.md).
+ *
+ * Here the same arithmetic runs in ONE work group of WI items, with the
+ * staging in local memory and the summation and the argmin inside the group,
+ * separated by group_barrier.  Every accumulation keeps the flat kernel's
+ * order and types, so the two are bit-for-bit comparable; that comparison is
+ * what scripts/sycl/test_coop.cpp runs before anything is built on top.
+ */
+
+struct CoopBuf {
+	float *tc;	/* [3 * nbRot * nbAtoms] */
+	float *clash;	/* [nbRot * nbAtoms] */
+	float *ge;	/* [nbRot * nbAtoms] */
+	float *score;	/* [nbRot] */
+	float *ctr;	/* [3 * nbRot] */
+};
+
+/* The engine's normalizedVector() passes a *float* sum to C's sqrt(double),
+   because C has no float overload.  A C++ device pass does, and sqrtf on that
+   float would round differently, so the conversion and the double sqrt are
+   both spelled out.  Same for the two matrix builders: scoreSideChain uses a
+   float n and float randx, scoreSideChainNoClash a double of each, and those
+   types are load-bearing. */
+static inline void adcp_norm3(float *a, float *b, float *v)
+{
+	int i;
+	float n;
+
+	for (i = 0; i < 3; i++)
+		v[i] = b[i] - a[i];
+	n = 1. / sqrt((double)(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+	for (i = 0; i < 3; i++)
+		v[i] = v[i] * n;
+}
+
+static inline void coop_mat_noclash(const AA *a, const double *rnd, float *mat)
+{
+	float N[3]  = {(float)a->n[0], (float)a->n[1], (float)a->n[2]};
+	float CA[3] = {(float)a->ca[0], (float)a->ca[1], (float)a->ca[2]};
+	float CB[3] = {(float)a->cb[0], (float)a->cb[1], (float)a->cb[2]};
+	float v1[3], v2[3], v3[3];
+	double n;
+	int i;
+
+	if (rnd != NULL) {
+		double randx = rnd[0], randy = rnd[1], randz = rnd[2];
+		N[0] = a->n[0] + randx - 0.25;
+		N[1] = a->n[1] + randy - 0.25;
+		N[2] = a->n[2] + randz - 0.25;
+	}
+	adcp_norm3(N, CA, v1);
+	adcp_norm3(CA, CB, v3);
+	vectorProduct(v3, v1, v2);
+	n = 1. / sqrt((double)(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]));
+	for (i = 0; i < 3; i++)
+		v2[i] = v2[i] * n;
+	vectorProduct(v1, v2, v3);
+	n = 1. / sqrt((double)(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]));
+	for (i = 0; i < 3; i++)
+		v3[i] = v3[i] * n;
+	for (i = 0; i < 3; i++) {
+		mat[i * 4 + 0] = v1[i];
+		mat[i * 4 + 1] = v2[i];
+		mat[i * 4 + 2] = v3[i];
+		mat[i * 4 + 3] = CA[i];
+	}
+}
+
+/* scoreSideChain()'s variant: float randx, float n (energy.c:547). */
+static inline void coop_mat_plain(const AA *a, const double *rnd, float *mat)
+{
+	float N[3]  = {(float)a->n[0], (float)a->n[1], (float)a->n[2]};
+	float CA[3] = {(float)a->ca[0], (float)a->ca[1], (float)a->ca[2]};
+	float CB[3] = {(float)a->cb[0], (float)a->cb[1], (float)a->cb[2]};
+	float v1[3], v2[3], v3[3];
+	float n;
+	int i;
+
+	if (rnd != NULL) {
+		float randx = (float)rnd[0], randy = (float)rnd[1], randz = (float)rnd[2];
+		N[0] = a->n[0] + randx - 0.25;
+		N[1] = a->n[1] + randy - 0.25;
+		N[2] = a->n[2] + randz - 0.25;
+	}
+	adcp_norm3(N, CA, v1);
+	adcp_norm3(CA, CB, v3);
+	vectorProduct(v3, v1, v2);
+	n = 1. / sqrt((double)(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]));
+	for (i = 0; i < 3; i++)
+		v2[i] = v2[i] * n;
+	vectorProduct(v1, v2, v3);
+	n = 1. / sqrt((double)(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]));
+	for (i = 0; i < 3; i++)
+		v3[i] = v3[i] * n;
+	for (i = 0; i < 3; i++) {
+		mat[i * 4 + 0] = v1[i];
+		mat[i * 4 + 1] = v2[i];
+		mat[i * 4 + 2] = v3[i];
+		mat[i * 4 + 3] = CA[i];
+	}
+}
+
+/* One (residue, perturbation) pass, in one work group.
+   1. one work item per (rotamer, atom), grid-stride: transform, clash, grid
+      energy -- the flat kernel's first launch, with tc in local memory;
+   2. one work item per rotamer, grid-stride: the ordered sum the flat
+      kernel's second launch performs.
+
+   `lmat` is the transform in LOCAL memory, written once by work item 0 before
+   the first barrier.  Every item computing it privately was worth 1.9x: the
+   matrix is built in double (float n, float randx in scoreSideChain, double in
+   scoreSideChainNoClash), a 4090 runs fp64 at 1/64 rate, and the recomputation
+   is O(work-group), so it grew with the group it was supposed to help. */
+template <typename Grp>
+static inline void coop_pass(sycl::nd_item<1> it, const Grp &grp, const CoopBuf &B,
+			     int nbRot, int nbAtoms,
+			     const double *coords, const int *atypes, const double *charges,
+			     const float *lmat, const double *setCoords, int ind, int useClash,
+			     const struct map_state *gmp)
+{
+	const int WG  = (int)it.get_local_range(0);
+	const int lid = (int)it.get_local_linear_id();
+	const int np  = nbRot * nbAtoms;
+	const float *mat = lmat;
+
+	for (int p = lid; p < np; p += WG) {
+		const int j = p % nbAtoms;
+		const double *c = coords + (size_t)p * 3;
+		float *t = B.tc + (size_t)p * 3;
+
+		t[0] = mat[0] * c[0] + mat[1] * c[1] + mat[2] * c[2] + mat[3];
+		t[1] = mat[4] * c[0] + mat[5] * c[1] + mat[6] * c[2] + mat[7];
+		t[2] = mat[8] * c[0] + mat[9] * c[1] + mat[10] * c[2] + mat[11];
+
+		float cl = 0.0f;
+		if (useClash && atypes[j] != 3) {
+			if (clash_scan(t[0], t[1], t[2], setCoords, ind))
+				cl = 6.5f;
+		}
+		B.clash[p] = cl;
+		B.ge[p] = (float)gridenergy_core(gmp, t[0], t[1], t[2], atypes[j], charges[j]);
+	}
+	sycl::group_barrier(grp);
+
+	for (int i = lid; i < nbRot; i += WG) {
+		float score = 0.0f;
+		float c0 = 0.0f, c1 = 0.0f, c2 = 0.0f;
+
+		for (int j = 0; j < nbAtoms; j++) {
+			const float *t = B.tc + ((size_t)i * nbAtoms + j) * 3;
+			if (atypes[j] != 3) {
+				c0 += t[0];
+				c1 += t[1];
+				c2 += t[2];
+				score += B.clash[(size_t)i * nbAtoms + j];
+			}
+			score += B.ge[(size_t)i * nbAtoms + j];
+		}
+		B.score[i] = score;
+		B.ctr[i * 3 + 0] = c0;
+		B.ctr[i * 3 + 1] = c1;
+		B.ctr[i * 3 + 2] = c2;
+	}
+	sycl::group_barrier(grp);
+}
+
+/* The a->g / a->g2 switch, from the transform of the winning rotamer. */
+static inline void coop_set_gamma(AA *a, const CoopBuf &B, int nbAtoms, int rot, int plain)
+{
+	const float *t0 = B.tc + ((size_t)rot * nbAtoms + 0) * 3;
+	const float *t1 = B.tc + ((size_t)rot * nbAtoms + 1) * 3;
+	const float *t2 = B.tc + ((size_t)rot * nbAtoms + 2) * 3;
+
+	if (plain) {
+		/* scoreSideChain()'s switch: I, S, P, default -- no T/V cases */
+		switch (a->id) {
+		case 'I':
+			a->g[0] = (t0[0] + t1[0]) / 2;
+			a->g[1] = (t0[1] + t1[1]) / 2;
+			a->g[2] = (t0[2] + t1[2]) / 2;
+			a->g2[0] = t2[0];
+			a->g2[1] = t2[1];
+			a->g2[2] = t2[2];
+			break;
+		case 'S':
+		case 'P':
+		default:
+			a->g[0] = t0[0];
+			a->g[1] = t0[1];
+			a->g[2] = t0[2];
+			break;
+		}
+		return;
+	}
+	switch (a->id) {
+	case 'I':
+		a->g[0]	 = (t0[0] + t1[0]) / 2;
+		a->g[1]	 = (t0[1] + t1[1]) / 2;
+		a->g[2]	 = (t0[2] + t1[2]) / 2;
+		a->g2[0] = t2[0];
+		a->g2[1] = t2[1];
+		a->g2[2] = t2[2];
+		break;
+	case 'S':
+	case 'P':
+		a->g[0] = t0[0];
+		a->g[1] = t0[1];
+		a->g[2] = t0[2];
+		break;
+	case 'T':
+	case 'V':
+		a->g[0]	 = t1[0];
+		a->g[1]	 = t1[1];
+		a->g[2]	 = t1[2];
+		a->g2[0] = t0[0];
+		a->g2[1] = t0[1];
+		a->g2[2] = t0[2];
+		break;
+	default:
+		a->g[0] = t0[0];
+		a->g[1] = t0[1];
+		a->g[2] = t0[2];
+		break;
+	}
+}
+
+/* --- library upload ---------------------------------------------------- */
+
+static void libs_init(sycl::queue &q)
+{
+	struct Src {
+		char aa;
+		int nbRot, nbAtoms;
+		const double *coords;
+		const int *atypes;
+		const double *charges;
+	};
+	const struct Src src[] = {
+		{'R', 81, 11, &ARG.coords[0][0][0], ARG.atypes, ARG.charges},
+		{'K', 81,  7, &LYS.coords[0][0][0], LYS.atypes, LYS.charges},
+		{'Q', 36,  6, &GLN.coords[0][0][0], GLN.atypes, GLN.charges},
+		{'E', 27,  4, &GLU.coords[0][0][0], GLU.atypes, GLU.charges},
+		{'M', 27,  3, &MET.coords[0][0][0], MET.atypes, MET.charges},
+		{'N', 18,  5, &ASN.coords[0][0][0], ASN.atypes, ASN.charges},
+		{'D',  9,  3, &ASP.coords[0][0][0], ASP.atypes, ASP.charges},
+		{'H',  9,  5, &HIS.coords[0][0][0], HIS.atypes, HIS.charges},
+		{'I',  9,  3, &ILE.coords[0][0][0], ILE.atypes, ILE.charges},
+		{'L',  9,  3, &LEU.coords[0][0][0], LEU.atypes, LEU.charges},
+		{'W',  9, 10, &TRP.coords[0][0][0], TRP.atypes, TRP.charges},
+		{'F',  6,  6, &PHE.coords[0][0][0], PHE.atypes, PHE.charges},
+		{'Y',  6,  8, &TYR.coords[0][0][0], TYR.atypes, TYR.charges},
+		{'C',  3,  2, &CYS.coords[0][0][0], CYS.atypes, CYS.charges},
+		{'S',  3,  2, &SER.coords[0][0][0], SER.atypes, SER.charges},
+		{'T',  3,  3, &THR.coords[0][0][0], THR.atypes, THR.charges},
+		{'V',  3,  2, &VAL.coords[0][0][0], VAL.atypes, VAL.charges},
+		{'P',  2,  2, &PRO.coords[0][0][0], PRO.atypes, PRO.charges},
+	};
+	AdcpLib tbl[ADCP_LIB_N];
+	const int n = (int)(sizeof(src) / sizeof(src[0]));
+
+	memset(tbl, 0, sizeof(tbl));
+	for (int i = 0; i < n; i++) {
+		const size_t nc = (size_t)src[i].nbRot * src[i].nbAtoms * 3;
+		double *dc = sycl::malloc_device<double>(nc, q);
+		int *da = sycl::malloc_device<int>((size_t)src[i].nbAtoms, q);
+		double *dq = sycl::malloc_device<double>((size_t)src[i].nbAtoms, q);
+		int k = ADCP_LIB_IDX(src[i].aa);
+
+		if (!dc || !da || !dq) {
+			fprintf(stderr, "SYCL: cannot allocate rotamer library %c\n", src[i].aa);
+			exit(1);
+		}
+		q.memcpy(dc, src[i].coords, nc * sizeof(double));
+		q.memcpy(da, src[i].atypes, (size_t)src[i].nbAtoms * sizeof(int));
+		q.memcpy(dq, src[i].charges, (size_t)src[i].nbAtoms * sizeof(double));
+		tbl[k].nbRot = src[i].nbRot;
+		tbl[k].nbAtoms = src[i].nbAtoms;
+		tbl[k].coords = dc;
+		tbl[k].atypes = da;
+		tbl[k].charges = dq;
+	}
+	g_dev.lib_tbl = sycl::malloc_device<AdcpLib>(ADCP_LIB_N, q);
+	q.memcpy(g_dev.lib_tbl, tbl, sizeof(tbl)).wait();
+	g_dev.lib_ready = true;
+}
+
+/* Work-group size for the cooperative kernels.
+
+   It cannot be the flat kernel's 891.  The cooperative kernel uses 80
+   registers per thread (cuobjdump -res-usage), and 891 * 80 = 71,280 exceeds
+   an SM's 65,536-register file, so the launch fails -- silently, with the
+   output buffers left as the driver zeroed them.  Measured on the 4090:
+   64, 128, 256 and 512 are all bit-correct, 891 and 1024 produce nothing.
+   512 is the largest that is also *correct*: 800 fits the register file on
+   paper and launches, but its results diverge (measured: the PDB differs and
+   the call count jumps 2.5x).  The default below is the sweep's winner in
+   docs/stage3a.md, not the flat kernel's number. */
+static int coop_wg(void)
+{
+	if (g_dev.coop_wg == 0) {
+		const char *e = getenv("ADCP_COOP_WG");
+		int v = e ? atoi(e) : 0;
+		if (v < 32)
+			v = 256;
+		if (v > 512)
+			v = 512;
+		g_dev.coop_wg = v;
+	}
+	return g_dev.coop_wg;
+}
+
+/* The cooperative path is OFF by default, because it is measurably slower:
+   1044 steps/s against the flat two-kernel path's 1441 on 3NJG over 20,000
+   steps, bit-identical output (docs/stage3a.md).  ADCP_COOP=1 turns it on, so
+   one binary can be compared run for run, and so the piece that a chain
+   resident on the device needs (a work group that can hold coordsSet across
+   residues) is in the tree and tested rather than sketched.  It is the only
+   shape that can carry a chain, and its cost is what stage 3b has to beat. */
+static int coop_enabled(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("ADCP_COOP");
+		on = (e != NULL && atoi(e) != 0) ? 1 : 0;
+	}
+	return on;
+}
+
+/* Whether sycl_score_rotamers_coop() will run.  The caller has to know before
+   it draws the perturbations, because a draw followed by a fallback would move
+   the engine's random stream and change the trajectory -- the exact failure the
+   whole host-side-draws design exists to prevent.  Must stay in step with the
+   guards at the top of sycl_score_rotamers_coop(). */
+int sycl_score_rotamers_coop_ready(int nbRot, int nbAtoms)
+{
+	if (!coop_enabled() || !g_dev.maps_ready)
+		return 0;
+	if (nbRot <= 0 || nbAtoms <= 0)
+		return 0;
+	if (nbRot > ADCP_MAX_ROT || nbRot * nbAtoms > ADCP_MAX_PAIRS)
+		return 0;
+	return 1;
+}
+
+/* One cooperative launch for a whole residue: every perturbation, the
+   transform, the search and the winner, in one work group.  The draws are made
+   on the host in the order the flat path makes them, so the engine's rand()
+   stream is untouched.  Returns 1 if the residue was scored. */
+int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
+			     const int *atypes, const double *charges,
+			     AA *a, int numRand, const double *setCoords, int ind,
+			     const double *rnd, int useClash, double *best_out,
+			     float *tc_all, float *score_all, float *ctr_all)
+{
+	if (!coop_enabled())
+		return 0;
+	if (!g_dev.maps_ready || nbRot <= 0 || nbAtoms <= 0)
+		return 0;
+	if (nbRot > ADCP_MAX_ROT || nbRot * nbAtoms > ADCP_MAX_PAIRS)
+		return 0;
+
+	sycl::queue &q = dev_queue();
+	using clk = std::chrono::steady_clock;
+	auto t0 = clk::now();
+
+	if (!g_dev.lib_ready)
+		libs_init(q);
+
+	const int np = nbRot * nbAtoms;
+	const size_t n_dbl = (size_t)np * 3;
+	const size_t n_at = (size_t)nbAtoms;
+	const size_t n_set = (size_t)(ind > 0 ? ind : 1);
+	const int ndraw = 3 * (numRand - 1);
+	const int WI = coop_wg();
+
+	ensure(g_dev.aa_in, g_dev.cap_aa_in, 1, "aa");
+	ensure(g_dev.d_coords1, g_dev.cap_d_coords1, n_dbl, "coords1");
+	ensure(g_dev.d_atypes1, g_dev.cap_d_atypes1, n_at, "atypes1");
+	ensure(g_dev.d_charges1, g_dev.cap_d_charges1, n_at, "charges1");
+	ensure(g_dev.d_set1, g_dev.cap_d_set1, n_set, "set1");
+	ensure(g_dev.d_rnd1, g_dev.cap_d_rnd1, (size_t)(ndraw > 0 ? ndraw : 1), "rnd1");
+	ensure(g_dev.d_out1, g_dev.cap_d_out1, 2, "out1");
+
+	if (tc_all != NULL && score_all != NULL && ctr_all != NULL) {
+		ensure(g_dev.d_tcall, g_dev.cap_d_tcall, n_dbl * (size_t)numRand, "tcall");
+		ensure(g_dev.d_scall, g_dev.cap_d_scall, (size_t)nbRot * (size_t)numRand, "scall");
+		ensure(g_dev.d_ctall, g_dev.cap_d_ctall, (size_t)nbRot * 3, "ctall");
+	}
+	q.memcpy(g_dev.aa_in, a, sizeof(AA));
+	q.memcpy(g_dev.d_coords1, coords, n_dbl * sizeof(double));
+	q.memcpy(g_dev.d_atypes1, atypes, n_at * sizeof(int));
+	q.memcpy(g_dev.d_charges1, charges, n_at * sizeof(double));
+	if (ind > 0)
+		q.memcpy(g_dev.d_set1, setCoords, n_set * sizeof(double));
+	if (ndraw > 0)
+		q.memcpy(g_dev.d_rnd1, rnd, (size_t)ndraw * sizeof(double));
+
+	auto t1 = clk::now();
+
+	struct map_state grid = g_dev.grid;
+	AA *d_aa = g_dev.aa_in;
+	double *d_coords = g_dev.d_coords1;
+	int *d_atypes = g_dev.d_atypes1;
+	double *d_charges = g_dev.d_charges1;
+	double *d_set = g_dev.d_set1;
+	double *d_rnd = g_dev.d_rnd1;
+	double *d_out = g_dev.d_out1;
+	float *d_tcall = tc_all ? g_dev.d_tcall : NULL;
+	float *d_scall = score_all ? g_dev.d_scall : NULL;
+	float *d_ctall = ctr_all ? g_dev.d_ctall : NULL;
+	const int dump = (tc_all != NULL && score_all != NULL && ctr_all != NULL);
+
+	q.submit([&](sycl::handler &cgh) {
+		sycl::local_accessor<float, 1> L_tc(sycl::range<1>((size_t)np * 3), cgh);
+		sycl::local_accessor<float, 1> L_clash(sycl::range<1>((size_t)np), cgh);
+		sycl::local_accessor<float, 1> L_ge(sycl::range<1>((size_t)np), cgh);
+		sycl::local_accessor<float, 1> L_score(sycl::range<1>((size_t)nbRot), cgh);
+		sycl::local_accessor<float, 1> L_ctr(sycl::range<1>((size_t)nbRot * 3), cgh);
+		sycl::local_accessor<float, 1> L_mat(sycl::range<1>(12), cgh);
+
+		cgh.parallel_for(sycl::nd_range<1>((size_t)WI, (size_t)WI), [=](sycl::nd_item<1> it) {
+			const sycl::group<1> grp = it.get_group();
+			const int lid = (int)it.get_local_linear_id();
+			const int WG = (int)it.get_local_range(0);
+			CoopBuf B = {&L_tc[0], &L_clash[0], &L_ge[0], &L_score[0], &L_ctr[0]};
+			double bestScore = 99999.0;
+			int bestRot = -1;
+
+			for (int pertInd = 0; pertInd < numRand; pertInd++) {
+				const double *r = (pertInd == 0) ? NULL : (d_rnd + 3 * (pertInd - 1));
+
+				if (lid == 0) {
+					float m[12];
+
+					if (useClash)
+						coop_mat_noclash(d_aa, r, m);
+					else
+						coop_mat_plain(d_aa, r, m);
+					for (int k = 0; k < 12; k++)
+						L_mat[k] = m[k];
+				}
+				sycl::group_barrier(grp);
+				coop_pass(it, grp, B, nbRot, nbAtoms, d_coords, d_atypes, d_charges,
+					  &L_mat[0], d_set, ind, useClash, &grid);
+				if (lid == 0) {
+					for (int i = 0; i < nbRot; i++) {
+						float sc = B.score[i];
+						if ((double)sc < bestScore) {
+							bestScore = (double)sc;
+							bestRot = i;
+						}
+					}
+					d_out[0] = bestScore;
+				}
+				if (dump) {
+					for (int p = lid; p < np; p += WG) {
+						d_tcall[(size_t)pertInd * n_dbl + p * 3 + 0] = B.tc[p * 3 + 0];
+						d_tcall[(size_t)pertInd * n_dbl + p * 3 + 1] = B.tc[p * 3 + 1];
+						d_tcall[(size_t)pertInd * n_dbl + p * 3 + 2] = B.tc[p * 3 + 2];
+						d_scall[(size_t)pertInd * nbRot + p / nbAtoms] = B.score[p / nbAtoms];
+					}
+					for (int i = lid; i < nbRot; i += WG) {
+						d_ctall[i * 3 + 0] = B.ctr[i * 3 + 0];
+						d_ctall[i * 3 + 1] = B.ctr[i * 3 + 1];
+						d_ctall[i * 3 + 2] = B.ctr[i * 3 + 2];
+					}
+					sycl::group_barrier(grp);
+				}
+			}
+			/* the winner's transform is the last perturbation's, exactly as
+			   the host's tc[] array is left by the flat path */
+			if (lid == 0) {
+				if (bestRot >= 0)
+					d_aa->SCRot = bestRot;
+				if (bestScore <= 90000.0 && bestRot >= 0)
+					coop_set_gamma(d_aa, B, nbAtoms, bestRot, !useClash);
+				d_out[1] = (double)bestRot;
+			}
+		});
+	}).wait();
+
+	auto t2 = clk::now();
+
+	{
+		AA got;
+		double out[2];
+		q.memcpy(&got, g_dev.aa_in, sizeof(AA));
+		q.memcpy(out, g_dev.d_out1, sizeof(out));
+		q.wait();
+		/* the host path writes these three fields; everything else in the
+		   struct is untouched by either */
+		a->SCRot = got.SCRot;
+		a->g[0] = got.g[0]; a->g[1] = got.g[1]; a->g[2] = got.g[2];
+		a->g2[0] = got.g2[0]; a->g2[1] = got.g2[1]; a->g2[2] = got.g2[2];
+		*best_out = out[0];
+		g_dev.coop_calls++;
+		g_dev.coop_pairs += (long)np * numRand;
+		if (tc_all) {
+			q.memcpy(tc_all, g_dev.d_tcall, n_dbl * (size_t)numRand * sizeof(float));
+			q.memcpy(score_all, g_dev.d_scall, (size_t)nbRot * (size_t)numRand * sizeof(float));
+			q.memcpy(ctr_all, g_dev.d_ctall, (size_t)nbRot * 3 * sizeof(float));
+			q.wait();
+		}
+	}
+
+	auto t3 = clk::now();
+	g_dev.ms_copy += std::chrono::duration<double, std::milli>(t1 - t0).count();
+	g_dev.ms_copy += std::chrono::duration<double, std::milli>(t3 - t2).count();
+	g_dev.ms_kernel += std::chrono::duration<double, std::milli>(t2 - t1).count();
+	return 1;
+}
+
 void sycl_report(void)
 {
 	if (!g_dev.q)
 		return;
-	fprintf(stderr, "SYCL report: %ld calls, kernel %.1f s, data movement %.1f s\n",
-		g_dev.calls, g_dev.ms_kernel / 1000.0, g_dev.ms_copy / 1000.0);
+	fprintf(stderr, "SYCL report: %ld calls, kernel %.1f s, data movement %.1f s, %ld cooperative launches (%ld pairs)\n",
+		g_dev.calls, g_dev.ms_kernel / 1000.0, g_dev.ms_copy / 1000.0,
+		g_dev.coop_calls, g_dev.coop_pairs);
 }
 
 #endif /* USE_SYCL */

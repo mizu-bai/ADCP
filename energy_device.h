@@ -15,6 +15,11 @@
 /* self-contained: map_state comes from energy.h */
 #include "energy.h"
 
+#ifdef USE_SYCL
+/* the cooperative path's entry point; see scoreSideChainNoClash below */
+#include "sycl_score.h"
+#endif
+
 
 #ifdef ADCP_DEVICE
 #define ADCP_DEV_INLINE static inline
@@ -702,6 +707,32 @@ ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const doubl
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;
+
+#if defined(USE_SYCL) && !defined(ADCP_DEVICE)
+	/* One cooperative launch for the whole residue: every perturbation, the
+	   transform, the ordered sums and the winner in a single work group.  It
+	   draws the perturbations from the engine's rand() in the order the loop
+	   below would, so the random stream cannot move, and it is bit-identical
+	   to the flat two-kernel path (scripts/sycl/test_coop.cpp).  Falls
+	   through to the loop below when the device is not available. */
+	if (sycl_score_rotamers_coop_ready(nbRot, nbAtoms)) {
+		double coop_best = 0.0;
+		double coop_rnd[6];
+		int t;
+
+		/* Only drawn once the device path is known to run: a draw followed by
+		   a fallback would move the engine's random stream.  Same values, same
+		   stream, same order as the loop below. */
+		for (t = 0; t < 3 * (numRand - 1); t++)
+			coop_rnd[t] = 0.5 * adcp_rand(chain_rng) / (double)RAND_MAX;
+
+		if (sycl_score_rotamers_coop(nbRot, nbAtoms, &coords[0][0], atypes, charges,
+					     a, numRand, setCoords, ind, coop_rnd, 1,
+					     &coop_best, NULL, NULL, NULL))
+			return coop_best > 90000.0 ? 10.0 : coop_best;
+	}
+#endif
+
 	clash_soa_build(setCoords, ind);
 
 	int i, j;

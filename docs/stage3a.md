@@ -1,0 +1,279 @@
+# Stage 3a: one launch per residue, and why it is not a win
+
+Stage 3a asked for the whole of `ADenergyNoClash` in a single kernel launch.  A
+cooperative search that does one residue per launch was built, proved
+bit-identical to the flat two-kernel path, and measured: **1042-1044 steps/s
+against the flat path's 1432-1441 on 3NJG over 20,000 steps — 0.72x.**  The
+chain kernel (one launch per `ADenergyNoClash`) was **not** built, because the
+measurements below put its ceiling at a tie, not at the 4x the plan expected.
+
+Everything here is measured on `node-ada89x1-02` (RTX 4090, sm_89, ACPP AOT)
+unless it says otherwise.
+
+## 1. What is in the tree
+
+| | |
+|---|---|
+| `sycl_score.cpp` | `coop_pass()`, the cooperative search (staging + ordered reduction in one work group); `sycl_score_rotamers_coop()`; the library table that lets a kernel pick a residue's rotamers itself |
+| `energy_device.h` | `scoreSideChainNoClash()` calls the cooperative entry when it is available |
+| `scripts/sycl/test_coop.cpp` | bit-for-bit comparison against the flat path, plus a timing mode |
+| `scripts/sycl/test_coop.sh` | builds and runs it on the GPU node |
+| `scripts/sycl/s3a_ab.sh`, `s3a_sweep.sh` | the engine A/B and the work-group sweep |
+| `scripts/sycl/acpp_build.sh` | the build script, with the fingerprint fix in section 5 |
+
+The cooperative path is **off by default** (`ADCP_COOP=1` enables it).  It is
+kept because it is the only shape that can hold `coordsSet` across residues —
+a chain resident on the device needs exactly this — and because its measured
+cost is the number that shape has to beat.
+
+## 2. Verification: it is bit-identical
+
+Three levels, all bit patterns, not tolerances.
+
+**Unit level.** `test_coop.cpp` compares the cooperative search against the
+flat kernel for every library in `canonicalAA.h`, with random backbone, random
+`setCoords` of length 0-39, and random draws, comparing the transformed
+coordinates of *every* perturbation, the per-rotamer scores, the side-chain
+centres, the best score, `SCRot`, `a->g` and `a->g2`:
+
+```
+coop test: 9900 cases, 0 mismatched (tc 0, score 0, centre 0, best 0, rot 0, gamma 0)
+coop test: PASS
+```
+
+**Engine level.** One binary, one seed, 20,000 steps, `ADCP_COOP=0` against
+`ADCP_COOP=1`:
+
+```
+flat  rc=0 wall=  14.0s   1432 steps/s  SYCL report: 451987 calls, kernel 7.7 s, data movement 5.8 s
+coop  rc=0 wall=  19.2s   1042 steps/s  SYCL report: 184507 cooperative launches (111761172 pairs)
+PDB: IDENTICAL (4073 lines)   sha256 f8686894420803bd8c1494909c2269cb9301667765444189a81c33843c82afbf
+```
+
+**Against the pre-change binary.** The `st2m` build, made before any of this
+work, produces the same file:
+
+```
+st2m (pre-change binary):  f8686894420803bd8c1494909c2269cb9301667765444189a81c33843c82afbf
+s3a  (static path):        f8686894420803bd8c1494909c2269cb9301667765444189a81c33843c82afbf
+s3a  (cooperative path):   f8686894420803bd8c1494909c2269cb9301667765444189a81c33843c82afbf
+```
+
+That the *random stream* survives is part of the design, not luck: the
+perturbation draws are taken on the host, from `rand()`, in the same order the
+flat loop takes them, and `sycl_score_rotamers_coop_ready()` is checked first so
+that falling back to the host cannot consume a draw (section 5.5).
+
+## 3. It is slower, and the reason is one work group = one SM
+
+| run | wall | steps/s | kernel | data movement |
+|---|---:|---:|---:|---:|
+| flat (default) | 13.9-14.0 s | 1432-1441 | 7.6-7.7 s | 5.7-5.8 s |
+| cooperative, one launch per residue | 19.2-19.9 s | 1007-1044 | 14.2-14.3 s | 4.5-5.1 s |
+
+Both do 111,761,172 (rotamer, atom) pair-stagings.  The cooperative path removes
+two thirds of the launches (451,987 -> 184,507) and a fifth of the data
+movement, and is still 1.4x slower, because its kernel takes 14.3 s where the
+flat one takes 7.6 s.
+
+The flat kernel spreads a residue's `nbRot * nbAtoms` pairs over
+`nbRot*nbAtoms/32` blocks — up to 28 SMs.  A cooperative search cannot: the
+barrier and the shared `coordsSet` pin it to one group, hence one SM.
+
+**Per-stage accounting.**  A "stage" is one perturbation of one residue.
+
+```
+flat:  451,987 stages in 13.4 s of SYCL time  = 29.4 us per stage (everything, including transfers)
+coop:  451,987 stages in 14.3 s of kernel     = 31.6 us per stage (device work alone)
+```
+
+The round trip the cooperative design removes costs about what the one-SM
+execution of the same work costs.  The "93% is overhead" decomposition was a
+correct description of where the flat path's *time* goes, but a wrong price
+list for removing it: the 2 us of "work" in that decomposition was the
+*marginal* cost of extra atoms when the work is spread over 28 SMs.  Confined
+to one SM, the same stage's work costs ~26.5 us.
+
+### Per-library timing (measured, `test_coop.cpp` timing mode)
+
+Microseconds per residue, `numRand = 3`, cooperative / flat.  The maps here are
+the test's 1.1 MB synthetic set, so absolute values are lower than the engine's;
+the shapes are the point.
+
+```
+ind= 0   I:  42/ 25  L:  42/ 25  V:  41/ 25  F:  42/ 25  W:  44/ 26  Y:  43/ 25
+         D:  42/ 25  E:  47/ 26  R: 108/ 30  H:  42/ 25  K:  86/ 28  S:  41/ 25
+         T:  41/ 25  M:  45/ 25  N:  44/ 25  Q:  54/ 26  P:  40/ 25
+ind=21   R: 148/ 31  K: 112/ 29  Q:  66/ 27  E:  55/ 26   (others 43-51 / 25-27)
+```
+
+* The flat path costs **25-31 us per residue whatever the library is** — 4 pairs
+  (PRO) or 891 (ARG).  It is pure launch and transfer cost, which is what
+  `docs/device-chain.md` concluded from the atom-cap experiment.
+* The cooperative path has a ~40 us floor (one kernel plus the transfers) and a
+  real per-pair slope: ~0.118 us per pair per residue at `numRand = 3`.
+* The clash scan's share of that slope is 0.041 us per pair per residue
+  (`ind` 0 -> 21), i.e. 252 double-precision operations in 41 ns.
+* The same table with 2 MB maps (18 MB total, the engine's 17.3 MB) instead of
+  the test's 125 KB ones moves nothing: I 44/27 against 42/25, R 110/31 against
+  108/30.  The tile reads are not what the cooperative kernel is paying for;
+  the clash scan is, and it does not touch the maps.
+
+**That last number is the mechanism.** 252 fp64 ops in 41 ns is 6.1 G fp64
+ops/s, and at the 4090's ~2.5 GHz boost that is **2.4 fp64 ops per cycle per
+SM** — AD102's fp64 rate is 2 per cycle, 1/64 of its fp32 rate.  The clash test
+is double-precision work, and one SM's fp64 pipe is the roof.  The flat path
+never meets that roof: the same ops spread over 28 SMs have 28 fp64 pipes to
+feed.
+
+This also explains why nothing else moved the number: the work-group sweep is
+flat, because more warps cannot help a throughput roof.
+
+### Work-group size (measured)
+
+```
+wg128   19.4 s  1031 steps/s   kernel 14.2 s   IDENTICAL to flat
+wg256   19.4 s  1031           kernel 14.2     IDENTICAL
+wg512   19.8 s  1012           kernel 14.3     IDENTICAL
+wg891   19.2 s  1044           kernel 14.3     IDENTICAL
+wg1024  19.9 s  1007           kernel 14.3     IDENTICAL
+```
+
+Flat for reference: 14.0 s, 1432 steps/s.  891 is exactly the flat kernel's
+largest item count (ARG, 81 rotamers x 11 atoms) and is *not* special: with the
+matrix out of the per-item path the kernel uses 58 registers, so up to 1024
+items fit and every size is correct.  Before that change it used 80 registers,
+891 x 80 = 71,280 overflowed the 65,536-register file, and 891 and 1024
+**failed silently** — no error, the output buffers left as the driver zeroed
+them, a best score of 0.  Section 5.3.
+
+## 4. Why the chain kernel was not built
+
+The chain kernel would keep one work group for the whole chain, so it inherits
+the 31.6 us per stage above and only removes the per-launch part.
+
+The engine's own cooperative numbers decompose against the same model, and
+they have to, or the model is wrong:
+
+```
+engine cooperative launches                                     184,507
+stages per launch (451,987 / 184,507)                              2.45
+pairs staged per launch (111,761,172 / 184,507)                     606
+per-launch floor, measured from a 4-pair library in the test       ~16 us
+device work  184,507 x 16 us + 606 x 0.10 us x 184,507   3.0 s + 11.2 s = 14.2 s
+measured kernel time                                                      14.2 s
+```
+
+(The 0.10 us per pair is higher than the test's 0.039 because the engine's
+`coordsSet` is 21 clash points to the test's 7 — the clash scan is three times
+the work, and it is the slope.)
+
+A chain kernel keeps all 11.2 s of that device work — the residues are
+sequential, so one launch does no more per stage than one launch per residue
+did — and replaces the rest:
+
+```
+device work (unchanged)                                    11.2 s
+launch floor      ~15,400 x 16 us                           0.25 s
+transfers         ~15,400 x 25 us                           0.4 s
+host-side backbone work, now on one SM (was ~0.5 s on 40)   0.5-1 s
+```
+= **12.4-13.5 s against the flat path's 13.9 s, or +11% to -3%.  Computed, not
+measured.**  That is the whole prize: the 3.0 s of launch floor is the only
+thing collapsing the launches removes, and 11.2 s of device work survives it
+untouched.  The plan's 4x came from reading the flat path's 29.4 us per stage
+as 27.6 us of removable overhead; on one SM the same stage's work is 24.8 us
+(11.2 s / 451,987), so there is almost nothing left to remove.
+
+What would change the answer is making one stage's work cheaper on one SM, and
+the fp64 measurement says where: the clash scan, at 0.041 us per pair per
+residue, is 2.4 fp64 ops/cycle on a part that has no fp64 to spare.  Anything
+that keeps a chain on one SM has to get the clash test off the fp64 pipe, or
+accept the roof.
+
+## 5. Things that were wrong, and cost time
+
+### 5.1 The tree did not build, and had not for the last commit
+
+`make` on HEAD (`02ebb3d`) fails:
+
+```
+energy_device.h:78: conflicting types for 'scoreSideChainNoClash'
+energy.h:118: note: previous declaration ... 'const double *, const int *, ...'
+```
+
+`1310425` added `const` to the declaration in `energy.h` and left the
+definition in `energy_device.h` without it.  C++ accepts that as an overload, so
+every SYCL build linked and ran; C rejects it, so the native build — and with it
+`make check` — was dead from that commit on.  The `adcp_Linux-x86_64` in the
+tree was built **before** it.
+
+Fixed by giving the device header the same qualifiers.  It cannot change
+behaviour (the function only reads both arrays), and:
+
+```
+check: ok       a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f
+```
+
+The general lesson is in `docs/device-chain.md` already — "changing a
+definition is not changing its declaration" — with the corollary that a C++
+build cannot be the only witness for a C contract.
+
+### 5.2 The build script linked stale objects
+
+`scripts/acpp_build.sh` kept `<file>.aot_<label>.o` if the name existed.  A
+header change therefore kept every engine object, and a *failed*
+`sycl_score.cpp` compile still printed `产出 ... 字节` because the link found the
+previous object.  Both happened here: the first run of the cooperative hook was
+built against the energy object from before it.
+
+Rewritten (`scripts/sycl/acpp_build.sh`): the md5 of every source and header is
+the reuse key, the sycl object is always recompiled after `rm -f`, and a missing
+object aborts the build.  Same failure as the `*.h *.c` sync, same defence.
+
+### 5.3 A silent launch failure
+
+`cuobjdump -res-usage` on the first cooperative build: `REG:80`.  891 items x 80
+registers is 71,280 against 65,536, so the launch never happens and nothing
+says so — `best score 0`, and the PDB comes out with a different call count
+because the scores are garbage.  Sizes 64-512 were correct throughout, which is
+what made it look like a work-group-size question rather than a resource one.
+
+Moving the transform matrix from a private copy per work item into local memory
+written once by item 0 took the kernel to `REG:58`, made 891 and 1024 correct,
+and — measured separately — was worth nothing at all in time: 14.2-14.3 s
+either way.  It was a *correctness* fix (the fp64 redundancy was the theory, and
+it was wrong): one item computing the matrix in double is ~2 us, not the 1.9x
+the per-pair slope suggested.
+
+### 5.4 `ADCP_DEVICE` reaches into host code in the same file
+
+`sycl_score.cpp` is compiled with `ADCP_DEVICE`, where `peptide.h` makes
+`adcp_rand(c)` the device generator `adcp_rng_next(&(c)->rng)`.  The host-side
+entry point used it to draw the perturbations, with a NULL chain: SIGSEGV.  It
+has to call `rand()` directly — which is what `adcp_rand` means on the host,
+and therefore the same stream.
+
+### 5.5 Drawing before knowing whether the device path runs
+
+The first hook drew the perturbations and *then* asked whether the cooperative
+path was available, so the `ADCP_COOP=0` control run consumed draws the flat
+path would not have: 861,975 calls instead of 451,987, a different best energy,
+and a day of comparing two different trajectories.  `sycl_score_rotamers_coop_ready()`
+exists so the check comes first; the two guard sets must stay in step.
+
+## 6. What this means for the rest of the port
+
+* **One chain on the device is 0.72x a chain on the host.**  The measured
+  per-chain rate is 1042-1044 steps/s against the flat path's 1432-1441.
+* **The multi-chain case starts from that number, not from a projection.**
+  32-64 chains x 1042 = 33,000-67,000 steps/s, or 0.4x-0.8x of a 40-core node's
+  83,200 — the lower half of the range `docs/device-chain.md` estimated.  The
+  argument for the device is unchanged and is not about steps per second: it is
+  that a chain resident on the device stops holding a host core at 99.8%.
+* **The clash test is the thing to attack.**  It is 21.4% of the CPU profile,
+  and here it is 2.4 fp64 ops/cycle on an SM whose fp64 rate is 2 — the
+  single largest measured obstacle to any design that keeps a chain on one SM.
+  The v2 pruning skips 34.4% of its atom visits on the host; the cooperative
+  search scores every rotamer in full, as the flat kernel did.
+* `simulate` and `nestedsampling` stay on the host, as planned.
