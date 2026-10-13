@@ -594,3 +594,54 @@ This is the same failure as the `*.h *.c` sync that cost a day earlier in this
 port.  **A build or a measurement that succeeds against the wrong input is the
 recurring trap here**, and the defence is the same both times: state what you
 read, and compare it, before believing a number.
+
+### The warm start, tried and rejected
+
+With the counters working, the numbers were:
+
+```
+calls=40210  rotamers=3373209 (83.9/call)
+atoms_visited=27550143  atoms_scored=18061501  ->  65.6% scored
+```
+
+So the v2 bound is doing real work -- it skips **34.4%** of the atom-level
+scoring, which is the 1.23x measured earlier -- while the loop still walks the
+whole library every time, at 8.2 atoms per rotamer.
+
+That looked like an opening.  `bestScore` starts at 99999.0 and the bound prunes
+against it, so whichever rotamers come first are scored with no useful bound at
+all, and the loop walks the library in index order.  Trying `a->SCRot` first
+should make `bestScore` realistic immediately and tighten every later bound.
+
+**It is worth 1.8%, which is nothing.**
+
+```
+ref :  6857  6742  6801  steps/s
+warm:  6853  6931  6993  steps/s
+```
+
+**And it is not bit-identical.**  A 5,000-step run matched the reference exactly,
+atom for atom and energy for energy; the 50,000-step check did not.  Divergence
+between those two points is the signature of tie-breaking: `if (score <
+bestScore)` keeps the first of two equal scores, so reordering changes which
+rotamer wins when they tie, and the chain then walks a slightly different path.
+
+The reason the reordering buys nothing is that the bound is a **global** one.
+`suffix[]` is computed once before the loop from whole-map minima, so it does
+not depend on `bestScore` at all -- and any single rotamer scored gives a
+realistic `bestScore` for everything after it.  Which rotamer goes first barely
+matters.  The opening was not there.
+
+### What is left in Track B
+
+The one candidate that survives is the one the profile pointed at: **about 80%
+of a `transopt` trial recomputes quantities a rigid translation cannot change**
+-- the clash test at 21.4% and the side-chain geometry -- while only the grid
+interpolation, at 18.6%, genuinely differs.  That is a much larger prize than
+anything tried here, it is a real change rather than a reordering, and it needs
+the ensemble method to validate because the rounding differs.
+
+It has not been attempted.  The two cheap things that could have been done
+instead are now both done and both negative: the GPU path is closed on
+measurement, and the rotamer ordering is worth 1.8%.  What remains is the one
+change big enough to be worth 30 to 40 pools per arm.
