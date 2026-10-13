@@ -150,7 +150,60 @@ void freemem_chain(Chain *chain);
 void freemem_chaint(Chaint *chaint);
 void mark_fixed_aa_from_file(Chain *chain, simulation_params *sim_params);
 void mark_constrained_aa_from_file(Chain *chain, simulation_params *sim_params);
-void copybetween(Chain *, Chain *);
+/* shared with the device; its diagnostics compile out there */
+static inline void copybetween(Chain *to, Chain *from)
+{
+	int i, j;
+	if (to->NAA != from->NAA) {
+		#ifndef ADCP_DEVICE
+		fprintf(stderr, "to->NAA=%d, from->NAA=%d\n", to->NAA, from->NAA);
+		#endif
+		#ifndef ADCP_DEVICE
+		stop("Error in copybetween in metropolis.c\n");
+		#endif
+	}
+	if (to->Nchains != from->Nchains) {
+		#ifndef ADCP_DEVICE
+		fprintf(stderr, "to->Nchains=%d, from->Nchains=%d\n", to->NAA, from->NAA);
+		#endif
+		#ifndef ADCP_DEVICE
+		stop("Error in copybetween in metropolis.c\n");
+		#endif
+	}
+	for (j = 0; j < to->NAA; j++) {
+		to->aa[j].id	  = from->aa[j].id;
+		to->aa[j].num	  = from->aa[j].num;
+		to->aa[j].chainid = from->aa[j].chainid;
+		to->aa[j].etc	  = from->aa[j].etc;
+		to->aa[j].chi1	  = from->aa[j].chi1;
+		to->aa[j].chi2	  = from->aa[j].chi2;
+		to->aa[j].SCRot	  = from->aa[j].SCRot;
+		for (i = 0; i < 3; i++) {
+			to->aa[j].h[i]	 = from->aa[j].h[i];
+			to->aa[j].n[i]	 = from->aa[j].n[i];
+			to->aa[j].ca[i]	 = from->aa[j].ca[i];
+			to->aa[j].c[i]	 = from->aa[j].c[i];
+			to->aa[j].o[i]	 = from->aa[j].o[i];
+			to->aa[j].cb[i]	 = from->aa[j].cb[i];
+			to->aa[j].g[i]	 = from->aa[j].g[i];
+			to->aa[j].g2[i]	 = from->aa[j].g2[i];
+			to->xaa[j][i][0] = from->xaa[j][i][0];
+			to->xaa[j][i][1] = from->xaa[j][i][1];
+			to->xaa[j][i][2] = from->xaa[j][i][2];
+		}
+	}
+	for (j = 0; j <= to->Nchains; j++) {
+		for (i = 0; i < 3; i++) {
+			to->xaa_prev[j][i][0] = from->xaa_prev[j][i][0];
+			to->xaa_prev[j][i][1] = from->xaa_prev[j][i][1];
+			to->xaa_prev[j][i][2] = from->xaa_prev[j][i][2];
+		}
+	}
+	for (i = 0; i < to->NAA * to->NAA; i++) {
+		to->erg[i] = from->erg[i];
+	}
+	to->ll = from->ll;
+}
 
 /* more geometry tests */
 int hdonor(AA *, AA *, model_params *mod_params);

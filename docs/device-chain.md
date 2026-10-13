@@ -322,3 +322,58 @@ an order that happened to work; a SYCL translation unit pulls headers in a
 different order and exposes every latent dependency at once.  Treat a
 `conflicting types` or `unknown type name` error during this work as a real
 finding about the headers rather than an obstacle to be worked around locally.
+
+## SYCL_EXTERNAL only exists on one of the two targets
+
+This was found early, used to decide the whole approach, and then not written
+down — so it is written down now, because it is the single fact that determines
+how the engine's code gets onto the device.
+
+AdaptiveCpp defines the macro only here, in `hipSYCL/sycl/sycl.hpp`:
+
+```c
+#if ACPP_LIBKERNEL_IS_DEVICE_PASS_SSCP && !defined(__ACPP_USE_ACCELERATED_CPU__)
+  #define SYCL_EXTERNAL [[clang::annotate("hipsycl_sscp_outlining")]]
+#endif
+// Support SYCL_EXTERNAL for library-only host backend
+// Support SYCL_EXTERNAL for nvc++
+// TODO: Need to investigate to what extent we can support SYCL_EXTERNAL
+//       for cuda and hip multipass targets.
+```
+
+The comment is upstream's own.  The consequence: a function compiled in one
+translation unit cannot be called from a kernel in another **when building for
+`cuda:sm_89`**, which is the target everything else here uses.  Verified both
+ways: with `--acpp-targets=generic` a two-file test links and the kernel calls
+across the boundary correctly (`ext_fn(3,4) = 26.0`), and with `cuda:sm_89` the
+same source fails with `unknown type name 'SYCL_EXTERNAL'`.
+
+### What that leaves
+
+| | A: move the code into headers | B: `SYCL_EXTERNAL` + generic |
+|---|---|---|
+| engine files | each function moves to a header as `static inline`, with its transitive closure | unchanged, plus the attribute |
+| build target | `cuda:sm_89` (AOT) | `generic` (SSCP, JIT at run time) |
+| speed | 1,240 steps/s measured | 953 steps/s measured, 1.3x slower |
+| **numerics** | **bit-identical to the native build** | **diverges from it** |
+| effort | grows with the closure | small |
+
+B is far less work and was tempting for that reason.  It is ruled out by the
+numbers row: on the CPU backend a generic build and an AOT build agree for
+5,000 steps and then diverge, while the AOT build is bit-identical to the native
+engine.  A docking tool whose answer depends on which compiler target it was
+built with cannot be used for the ensemble comparisons this project depends on,
+where the whole point is attributing a difference to the change under test.
+
+So: **A**, and the closure is why the work looks large.  The kernel needs
+`simulate`, and `simulate` needs `transopt`, `nestedsampling`, `metropolis`,
+`ADenergyNoClash`, `scoreSideChainNoClash`, `gridenergy`, `copybetween`,
+`build_peptide_from_sequence`, `casttriplet` — most of the engine.  That is not
+a reason to prefer B; it is the size of the job.
+
+### Done so far
+
+`gridenergy`, `getindex`, `clash_query`, `clash_scan`, `casttriplet` and
+`copybetween` are in headers.  `ADenergyNoClash` is next and is the awkward one:
+349 lines, and it reaches `gridmap_initialise`, which is setup code a device
+call should not be able to reach at all.

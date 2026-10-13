@@ -20,19 +20,6 @@
 #define sin_cos(si, co, x) asm("fsincos" : "=t"(co), "=u"(si) : "0"(x))
 #endif
 
-void casttriplet(triplet x, triplet x0)
-{
-	x[0][0] = x0[0][0];
-	x[0][1] = x0[0][1];
-	x[0][2] = x0[0][2];
-	x[1][0] = x0[1][0];
-	x[1][1] = x0[1][1];
-	x[1][2] = x0[1][2];
-	x[2][0] = x0[2][0];
-	x[2][1] = x0[2][1];
-	x[2][2] = x0[2][2];
-}
-
 /* t=trans(x) */
 void transset(matrix t, triplet x)
 {

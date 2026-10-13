@@ -16,7 +16,19 @@ typedef vec3 triplet[3];
 ** Triplet and matrix manipulations
 */
 
-void casttriplet(triplet, triplet);
+/* shared with the device: one definition, static inline */
+static inline void casttriplet(triplet x, triplet x0)
+{
+	x[0][0] = x0[0][0];
+	x[0][1] = x0[0][1];
+	x[0][2] = x0[0][2];
+	x[1][0] = x0[1][0];
+	x[1][1] = x0[1][1];
+	x[1][2] = x0[1][2];
+	x[2][0] = x0[2][0];
+	x[2][1] = x0[2][1];
+	x[2][2] = x0[2][2];
+}
 void transset(matrix, triplet);
 void matrixvector(vec3, matrix, vec3);
 void vectortriplet(vec3, vec3, triplet);
