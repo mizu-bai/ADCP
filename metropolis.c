@@ -441,7 +441,7 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
 			}
 		}
-		for (int j = 1; j < chain->NAA; j++) {
+		for (j = 1; j < chain->NAA; j++) {
 			if (chaint->aat[j].etc & G__) {
 				chaint->aat[j].g[i] += movement[i];
 			}
@@ -503,12 +503,12 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 
 		chain->Erg(0, 0) = 0.0;
 
-		for (int j = 1; j < chain->NAA; j++) {
+		for (j = 1; j < chain->NAA; j++) {
 			chain->Erg(0, j) = ADEnergy_Chaint[j - 1];
 			chain->Erg(0, 0) += chain->Erg(0, j);
 		}
 
-		for (int i = 1; i <= chain->NAA - 1; i++) {
+		for (i = 1; i <= chain->NAA - 1; i++) {
 			chain->aa[i] = chaint->aat[i];
 		}
 		//copybetween(chain, chaint);
@@ -568,12 +568,15 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	double currADEnergy[chain->NAA - 1], ADEnergy_Chaint[chain->NAA - 1];
 	double extE	    = chain->Erg(0, 0); //This is the current best E and will be updated
 	int step	    = 0;
+	/* The mod == 1 branch here used to re-declare maxStep and
+	   maxNoImprovStep instead of assigning them, so its 30/5 never took
+	   effect and every call site ran with 10/3.  The two are left at 10/3
+	   deliberately: the six call sites that pass mod == 1 are the ones
+	   goodEnergyDiff gates, and honouring the 30 would triple the cost of
+	   transopt(), which is already 72% of the runtime.  Raising it is a
+	   behaviour change to be measured, not a typo to be corrected. */
 	int maxStep	    = 10;
 	int maxNoImprovStep = 3;
-	if (mod == 1) {
-		int maxStep	    = 30;
-		int maxNoImprovStep = 5;
-	}
 
 	for (step = 0; step < maxStep; step++) {
 		if (noImprovStep >= maxNoImprovStep)
@@ -583,7 +586,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 				movement[i] = 0.0;
 			if (step == 1)
 				movement[i] = 0.2 * rand() / RAND_MAX - 0.1;
-			for (int j = 1; j < chain->NAA; j++) {
+			for (j = 1; j < chain->NAA; j++) {
 				if (chaint->aat[j].etc & G__) {
 					chaint->aat[j].g[i] += movement[i];
 				}
@@ -622,7 +625,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 		} else {
 			//redo the change and make the step smaller
 			for (i = 0; i < 3; i++) {
-				for (int j = 1; j < chain->NAA; j++) {
+				for (j = 1; j < chain->NAA; j++) {
 					if (chaint->aat[j].etc & G__) {
 						chaint->aat[j].g[i] -= movement[i];
 					}
@@ -662,7 +665,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	//fprintf(stderr," transopt %g %g %g %g %g %d!!!\n", chain->Erg(0, 0), extE ,chaint->aat[1].c[0] - chain->aa[1].c[0], chaint->aat[1].c[1] - chain->aa[1].c[1], chaint->aat[1].c[2] - chain->aa[1].c[2], step);
 	chain->Erg(0, 0) = 0.0;
 
-	for (int j = 1; j < chain->NAA; j++) {
+	for (j = 1; j < chain->NAA; j++) {
 		chain->Erg(0, j) = ADEnergy_Chaint[j - 1];
 		chain->Erg(0, 0) += chain->Erg(0, j);
 	}
@@ -670,7 +673,7 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	//free(ADEnergy_Chaint);
 	//free(currADEnergy);
 
-	for (int i = 1; i <= chain->NAA - 1; i++) {
+	for (i = 1; i <= chain->NAA - 1; i++) {
 		chain->aa[i] = chaint->aat[i];
 	}
 	//copybetween(chain, chaint);

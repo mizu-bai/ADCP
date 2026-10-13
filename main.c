@@ -260,7 +260,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 			initTransMutate = 1; //default for seq input initialize with randomize translation
 
 		//initialize swapping pool, last element is with the best energy
-		for (int i = 0; i < swapLength + 1; i++) {
+		for (i = 0; i < swapLength + 1; i++) {
 			swapChains[i]		= (Chain *)malloc(sizeof(Chain));
 			swapChains[i]->aa	= NULL;
 			swapChains[i]->xaa	= NULL;
@@ -554,7 +554,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 			}
 		}
 		//clean up
-		for (int i = 0; i < swapLength + 1; i++) {
+		for (i = 0; i < swapLength + 1; i++) {
 			fprintf(sim_params->outfile, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength + 1, i);
 			tests(swapChains[i], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 			freemem_chain(swapChains[i]);
@@ -1075,13 +1075,14 @@ int main(int argc, char *argv[])
 #else
 				/* serial MC:  only last entry */
 				fprintf(stderr, "INFO: Attempting a serial MC simulation.\n");
-				unsigned int i;
+				/* ii, not i: the enclosing block already has an i */
+				unsigned int ii;
 
-				for (i = 1; pdbin(chain, &sim_params, sim_params.infile) != EOF; i++)
+				for (ii = 1; pdbin(chain, &sim_params, sim_params.infile) != EOF; ii++)
 					;
-				if (i > 2)
-					fprintf(stderr, "WARNING! First %d entries in the input PDB will be ignored, only using last one for the MC simulation.\n", i - 1);
-				if (i == 1) {
+				if (ii > 2)
+					fprintf(stderr, "WARNING! First %d entries in the input PDB will be ignored, only using last one for the MC simulation.\n", ii - 1);
+				if (ii == 1) {
 					stop("ERROR! EOF while reading in from input PDB file.");
 				}
 				readin = 1;

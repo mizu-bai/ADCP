@@ -432,7 +432,7 @@ int read_in_from_checkpoint(simulation_params *sim_params,
 		sim_params->sequence[0] = 'A';
 		int next		= 1;
 		int Nchains		= 1;
-		for (int i = 1; i < sim_params->NAA; i++) {
+		for (i = 1; i < sim_params->NAA; i++) {
 			if (i > 1 && temporary->aa[i].chainid != temporary->aa[i - 1].chainid) {
 				sim_params->sequence[next] = '_';
 				next++;

@@ -1459,7 +1459,7 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 		}
 	}
 
-	for (int i = 0; i < number_of_cys - 1; i++) {
+	for (i = 0; i < number_of_cys - 1; i++) {
 		if (cyslist[i] <= end && cyslist[i] >= start) {
 			a = chaint->aat + cyslist[i];
 		} else {
@@ -1469,7 +1469,7 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 		while (done == 0) {
 			int nearestj   = -1;
 			double nearest = (mod_params->Sbond_distance + mod_params->Sbond_cutoff) * (mod_params->Sbond_distance + mod_params->Sbond_cutoff);
-			for (int j = i + 1; j < number_of_cys; j++) {
+			for (j = i + 1; j < number_of_cys; j++) {
 				if (cysdist[i * number_of_cys + j] < nearest) {
 					nearest	 = cysdist[i * number_of_cys + j];
 					nearestj = j;
@@ -2394,7 +2394,7 @@ void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chain
 	//double *energiesbackward = malloc((end-start+1) * sizeof(double));
 	double energiesforward[end - start + 1];
 	double energiesbackward[end - start + 1];
-	for (int m = start; m <= end; m++) {
+	for (m = start; m <= end; m++) {
 		energiesforward[m - start]  = 99999.0;
 		energiesbackward[m - start] = 99999.0;
 		//fprintf(stderr, "bb Energy %g %g\n", energiesforward[m-start],energiesbackward[m-start]);

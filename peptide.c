@@ -1030,7 +1030,7 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
 
 	/* set existing atoms in aa.etc */
 	/* this will be needed for chaint as well */
-	for (int i = 1; i < chain->NAA; i++) {
+	for (i = 1; i < chain->NAA; i++) {
 		if (chain->aa[i].id == 'G') {
 			chain->aa[i].etc |= N__ | CA_ | C__ | O__ | H__;
 		} else if (sim_params->protein_model.use_gamma_atoms != NO_GAMMA) {

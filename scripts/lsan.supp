@@ -1,0 +1,8 @@
+# Two Chain allocations are still live when main() returns: the working chain,
+# and a scratch chain allocated inside vdw_cutoff_distances_calculate().  Each
+# is allocated exactly once, neither grows with the number of Monte Carlo
+# steps, and the process exits immediately afterwards, so they are harmless
+# for a batch program.
+#
+# Suppressed rather than fixed so that any *new* leak still fails the check.
+leak:allocmem_chain

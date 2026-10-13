@@ -52,7 +52,11 @@ OPT      = -O3
 # are identical either way.
 ARCH     = -mavx2
 
-CFLAGS   ?= -std=c99 $(OPT) $(ARCH)
+# -Wshadow=local catches a local shadowing another local, which is how
+# transopt()'s mod == 1 branch silently never applied its 30/5 limits.  The
+# global-shadowing variant is not enabled: peptide.h keeps single letter
+# globals (ca, h, n, c, o) that locals collide with by construction.
+CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local
 CXXFLAGS ?= -std=c++17 $(OPT) $(ARCH) -Wno-c++11-narrowing -ffp-model=precise -ffp-contract=off -nostdinc++
 SYCLFLAGS = -std=c++17 $(OPT) -w -ffp-model=precise -ffp-contract=off -fsycl
 
@@ -90,5 +94,38 @@ peptsycl : $(SYCL_OBJ) sycl_score.o
 sycl_score.o : sycl_score.cpp sycl_score.h
 	$(CXX) $(SYCLFLAGS) -DUSE_SYCL -c $< -o $@
 
+# --- regression check -------------------------------------------------
+#
+# The case directory holds the agfr affinity maps and transpoints, tens of
+# megabytes that do not belong in the repository.  Point ADCP_TESTDIR at a
+# prepared directory, or drop one in the default location.
+TESTDIR ?= $(HOME)/adcp-test/3NJG
+GOLDEN   = scripts/golden.sha256
+
+check : adcp_Linux-x86_64
+	@h=$$(ADCP_TESTDIR=$(TESTDIR) sh scripts/check.sh ./adcp_Linux-x86_64) || exit $$?; \
+	 g=$$(cut -d" " -f1 $(GOLDEN) 2>/dev/null); \
+	 if [ "$$h" = "$$g" ]; then echo "check: ok       $$h"; \
+	 else echo "check: MISMATCH"; echo "  expected $$g"; echo "  got      $$h"; \
+	      echo "  If the change is intended, run 'make rebaseline'."; exit 1; fi
+
+rebaseline : adcp_Linux-x86_64
+	@h=$$(ADCP_TESTDIR=$(TESTDIR) sh scripts/check.sh ./adcp_Linux-x86_64) || exit $$?; \
+	 printf '%s  %s\n' "$$h" "3NJG, seed 424242, 50000 steps, gcc -O3 -mavx2" > $(GOLDEN); \
+	 echo "rebaseline: $(GOLDEN) -> $$h"
+
+# AddressSanitizer + UndefinedBehaviorSanitizer.  Slow, and it changes the
+# floating point results, so it cannot be used with 'check' -- it is for
+# finding overflows and dangling reads.  The swapChains off-by-one and the
+# twelve %256[^,] overflows in params.c were both found this way.
+patsan : $(SERIAL_SRC)
+	$(CC) -std=c99 -O1 -g $(ARCH) -fsanitize=address,undefined \
+	    -fno-omit-frame-pointer $^ $(LDLIBS) -o adcp_asan
+
+asan : patsan
+	@ADCP_TESTDIR=$(TESTDIR) STEPS=5000 LSAN_OPTIONS=suppressions=scripts/lsan.supp \
+	    sh scripts/check.sh ./adcp_asan >/dev/null \
+	    && echo "asan: clean over 5000 steps (see scripts/lsan.supp)"
+
 clean :
-	$(RM) adcp_Linux-x86_64 adcp_cpp adcp_mpi adcp_sycl *.o
+	$(RM) adcp_Linux-x86_64 adcp_cpp adcp_mpi adcp_sycl adcp_asan *.o
