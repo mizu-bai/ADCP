@@ -645,3 +645,36 @@ It has not been attempted.  The two cheap things that could have been done
 instead are now both done and both negative: the GPU path is closed on
 measurement, and the rotamer ordering is worth 1.8%.  What remains is the one
 change big enough to be worth 30 to 40 pools per arm.
+
+### transopt's first iteration is not the free lunch it looks like
+
+At step 0 `movement` is set to 0.0 on all three axes, so the chain is not moved,
+`ADenergyNoClash` re-scores a chain that has not changed, and the rejection
+branch undoes a translation of zero.  It looks like one wasted scoring round out
+of the roughly 7.5 a `transopt` call makes, and one wasted slot of the
+three-step no-improvement budget.
+
+Removing it makes `make check` fail, and the reason is worth recording.
+
+`extE` is read from `chain->Erg(0, 0)` before the loop; `currExtE` is recomputed
+from `ADenergyNoClash`.  Those two do not agree to the last bit, so with the
+chain unmoved `currExtE < extE` can still be true, and step 0 then **accepts**:
+
+```c
+extE = currExtE;
+noImprovStep = 0;                                    /* reset, not incremented */
+movement[i] = 0.2 * adcp_rand(chain) / RAND_MAX - 0.1;   /* a new direction */
+```
+
+So step 0 is a re-evaluation that fires on rounding, and the version that
+skipped it while keeping three draws and incrementing the counter took a
+different path immediately.
+
+Two things follow.  It is not an optimisation available for free, and the search
+is partly driven by a discrepancy between two ways of computing the same energy
+-- `chain->Erg(0,0)` against a fresh summation -- which is worth knowing before
+touching anything near it.  If those two were made to agree, step 0 would become
+the free lunch it looks like, and `make check` would be the test of whether they
+do.
+
+Reverted.  `make check` passes with the same golden hash.
