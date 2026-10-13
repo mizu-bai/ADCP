@@ -740,3 +740,89 @@ being placed sensibly by the runtime, so there was nothing to recover.  One warp
 per group is not a general rule, it is what this particular kernel wanted.
 
 That closes the untuned-defaults line: one real win, one nil.
+
+## The per-call cost is almost entirely fixed, and what that decides
+
+An attempt to price device-side pruning produced a number that matters far more
+than the pruning did.
+
+The host's v2 pruning exits the atom loop partway through, skipping 34.4% of
+atom visits.  A flat kernel cannot do that, one work item seeing one atom of one
+rotamer, so the plan was to cap the atom index and measure what the skipping
+would be worth.  The first attempt tried to read the cap from a device-side
+static, which fails in ptxas; the cap has to be read on the host and captured by
+value.
+
+With that fixed, the result:
+
+| atoms per rotamer | steps/s | calls | kernel | us per call |
+|---|---:|---:|---:|---:|
+| 11 (all) | 1448 | 451,987 | 7.6 s | 17.0 |
+| 9 | 804 | 823,626 | 13.9 s | 16.9 |
+| 7 | 1194 | 546,731 | 9.3 s | 17.0 |
+| 5 | 365 | 1,892,293 | 30.1 s | 15.9 |
+
+**The measurement is invalid as a price for pruning**, because corrupting the
+score changes the workload: the chain stops converging, `transopt` keeps
+iterating, and the call count rises from 452k to 1.9M.  Total time is not
+comparable across those rows.
+
+**But the last column is comparable, and it is the important one.** Cutting the
+atoms per rotamer from eleven to seven removes 36% of the work and changes the
+per-call kernel time not at all; cutting to five removes 55% and buys 6%.
+Solving those two: a fixed cost of about 15 us per call and a work-dependent
+part of about 2 us.
+
+```
+452k calls x 15 us  =  6.8 s   of the 7.6 s kernel time   (88%)
+452k calls x 12.6 us =  5.7 s   of data movement          (all of it, per call)
+```
+
+**So 93% of what a call costs is overhead** -- launch, synchronisation,
+submission -- and 7% is the arithmetic and the map reads it exists to do.
+
+### What that kills
+
+**Device-side pruning is not worth building.**  It saves work, and work is 2 us
+of a 30 us call.  Skipping the host's 34.4% on the device would be worth well
+under 3%.  The chunked-cooperative and hierarchical-bound designs sketched
+earlier are all aimed at the wrong 7%.
+
+### What that revives
+
+**Moving the chain on device is the only thing that touches the 93%.**  It
+replaces 452k submissions with one, and the argument against it was built on
+per-chain step rates that are themselves dominated by those 452k submissions.
+
+The earlier arithmetic ran: one chain measures 1446 steps/s, 32 to 64 chains fit,
+therefore 0.39 to 0.78 of a 40-core node.  Every term of that is a measurement of
+the overhead, not of the work.
+
+Corrected, and bounded above by the memory system rather than by anything else:
+
+```
+one chain-step = 20 calls x 891 lanes x 24 reads = 427,680 reads
+measured scattered-read ceiling                 = 79 G reads/s
+therefore the GPU can sustain                   = 184,700 chain-steps/s
+a 40-core node                                  =  83,200 steps/s
+                                                =  2.2x a node
+```
+
+and bounded below by the concurrency that was actually measured, 32 to 64 chains
+at the per-chain rate this machine achieves once a call is not paying overhead:
+
+```
+32-64 chains x 1,000-3,000 steps/s  =  32,000 to 190,000 steps/s
+                                    =  0.4x to 2.3x a node
+```
+
+So the honest range is **roughly 1x to 2x a node**, not 0.4 to 0.8.  And that
+excludes the part the screenshot showed: **every GPU process holds a CPU core at
+99.8% while it busy-waits for its kernels.**  A node with 40 cores can therefore
+run 40 such processes and no more, and those cores are gone.  With the chain
+resident the host is idle, so the process count stops being limited by cores and
+the same node can run its CPU dockings as well.
+
+That is the axis that was missed: not steps per second per chain, but **cores
+consumed per chain**, which the same measurement measures and which the fix
+removes.
