@@ -213,3 +213,42 @@ produce identical output.
   unchanged.** It proves a great deal when it holds — no bias is possible — but
   it says nothing useful when a change alters rounding on purpose. For those,
   only the distribution tells you whether the result moved.
+
+## 8. The SYCL port: what was optimised and what is left
+
+Section 5 left the port at ~70 us of overhead per submission. Looking at the
+wrapper explains where it comes from: each `scoreSideChainNoClash` call issued
+**seven queue operations** — four input memcpys (coords, atypes, charges,
+setCoords), the kernel, and three output ones (tc, score, centre) — against a
+kernel whose execution is under a microsecond.
+
+Packing the arrays into one host staging buffer each way turns seven
+submissions into two. Arithmetic is untouched; only the number of submissions
+changes. On the RTX 4090:
+
+| build | steps/s | kernel per call | transfer per call | total per call |
+|---|---:|---:|---:|---:|
+| `cuda:sm_70` (original, PTX JIT on Ada) | 681 | 43.9 us | 25.5 us | 69.4 us |
+| `cuda:sm_89` (AOT for the actual arch) | 620 | 44.5 us | 25.4 us | 69.9 us |
+| `cuda:sm_89` + packed transfers | **753** | 45.1 us | **12.6 us** | **57.7 us** |
+
+Transfer halves exactly as intended; **1.21x** overall. Two things this rules out:
+
+* **Ahead-of-time compilation for the actual architecture does nothing.** The
+  per-call cost is identical whether the kernel is JIT-compiled from PTX or
+  built for `sm_89`, so the 44 us is not a JIT artefact.
+* **The transfer path is now nearly exhausted.** It went from 25.4 to 12.6 us
+  and is 22% of what remains.
+
+What dominates now is the 45 us of kernel launch plus synchronisation, and that
+does not scale with the amount of data or with the card. Since each MC step
+makes about twenty of these calls and each one must wait for its result before
+the next residue can be optimised, the port sits at roughly
+`20 x 58 us ~ 1.16 ms per step`, which is the 753 steps/s measured. The only
+levers left are structural: put a whole step on the device (one round trip
+instead of twenty), or carry several replicas per process and batch their
+submissions. Both are rewrites rather than micro-optimisations.
+
+For scale, after all of the above the port is **37x slower than one CPU core**
+of the i9-13900KF (753 against 28,200 steps/s), and multi-process aggregation
+does not change the per-submission cost. The cheap wins on this path are spent.
