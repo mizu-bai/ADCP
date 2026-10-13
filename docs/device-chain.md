@@ -722,3 +722,21 @@ Even taking all of them, the arithmetic does not change: the memory system feeds
 32 to 64 of these chains, which is 0.39 to 0.78 of a 40-core node.  The
 execution configuration was worth finding and is worth 1.17x, but it does not
 move that conclusion.
+
+### The reduction kernel's work-group size: no difference
+
+Tried, for the same reason the scoring kernel's was tried -- same untested
+default, same launch form.
+
+```
+baseline (runtime)   1442 steps/s   kernel 7.7 s
+local = 32           1442            7.6 s
+local = 64           1451            7.6 s
+```
+
+Nothing.  The difference between the two kernels is the size of the work: 891
+independent items pinned into one group cost 17%, while 81 items were already
+being placed sensibly by the runtime, so there was nothing to recover.  One warp
+per group is not a general rule, it is what this particular kernel wanted.
+
+That closes the untuned-defaults line: one real win, one nil.
