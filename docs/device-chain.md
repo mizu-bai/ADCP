@@ -678,3 +678,47 @@ the free lunch it looks like, and `make check` would be the test of whether they
 do.
 
 Reverted.  `make check` passes with the same golden hash.
+
+## Untuned defaults, and what is left on the GPU path
+
+The work-group size had never been set.  `parallel_for(range)` leaves it to the
+runtime, and the runtime's choice was **17% off**: 1234 steps/s against 1446 at
+one warp per group, the kernel falling from 10.0 s to 7.6 s.  The work items are
+independent, so nothing but the default stood in the way.
+
+That is worth generalising: **the execution configuration is part of the code,
+and leaving it to the runtime is a decision that has not been measured.**  Two
+more places in this file are in the same state.
+
+**The reduction kernel is still `parallel_for(range<1>(nbRot))`** -- 81 work
+items, launched the same way the scoring kernel was before the sweep.  It is
+much smaller than the scoring kernel so the prize is smaller, but it has not
+been tried and the same measurement applies.
+
+**The queue is `in_order`.**  Everything submitted waits for everything before
+it.  With 451,987 calls, each a transfer in, a kernel, and a transfer out, that
+is a lot of serialisation -- but it may be unavoidable, because the dependency
+is real: a call's scoring needs the chain state the previous call produced, so
+consecutive calls cannot overlap.  Worth checking rather than assuming, but the
+algorithm's shape argues against a win here.
+
+The measured split is `kernel 7.6 s, data movement 5.7 s` for 451,987 calls,
+which is 16.8 us and 12.6 us per call.  The transferred payload is about 21 KB
+per call, which at 25 GB/s takes under a microsecond, so **the 12.6 us is
+runtime submission cost, not bandwidth** -- the same conclusion the packing
+change reached when it cut seven submissions to two for a 1.21x.  There are two
+submissions left per call, so the remaining headroom there is small.
+
+### What that leaves, in order of size
+
+| | measured on the GPU | status |
+|---|---|---|
+| Grid layout as 2x2x2 blocks | 1.4-2.7x, and 64 concurrent chains instead of 32 | measured, not implemented |
+| Work-group size, one warp per group | **1.17x** | done |
+| Reduction kernel's work-group size | untried, small | open |
+| `in_order` queue | untried, and the dependency chain argues against it | open |
+
+Even taking all of them, the arithmetic does not change: the memory system feeds
+32 to 64 of these chains, which is 0.39 to 0.78 of a 40-core node.  The
+execution configuration was worth finding and is worth 1.17x, but it does not
+move that conclusion.
