@@ -17,6 +17,31 @@
 CC       = gcc
 CXX      = icpx
 MPICC    = mpicc
+# Compilers this tree has been built with, all producing identical output:
+#
+#   gcc  -std=c99   -O3 -mavx2 -ffp-contract=off
+#   g++  -std=c++17 -O3 -mavx2 -ffp-contract=off -nostdinc++
+#   icc  -std=c99   -O3 -mavx2 -fp-model precise
+#   icx  -std=c99   -O3 -mavx2 -ffp-model=precise -ffp-contract=off
+#   icpx -std=c++17 -O3 -mavx2 -ffp-model=precise -ffp-contract=off -nostdinc++
+#
+# -nostdinc++ is not optional for the C++ builds.  libstdc++'s <math.h> adds
+# float overloads, so sqrt(float) resolves to sqrtf where C promotes it to
+# sqrt(double); over a run that changes the last digits of every energy and
+# the trajectory drifts (1498 differing ATOM records over 200k steps with
+# g++).  Without it the C++ build is not the same program as the C build.
+#
+# icpc, the classic Intel C++ compiler, cannot build this: it predefines
+# _GNU_SOURCE, which switches on glibc's _Float32/_Float64 declarations in
+# <stdlib.h>, and its 2021 front end does not know those types.  Every file
+# but canonicalAA.c hits it.  icc is fine -- the C front end never takes
+# that path -- so there is no useful icc/icpc split either.
+#
+# icx and icpx run the hot loops about 8% faster than gcc and g++ (32.9G vs
+# 35.9G cycles over 100k steps) and produce identical output, so they are
+# worth using when available.  gcc stays the default because it is always
+# there.
+
 # -O3 is load bearing, not cosmetic: the structure-of-arrays clash scan in
 # energy.c only vectorises at -O3.  Compiled at -O2 it is measurably *slower*
 # than the scalar loop it replaced (62.4G cycles vs 48.2G over 100k steps).

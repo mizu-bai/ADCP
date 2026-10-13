@@ -6,6 +6,14 @@
 ** Copyright (c) 2007 - 2013 Nikolas Burkoff, Csilla Varnai and David Wild
 */
 
+/* shm_open(), ftruncate() and nanosleep() are POSIX, and -std=c99 defines
+   __STRICT_ANSI__, which hides them.  gcc only warns; clang errors out.
+
+   Deliberately only _POSIX_C_SOURCE: _DEFAULT_SOURCE would also set
+   __USE_MISC, which turns on glibc's _Float32/_Float64 declarations, and
+   the classic icpc front end does not know those types. */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +36,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <time.h>
 #include <errno.h>
 #include <stdint.h>
 
@@ -567,7 +576,12 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	for (waited = 0; waited < GRIDMAP_SHM_WAIT_MS; waited += 10) {
 		if (__atomic_load_n(&h->ready, __ATOMIC_ACQUIRE) == GRIDMAP_SHM_READY)
 			break;
-		usleep(10000);
+		{
+			/* a named object: a compound literal is an rvalue in C++,
+			   and taking its address does not compile there */
+			struct timespec ts = {0, 10000000};
+			nanosleep(&ts, NULL);
+		}
 	}
 	if (__atomic_load_n(&h->ready, __ATOMIC_ACQUIRE) != GRIDMAP_SHM_READY ||
 	    h->magic != GRIDMAP_SHM_MAGIC || h->ntypes != ntypes ||
@@ -1906,7 +1920,7 @@ int checkClash(double x, double y, double z, double *setCoords, int ind)
 	return 0;
 }
 
-double scoreSideChainNoClash(int nbRot, int nbAtoms, double charges[nbAtoms], int atypes[nbAtoms], void *coords_, AA *a, double *setCoords, int ind, int numRand)
+double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
