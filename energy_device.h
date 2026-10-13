@@ -75,7 +75,7 @@ static int indMoved(int ind, int start, int end)
 /* forward: ADenergyNoClash calls these and they are defined further down */
 ADCP_DEV_INLINE int checkClash(double, double, double, double *, int);
 ADCP_DEV_INLINE float scoreSideChain(int, int, double *, int *, void *, AA *, int, struct _Chain *);
-ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, double *, int *, void *, AA *, double *, int, int, struct _Chain *);
+ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, const double *, const int *, void *, AA *, double *, int, int, struct _Chain *);
 
 ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chaint *chaint, model_params *mod_params, int mod)
 {
@@ -697,7 +697,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	return bestScore;
 }
 
-ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
+ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
