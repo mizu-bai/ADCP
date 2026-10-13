@@ -166,7 +166,11 @@ fprintf(stderr, "X %g Y %g Z %g \n", exactGridX, exactGridY, exactGridZ);
 			#ifndef ADCP_DEVICE
 fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
 #endif
-			return erg;
+#ifndef ADCP_DEVICE
+			stop("baddd");
+#else
+			return erg;	/* a device call cannot abort */
+#endif
 		}
 
 		#ifndef ADCP_DEVICE
