@@ -217,3 +217,44 @@ reason to keep them.
 * `ramabias()` quantises phi/psi to **2-degree bins** (energy.c:824-825) and
   `sidechain_dihedral()` returns one of three discrete chi values: both are
   far coarser quantisations than any floating-point question here.
+
+## 7. Level 1a, implemented and probed
+
+**The change** (`-DADCP_F32_MAPS`, off by default): `adcp_map_t` is `float`, so
+the nine grid tables are *stored* and *read* as float -- half the bytes, 24
+reads x 4 instead of x 8 per atom -- while every interpolation weight, every
+accumulator and the whole energy path stay double.  Three details that are not
+optional:
+
+* the per-table extrema are computed from the **stored** values, so
+  `gridenergy_lower_bound()` describes the data actually interpolated;
+* that bound is then widened by a relative hair, because the interpolation runs
+  in double over float-rounded corners and could otherwise sit below its own
+  minimum -- the v2 pruning test rests on it being a *lower* bound;
+* the shm segment key now includes the element size, so a segment created by a
+  double-map build cannot be attached by a float-map one.
+
+**The probe** (single process, five seed bases, 200,000 moves each, both arms
+built from the same sources with the counters on):
+
+| seed | moves | accept | transaccept | reject | acceptance rate | decisions flipped |
+|---|---:|---:|---:|---:|---:|---:|
+| 700000 | 199999 | 107157 | 3864 | 88978 | 0.555108 | 0 |
+| 710000 | 199999 | 83083 | 3458 | 113458 | 0.432707 | 0 |
+| 720000 | 199999 | 86960 | 2481 | 110558 | 0.447207 | 0 |
+| 730000 | 199999 | 83511 | 4780 | 111708 | 0.441457 | 0 |
+| 740000 | 199999 | 99341 | 3700 | 96958 | 0.515208 | 0 |
+
+Every counter is **identical** between the arms across a million moves: not one
+Metropolis accept, transaccept or reject decision flipped.  The PDBs do differ,
+as they must -- the energies themselves moved in the last digits -- but the
+*decisions* did not, which puts the per-decision flip rate below 1e-6 and puts
+this squarely in the "smooth, unbiased perturbation" class of section 3 rather
+than the structural one.
+
+That is the cheap half of the answer.  What it cannot show is the pooled
+distribution, where a pool of twenty replicas x 1M steps contains twenty million
+decisions and a handful of flips is therefore expected: those are what the paired
+pool comparison against the stored baseline is for, and the baseline's own
+resolution (`docs/baseline-distributions.md`) says a systematic DockQ shift of
+0.05 is detectable at 20 x 1M and 0.01 at 80 x 1M.

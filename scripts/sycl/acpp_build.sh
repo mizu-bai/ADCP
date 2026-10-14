@@ -24,9 +24,13 @@ cd "$SRC" || exit 1
 
 SERIAL="nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c probe.c \
         rotation.c vec3.c params.c error.c checkpoint_io.c vdw.c canonicalAA.c"
-COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing"
+# ADCP_EXTRA carries defines that select an experimental arm (-DADCP_F32_MAPS
+# and the like).  It is part of the fingerprint so that two arms of the same
+# sources cannot report the same build identity.
+EXTRA=${ADCP_EXTRA:-}
+COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing $EXTRA"
 
-FP=$(md5sum $SERIAL sycl_score.cpp *.h | md5sum | cut -d' ' -f1)
+FP=$(md5sum $SERIAL sycl_score.cpp *.h | md5sum | cut -d' ' -f1)$EXTRA
 STAMP="$D/source.md5"
 REUSE=0
 [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$FP" ] && [ -f "$D/adcp_$LABEL" ] && REUSE=1

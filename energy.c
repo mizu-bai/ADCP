@@ -489,7 +489,7 @@ static uint32_t gm_hash(const char *s)
 
 static double *gm_slot(int atype)
 {
-	return (double *)((char *)g_gm_base + sizeof(gridmap_shm_hdr)) +
+	return (adcp_map_t *)((char *)g_gm_base + sizeof(gridmap_shm_hdr)) +
 	       (size_t)atype * g_gm_permap;
 }
 
@@ -527,14 +527,14 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	memset(&st, 0, sizeof(st));
 	if (stat("rigidReceptor.C.map", &st) != 0)
 		memset(&st, 0, sizeof(st));
-	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu",
+	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu|%zu",
 		 cwd, NX, NY, NZ, g_map.centerX, g_map.centerY, g_map.centerZ,
 		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size,
-		 sizeof(gridmap_shm_hdr));
+		 sizeof(gridmap_shm_hdr), sizeof(adcp_map_t));
 	snprintf(g_gm_name, sizeof(g_gm_name), "/adcp_grid_%08x", gm_hash(key));
 
 	permap = (size_t)NX * NY * NZ;
-	total  = sizeof(gridmap_shm_hdr) + (size_t)ntypes * permap * sizeof(double);
+	total  = sizeof(gridmap_shm_hdr) + (size_t)ntypes * permap * sizeof(adcp_map_t);
 
 	fd = shm_open(g_gm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
 	if (fd >= 0) {
@@ -621,7 +621,7 @@ void gridmap_shm_publish(void)
 void gridmap_initialise(char *filename, int atype)
 {
 	FILE *gridmap_file = NULL;
-	double *curr_gridmap_values;
+	adcp_map_t *curr_gridmap_values;
 
 	if (g_gm_base && atype >= 0 && atype < g_gm_ntypes) {
 		curr_gridmap_values	   = gm_slot(atype);
@@ -637,7 +637,7 @@ void gridmap_initialise(char *filename, int atype)
 			return;
 		}
 	} else {
-		curr_gridmap_values = (double *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
+		curr_gridmap_values = (adcp_map_t *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(adcp_map_t));
 		g_map.gridmapvalues[atype] = curr_gridmap_values;
 	}
 
@@ -656,8 +656,12 @@ void gridmap_initialise(char *filename, int atype)
 			continue;
 		}
 		{
-			double v = lower_gridenergy(atof(line));
-			curr_gridmap_values[i - 6] = v;
+			adcp_map_t sv = (adcp_map_t)lower_gridenergy(atof(line));
+			double v      = (double)sv;	/* the stored value, not the file's */
+			curr_gridmap_values[i - 6] = sv;
+			/* the extrema describe what is stored, so that
+			   gridenergy_lower_bound() stays a bound for the data actually
+			   interpolated */
 			if (nseen == 0 || v < vmin)
 				vmin = v;
 			if (nseen == 0 || v > vmax)

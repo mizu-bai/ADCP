@@ -57,7 +57,15 @@ ADCP_DEV_INLINE double gridenergy_lower_bound(int atype, double charge)
 	double dterm = ab * g_map.mapMin[8];	/* d map is >= 0 */
 	double lo = g_map.mapMin[atype] + eterm + dterm;
 
-	return lo < 0.0 ? lo : 0.0;
+	lo = lo < 0.0 ? lo : 0.0;
+#ifdef ADCP_F32_MAPS
+	/* The tables are float now and the extrema are computed from the stored
+	   values, but the interpolation and this expression are double, so the
+	   result can sit a hair below the stored minimum.  Widen by a relative
+	   hair so the bound stays a bound. */
+	lo -= 1e-6 * (lo < 0.0 ? -lo : lo) + 1e-9;
+#endif
+	return lo;
 }
 
 /* --- the per-atom energy, the hot path ---------------------------- */
@@ -1204,10 +1212,10 @@ ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 	double exactGridZ  = (Z - gmp->centerZ) / gmp->spacing + gmp->gridHalfZ;
 	double perAtomtype = 0.0, deSolv = 0.0, eStatic = 0.0;
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
-	double *mapvalue = gmp->gridmapvalues[i];
+	adcp_map_t *mapvalue = gmp->gridmapvalues[i];
 	;
-	double *emapvalue = gmp->gridmapvalues[7];
-	double *dmapvalue = gmp->gridmapvalues[8];
+	adcp_map_t *emapvalue = gmp->gridmapvalues[7];
+	adcp_map_t *dmapvalue = gmp->gridmapvalues[8];
 	//fprintf(stderr, "type %i charge %g \n", i, charge);
 	/* elements are 0:C, 1:N, 2:O, 3:H, 4:S, 5:CA, 6:NA ,7:elec 8:desolv      */
 

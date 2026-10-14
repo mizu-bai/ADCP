@@ -518,6 +518,32 @@ static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl
 }
 
 /* Do a translational optimization in a Solis-Wets fashion. */
+#ifdef ADCP_STATS
+/* Counter observables for the precision comparison.  A narrowing shows up as a
+   change in the *rate* at which a decision fires long before it shows up in
+   DockQ, and these are cheap to keep.  Totals, not the 100000-move window the
+   amplitude controller uses.  Printed at exit by adcp_stats_print(). */
+long adcp_stat_moves	       = 0;
+long adcp_stat_accept	       = 0;
+long adcp_stat_transaccept     = 0;
+long adcp_stat_reject	       = 0;
+long adcp_stat_transopt_calls  = 0;
+long adcp_stat_transopt_steps  = 0;
+long adcp_stat_transopt_commit = 0;
+
+void adcp_stats_print(void)
+{
+	fprintf(stderr,
+		"ADCP stats: moves %ld  accept %ld  transaccept %ld  reject %ld  "
+		"accept_rate %.6f  transopt calls %ld  steps %ld  commits %ld\n",
+		adcp_stat_moves, adcp_stat_accept, adcp_stat_transaccept,
+		adcp_stat_reject,
+		adcp_stat_moves ? (double)(adcp_stat_accept + adcp_stat_transaccept) / (double)adcp_stat_moves : 0.0,
+		adcp_stat_transopt_calls, adcp_stat_transopt_steps,
+		adcp_stat_transopt_commit);
+}
+#endif
+
 int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod)
 {
 #ifdef NO_TRANSOPT
@@ -594,7 +620,13 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	}
 #endif
 
+#ifdef ADCP_STATS
+	adcp_stat_transopt_calls++;
+#endif
 	for (step = 0; step < maxStep; step++) {
+#ifdef ADCP_STATS
+		adcp_stat_transopt_steps++;
+#endif
 		if (noImprovStep >= maxNoImprovStep)
 			break;
 		for (i = 0; i < 3; i++) {
@@ -672,6 +704,9 @@ int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double
 	}
 	if (extE - chain->Erg(0, 0) > -0.00001)
 		return 0;
+#ifdef ADCP_STATS
+	adcp_stat_transopt_commit++;
+#endif
 	//casttriplet(chain->xaa_prev[chain->aa[1].chainid], chaint->xaat_prev[chain->aa[1].chainid]);
 	//
 	//for (int i = 0; i <= chain->NAA - 1; i++) {
@@ -1732,6 +1767,9 @@ int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double logLstar, double
 	//static int score = 0
 	static int transaccept = 0, reject = 0;
 	int moved = 0;
+#ifdef ADCP_STATS
+	adcp_stat_moves++;
+#endif
 	if (changeamp == -1) {
 		sim_params->accept_counter = 0;
 		sim_params->reject_counter = 0;
@@ -1745,6 +1783,9 @@ int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double logLstar, double
 
 	} else if (crankshaft(chain, chaint, biasmap, sim_params->amplitude, logLstar, currE, sim_params)) { /* accepted */
 		sim_params->accept_counter++;
+#ifdef ADCP_STATS
+		adcp_stat_accept++;
+#endif
 		moved = 1;
 		//fprintf(stderr, "crankshaft!\n");
 		/*if (changeamp && amplitude < 0.0 && ++score > 16 && amplitude > -M_PI) {
@@ -1756,6 +1797,9 @@ int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double logLstar, double
 	else if (sim_params->protein_model.external_potential_type == 5 && adcp_rand(chain) % 100 < 10 && transmove(chain, chaint, biasmap, sim_params->amplitude, logLstar, currE, sim_params)) { /* accepted */
 																							 //	//sim_params->accept_counter++;
 		transaccept++;
+#ifdef ADCP_STATS
+		adcp_stat_transaccept++;
+#endif
 		moved = 1;
 		//	//fprintf(stderr, "translation!\n");
 		//	/*if (changeamp && amplitude < 0.0 && ++score > 16 && amplitude > -M_PI) {
@@ -1764,6 +1808,9 @@ int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double logLstar, double
 		//	}*/
 	} else { /* rejected */
 		sim_params->reject_counter++;
+#ifdef ADCP_STATS
+		adcp_stat_reject++;
+#endif
 		/*if (changeamp && amplitude < 0.0 && --score < -32) {
 			score = 0;
 			amplitude *= 0.9;

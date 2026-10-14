@@ -1232,6 +1232,9 @@ int main(int argc, char *argv[])
 	free(g_map.glyprob);
 
 	//print out the timing
+#ifdef ADCP_STATS
+	adcp_stats_print();
+#endif
 	fprintf(stderr, "The program has successfully finished in %d seconds. :)  Bye-bye!\n", time(NULL) - startTime);
 	return EXIT_SUCCESS;
 }

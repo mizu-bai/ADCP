@@ -195,9 +195,9 @@ void sycl_maps_upload(double **maps, int NX, int NY, int NZ,
 	g_dev.grid.gridMaxY = NY - 1;
 	g_dev.grid.gridMaxZ = NZ - 1;
 	for (int t = 0; t < 9; t++) {
-		double *d = sycl::malloc_device<double>(n, q);
+		adcp_map_t *d = sycl::malloc_device<adcp_map_t>(n, q);
 		if (!d) { fprintf(stderr, "SYCL: cannot allocate grid map %d\n", t); exit(1); }
-		q.memcpy(d, maps[t], n * sizeof(double));
+		q.memcpy(d, maps[t], n * sizeof(adcp_map_t));
 		g_dev.grid.gridmapvalues[t] = d;
 	}
 	q.wait();
