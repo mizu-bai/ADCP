@@ -1,21 +1,23 @@
 # Handover
 
-State of the ADCP fork and everything needed to pick it up cold.  Written at the
-point where stages 1 and 2 of the device port are done and stage 3a's
-single-residue half was designed but not written; **stage 3a has since been
-written, measured and closed** -- read `docs/stage3a.md` first, section 6 below
-is superseded by it.
+State of the ADCP fork and everything needed to pick it up cold.  Updated at the
+point where the precision line is closed, the GPU path's ceilings are measured,
+and the resident-kernel project has finished its host-side phase (A0) -- read
+`docs/device-resident-loop.md` for that, and section 7 for the one-page brief a
+fresh session needs.
 
 ## 1. Where things are
 
 | | |
 |---|---|
 | repo | `wsl2:~/MetaNovas/ADCP-vibe`, branch `cpp-port` |
-| HEAD | `4d91319 Stage 3a: a cooperative residue search, verified bit-identical, 0.72x` |
+| HEAD | `dd88971 A1 step 1: the erg accessors are device-ready` |
 | tree | clean |
 | regression | `make check` passes, golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` |
 | main doc | `docs/device-chain.md`, 828 lines |
-| stage 3a | `docs/stage3a.md` -- the cooperative search, its measurements, and why the chain kernel was not built |
+| stage 3a | `docs/stage3a.md` -- the cooperative search; its conclusion was overtaken: the chain kernel **was** built, is now the device default, and is byte-identical |
+| resident kernel | `docs/device-resident-loop.md` -- why the MC loop has to move into one kernel, its four phases and the gate for each, A0 done, A1's dependency list |
+| precision | `docs/fp-decisions.md` section 8 -- level 1a and 1b measured and rejected, with the numbers |
 | also | `docs/throughput.md` (scheduling and throughput), `docs/mpi-parallel-tempering.md` |
 
 **The golden hash is the contract.** Every change to engine code must leave it
@@ -96,6 +98,32 @@ A 40-core node runs 40 such processes and no more, and those cores are gone.
 That axis was missed for a long time: the question is not only steps per second
 per chain but **cores consumed per chain**, and the on-device chain is what
 removes the second one.
+
+**Measured since, with MPS actually running** (2026-10-14; the recipe matters --
+MPS is not started by default on these nodes and its pipe directory must be on a
+local filesystem, `/tmp/nvidia-mps_${SLURM_JOB_ID}`, or it fails silently and
+every number afterwards is a timesliced one):
+
+| | |
+|---|---|
+| one process, quiet card | 3188 steps/s |
+| 32 processes on 32 cores, one 4090 | **37,672 steps/s**, aggregate |
+| a CPU node's pool work, the bar | 67,000 steps/s |
+| therefore | the GPU path is **0.56x a CPU node** |
+| per process VRAM | **404 MB** -- one context plus its own copy of the nine maps |
+| processes per card | ~48, and that is the VRAM ceiling, not the CPU count |
+| the ceiling's cause | the device dispatches ~55,000 tiny launches/s and the chain path needs 1.28 per step: 55,000/1.28 = 43,000 |
+| the flat path for comparison | 5,028 steps/s, 11 submissions per step |
+| **K replicas in one process** | **dead on this stack**: every K > 1 segfaults, AdaptiveCpp's runtime is not thread-safe, and serialising the lazy setup and the queue creation did not help (`afd25e3`).  The harness works on the native path (eight replicas, flat wall) and stays for what it taught |
+
+The consequence: the ceilings are charged **per process** (VRAM, one CPU core at
+99% busy-waiting, one MPS client) and **per launch** (dispatch).  Nothing that
+changes bytes, arithmetic or the grid shape of one chain moves either -- which is
+what four measured null results settled (float maps, float interpolation,
+`setCoords` in shared memory, and any grid-shape question about a single chain).
+The one lever left is to put the MC loop inside a kernel, where K chains are K
+work-groups of a single launch: one context, one MPS client, and the dispatch
+charged once per chain instead of once per energy call.
 
 ### Rejected, with numbers
 
@@ -202,79 +230,64 @@ times a default that had never been measured was treated as optimal.  One of the
 the tunables first; it takes hours where an algorithmic change takes weeks and an
 ensemble.
 
-## 6. What is next
+## 6. What is next: the MC loop inside one kernel
 
-**Stage 3a is done.  Read `docs/stage3a.md`, including section 7: the answer
-depends on the card.**  On the 4090 the cooperative path is 0.72x and the chain
-kernel is not worth building; on the Titan V it is **1.36x** (969 against 711
-steps/s, bit-identical output) and the chain kernel projects to 3.7-4.3x,
-because GV100 runs fp64 at 1/2 rate where AD102 runs it at 1/64 and the whole
-cooperative search is fp64 bound.  Build stage 3 for sm_70, not for sm_89.
+Everything in section 3's GPU part points the same way.  The ceilings are charged
+per process and per launch, so the fix is a single kernel that holds the sampling
+loop and never returns to the host: K chains become K work-groups of one launch,
+one context carries them all, and the dispatch is paid once per chain rather than
+once per energy call.  The design, the four phases and the gate each one has to
+pass are in `docs/device-resident-loop.md`; in short:
 
-One work group can
-hold `coordsSet` across residues, and the cooperative single-residue search is
-built, bit-identical, and 0.72x (1042 steps/s against 1432).  The chain kernel
-was not built: its device work is unchanged by collapsing the launches, and the
-projection is +11% to -3%, not 4x.  The measured reason is that one work group
-is one SM, and on one SM the clash test runs at the SM's fp64 rate (2.4 of 2
-ops/cycle measured) while the flat path spreads the same work over up to 28.
+| phase | what | gate |
+|---|---|---|
+| **A0** | the stepping loop becomes a function with an explicit interface | **done**: `adcp_mc_loop`, `efcd981`, golden hash unmoved |
+| **A1** | that function compiled for the device, whole chain in one kernel, RNG draws still from a host-filled buffer | byte-identical output against the host path |
+| **A2** | K chains as K work-groups of one launch | a K=4 run equals four single-chain runs |
+| **B** | the RNG on the device -- this changes the science | the ensemble licence: 30 pool pairs, the counters, the candidate distributions |
 
-Also note `6aaff00` below: the tree did not build with `make` from `1310425`
-until then, so any measurement claiming a `make check` after that commit was
-reading a binary built before it.
+Scope is smaller than it looks: only the **`Opt == 1`** branch of `simulate()` has
+to be supported, and every production invocation in this project passes `Opt=1`.
+The expected payoff is 150,000-234,000 steps/s, or 2.3x to 3.5x a CPU node,
+bounded by SM occupancy (one chain is 891 lanes, so K ~ 6 fills a 4090) and by
+the host, which still spends a core per process but no longer spends it waiting.
 
---- The text below is the pre-3a plan, kept for context. ---
+--- The pre-3a plan that used to sit here is in `docs/stage3a.md`.  Its premise
+("the chain kernel is not worth building") was overtaken: the kernel was built,
+is byte-identical, is now the device default, and lifted the 32-process
+aggregate from 5,028 to 37,672 steps/s.
 
-**Stage 3a: score every residue of the chain in one launch.**  Today the host
-calls `scoreSideChainNoClash` once per residue and each launches a kernel, so one
-`ADenergyNoClash` is six round trips and an MC step is about twenty.  Collapsing
-six launches into one is worth roughly 4x on the scoring path given the 15 us
-fixed cost against 2 us of work.
+## 7. A one-page brief for a fresh session
 
-The design:
+Read three things: this file, `docs/device-resident-loop.md`, and the last ten
+commits.  Nothing else in the history is needed -- that is the point of the
+commit messages.
 
-```c
-nd_range<1>(WI, WI)                       // one work group, 891 items
-[=](nd_item<1> it) {
-    for (i = 1; i < NAA; i++) {           // residues, sequential by necessity
-        // 1. build the frame matrix for residue i (all items, redundantly)
-        // 2. cooperative rotamer search: this group's items take the
-        //    (rotamer, atom) pairs, grid-stride, then reduce to the best
-        // 3. barrier
-        // 4. item 0 accumulates the chosen rotamer into coordsSet
-        // 5. barrier
-    }
-}
-```
+**State.**  HEAD `dd88971`, tree clean, `make check` green with
+`a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f`.  All three
+hosts agree (`./adcp_sync.sh full` verifies it and refuses while Slurm has jobs
+in the queue).
 
-Why this shape and not the existing flat kernel: residue *j* is optimised against
-the rotamers already chosen for 1..j-1, so the residues cannot be independent
-launches; and `coordsSet` is shared accumulating state, which needs a barrier,
-which needs the whole search inside one group.  That pins the group at 891, which
-was measured to be 17% slower than 32 for the flat case — **the chain shape costs
-that, and it is inherent rather than avoidable.**
+**Next action.**  A1: move the move machinery out of `metropolis.c`
+(`move`, `transmutate`, `transopt`, `rotate_cyclic`, and through them `allowed`
+and the `energy1`/`energy2` graph) into a header that both the host and the
+device translation unit include, and mark each `ADCP_DEV_INLINE`.  One function
+at a time, `make check` after each.  The pattern is proven: `totenergy`,
+`extenergy` and `locenergy` moved that way in `dd88971` with the hash unmoved.
 
-**Start with one residue.**  A cooperative search for a single residue, checked
-bit-for-bit against the existing flat kernel, before the residue loop is added.
-If that does not match, nothing above it will.
+The other two items on A1's list are the host-only diagnostics (`pdbprint`,
+`sprintf`, `fopen`, `fclose`, `tests` -- the `ADCP_LOG`/`ADCP_PROBE` treatment
+A0 used) and the RNG, whose draws must keep arriving from a host-filled buffer in
+the order the host takes them, or byte-identity is impossible and the gate
+disappears.
 
-**Stage 3b and 3c**: `transopt`, `allowed`, `transmutate` (moderate closure), then
-`transmove` (large — crankshaft, dihedrals, rotation matrices).  **`simulate` and
-`nestedsampling` stay on the host**: they do file I/O, MPI and checkpointing,
-which cannot move, and the split is the natural one anyway — device for the inner
-loop, host for the orchestration and the file contract.
-
-**The one Track B candidate left** is worth more than any of the above in
-principle.  `transopt` is a rigid-body translation search: each trial shifts the
-whole chain and re-scores every residue.  Under a rigid translation the clash
-test (21.4% of runtime) and the side-chain geometry cannot change; only the grid
-interpolation (18.6%) does.  **Up to 80% of a trial is recomputation of
-translation-invariant quantities.**  It is Track B because recomputing from
-translated coordinates rounds differently, so it needs the ensemble method.
-
-One related finding, which is a real inconsistency rather than an optimisation:
-`chain->Erg(0,0)` and the freshly summed `currExtE` **do not agree to the last
-bit**, so `transopt`'s zero-move first iteration can "accept" on rounding,
-resetting `noImprovStep` and drawing a new movement direction.  If those two were
-made to agree, that iteration would become the free lunch it appears to be
-(roughly 13%) and `make check` would be the test of whether they do.
+**Disciplines, all paid for.**  Read the file, never recall it -- every one of the
+five bugs in the A0 session was a remembered value rather than a checked one, and
+the constants' values had to come from the committed text, not from a line number
+in a file that had been edited.  Assert every anchor and every replacement count;
+assertions turned all five into failures instead of silent damage.  Commit each
+gated increment *before* touching the file again: `git checkout -- main.c` once
+discarded a gated state move along with the change being reverted.  And run every
+GPU job with `ADCP_SYCL_DEVICE=gpu` and a device assertion: the engine defaults
+to the CPU, and a whole afternoon of "GPU" numbers were CPU numbers before that
+was noticed (`docs/throughput.md` 2.4).
