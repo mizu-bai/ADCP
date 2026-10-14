@@ -185,3 +185,33 @@ The extraction was reverted rather than half-finished: the tree stays green, and
 the road map above is the next session's starting point.  The order it has to
 happen in is state first (swapInd, lastTargetEnergy, external_k into the replica,
 each behind the hash), then the text move, then the device compilation.
+
+State moved; the extraction itself still has a delta
+----------------------------------------------------
+
+The four state variables the extraction needed are in the replica now
+(targetBestTemp, lastTargetEnergy, swapInd, external_k -- the last one via an
+addition to replica.h), each behind the hash, and the collision that nearly went
+unnoticed is worth remembering: renaming the local external_k also hit
+sim_params->protein_model.external_k, sixteen uses of a model parameter that
+happens to share the name.  The compiler caught it in one pass.
+
+With that state in place the extraction compiles, and everything the compiler
+then names is a constant, not state: swapLength, goodEnergyDiff, annealSteps,
+annealFactor, heatFactor, swapAneal, swapGoodProb, swapBadProb, swapTransMutate,
+swapFlipChain.  Each is declared exactly once, in the branch's prologue, and
+re-declaring them with those values in the extracted function is enough to make
+it build.
+
+It builds but the golden hash moves, so something in the move is not text for
+text.  Ruled out already: the constants (their values were copied from the same
+single declaration), i and temp (the epilogue assigns both before use), and the
+four state variables (each gated separately before the extraction).  What is
+left to bisect is the extraction itself -- most plausibly its boundaries, since
+three closing braces sit at the end of the branch (626 closes the stepping loop,
+627 and 628 close its enclosing block and the branch) and a move that starts or
+ends one brace off is still a compiling program with different behaviour.
+
+The extraction was reverted again rather than left in, so the tree stays green;
+the constants list and the ruled-out list above are the starting point for the
+bisect.

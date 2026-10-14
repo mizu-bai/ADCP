@@ -49,6 +49,7 @@ struct adcp_replica {
 	int			 moved;
 	int			 stopSignal;
 	int			 stuckcount;
+	double			 external_k;	/* the annealing temperature, mutated in the loop */
 	int			 noImprovHeatSteps;
 	int			 noImprovStopSteps;
 
