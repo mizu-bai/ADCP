@@ -17,7 +17,11 @@ L=$HOME/MetaNovas/poolcheck_$TAG.txt
 mkdir -p "$R"
 exec > "$L" 2>&1
 
-cp -f "$CUR" "$SUITE/bin/adcp_Linux-x86_64"
+# install atomically: several of these run at once, and a plain cp into a shared
+# suite path lets one job execute a half-written binary (seen today: two jobs
+# reported different md5 for the same installed engine)
+cp -f "$CUR" "$SUITE/bin/.adcp_installing.$$"
+mv -f "$SUITE/bin/.adcp_installing.$$" "$SUITE/bin/adcp_Linux-x86_64"
 FP=$("$SUITE/bin/adcp_Linux-x86_64" -t 2 x -r 1x1 2>&1 | grep -m1 'ADCP build')
 echo "[$TAG] $(hostname) nproc=$(nproc) engine=$(md5sum "$SUITE/bin/adcp_Linux-x86_64" | cut -c1-10)"
 echo "[$TAG] $FP"
