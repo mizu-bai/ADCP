@@ -37,7 +37,7 @@
    r1: position of atom1
    r2: position of atom2
    Rmin: minimum separation between the two atoms, typically sum of covalent radii */
-inline double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double p = Rmin;
 	double dis2, sqp;
@@ -62,7 +62,7 @@ inline double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, doubl
    depth: the energy at the minimum energy separation, that is the depth of the potential well
    vdw_rel_cutoff: the cutoff of the potential is (Rmin * vdw_rel_cutoff)
    energy_shift: the energy at the cutoff, to be subtracted to have continuous a function */
-inline double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double dis2, p6; // p12;
 	int clashing = 0;
@@ -116,15 +116,12 @@ double clash(AA *a, model_params *mod_params)
 	double depth   = 0;
 	double erg_tmp = 0.0;
 
-	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
-	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
-		vdw_fn = vdw_hard_cutoff;
-	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
-		vdw_fn = vdw_lj;
-	} else {
-		stop("Clash cannot be calculated without a valid vdW potential.");
-	}
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (energy_device.h), which branches directly -- device code
+	// cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+	#define vdw_fn(r1, r2, Rmin, depth, rc, es, ce) \
+	    vdw_dispatch(vdw_pot, (r1), (r2), (Rmin), (depth), (rc), (es), (ce))
 
 	//	/* CB_ -- O__*/
 	//	if (a->etc & CB_ && a->etc & O__ && mod_params->ro > 0.0 && mod_params->rcb > 0.0) {
@@ -211,15 +208,12 @@ double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 	double rg_a, rg2_a, rg_b, rg2_b;
 	rg_a = rg2_a = rg_b = rg2_b = 0.0;
 
-	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
-	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
-		vdw_fn = vdw_hard_cutoff;
-	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
-		vdw_fn = vdw_lj;
-	} else {
-		stop("Clash cannot be calculated without a valid vdW potential.");
-	}
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (energy_device.h), which branches directly -- device code
+	// cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+	#define vdw_fn(r1, r2, Rmin, depth, rc, es, ce) \
+	    vdw_dispatch(vdw_pot, (r1), (r2), (Rmin), (depth), (rc), (es), (ce))
 
 	erg += HHvDW(a, b);
 
@@ -426,15 +420,12 @@ double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 	eps_g_a_sqrt = eps_g2_a_sqrt = eps_g_b_sqrt = eps_g2_b_sqrt = 0.0;
 	double depth						    = 0;
 
-	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
-	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
-		vdw_fn = vdw_hard_cutoff;
-	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
-		vdw_fn = vdw_lj;
-	} else {
-		stop("Clash cannot be calculated without a valid vdW potential.");
-	}
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (energy_device.h), which branches directly -- device code
+	// cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+	#define vdw_fn(r1, r2, Rmin, depth, rc, es, ce) \
+	    vdw_dispatch(vdw_pot, (r1), (r2), (Rmin), (depth), (rc), (es), (ce))
 
 	erg += HHvDW(a, b);
 
@@ -667,15 +658,12 @@ double exclude_hard(AA *a, AA *b, double d2, model_params *mod_params, int hbond
 	double vdw_erg			   = 0;
 	const double backbone_constants[3] = {mod_params->vdw_backbone_cutoff, mod_params->vdw_backbone_cutoff, mod_params->vdw_backbone_cutoff};
 
-	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
-	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
-		vdw_fn = vdw_hard_cutoff;
-	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
-		vdw_fn = vdw_lj;
-	} else {
-		stop("Clash cannot be calculated without a valid vdW potential.");
-	}
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (energy_device.h), which branches directly -- device code
+	// cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+	#define vdw_fn(r1, r2, Rmin, depth, rc, es, ce) \
+	    vdw_dispatch(vdw_pot, (r1), (r2), (Rmin), (depth), (rc), (es), (ce))
 
 	erg += HHvDW(a, b);
 
@@ -969,15 +957,12 @@ double exclude(AA *a, AA *b, double d2, model_params *mod_params)
 
 	erg += HHvDW(a, b);
 
-	//Assign function pointer to the vdW model
-	double (*vdw_fn)(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff) = NULL;
-	if (mod_params->vdw_potential == HARD_CUTOFF_VDW_POTENTIAL) {
-		vdw_fn = vdw_hard_cutoff;
-	} else if (mod_params->vdw_potential == LJ_VDW_POTENTIAL) {
-		vdw_fn = vdw_lj;
-	} else {
-		stop("Clash cannot be calculated without a valid vdW potential.");
-	}
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (energy_device.h), which branches directly -- device code
+	// cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+	#define vdw_fn(r1, r2, Rmin, depth, rc, es, ce) \
+	    vdw_dispatch(vdw_pot, (r1), (r2), (Rmin), (depth), (rc), (es), (ce))
 
 	/* Calculates the correct index for maxvdw_gamma_gamma 
      * note the other d2 > should be changed for maximum efficiency*/
