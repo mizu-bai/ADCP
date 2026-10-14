@@ -2309,6 +2309,24 @@ ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_pa
 	return Distb(i, j) * bb * dst2;
 }
 
+ADCP_DEV_INLINE void carbonate_f(AA *a, AA *b, triplet x)
+{
+	if (a->etc & CIS) {
+		fling(a->ca, b->ca, ca_[1], x[1]);
+		fling(a->ca, a->ca, ca_[2], x[2]);
+	} else
+		fling(a->ca, b->ca, caca, x[2]);
+}
+
+ADCP_DEV_INLINE void carbonate_b(AA *a, AA *b, triplet x)
+{
+	if (b->etc & CIS) {
+		fling(a->ca, b->ca, -ca_[1], x[1]);
+		fling(a->ca, a->ca, -ca_[2], x[2]);
+	} else
+		fling(a->ca, b->ca, -caca, x[2]);
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

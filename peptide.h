@@ -137,8 +137,12 @@ void chkssbond(AA *a, int count);
 void chkpeptide(AA *, int, model_params *mod_params);
 
 /* amino acid and peptide building and modification */
+#ifndef ADCP_DEVICE
 void carbonate_f(AA *, AA *, triplet);
+#endif
+#ifndef ADCP_DEVICE
 void carbonate_b(AA *, AA *, triplet);
+#endif
 void acidate(AA *, triplet, triplet, simulation_params *sim_params);
 void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params);
 void fixpeptide(AA *, int, model_params *mod_params);

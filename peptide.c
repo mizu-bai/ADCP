@@ -329,25 +329,11 @@ void chkpeptide(AA *a, int count, model_params *mod_params)
 
 /* Calculate the CA position of amino acid *a*, given amino acid *b* and
    the CA_a->CA_b vec3.  Amino acid *a* follows *b* in the sequence. */
-void carbonate_f(AA *a, AA *b, triplet x)
-{
-	if (a->etc & CIS) {
-		fling(a->ca, b->ca, ca_[1], x[1]);
-		fling(a->ca, a->ca, ca_[2], x[2]);
-	} else
-		fling(a->ca, b->ca, caca, x[2]);
-}
+/* carbonate_f: the body lives in energy_device.h now (A1's pattern). */
 
 /* Calculate the CA position of amino acid *a*, given amino acid *b* and
    the CA_a->CA_b vec3.  Amino acid *a* precedes *b* in the sequence. */
-void carbonate_b(AA *a, AA *b, triplet x)
-{
-	if (b->etc & CIS) {
-		fling(a->ca, b->ca, -ca_[1], x[1]);
-		fling(a->ca, a->ca, -ca_[2], x[2]);
-	} else
-		fling(a->ca, b->ca, -caca, x[2]);
-}
+/* carbonate_b: the body lives in energy_device.h now (A1's pattern). */
 
 /* Calculate the position of the CB atom, given the CA->N and CA->C vectors.
    The position of the CB atom depends on the tau = <(N-CA-C) angle.
