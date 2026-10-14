@@ -457,6 +457,15 @@ typedef struct {
 	int32_t	 NX, NY, NZ;
 	double	 centerX, centerY, centerZ;
 	double	 spacing;
+	/* The creator computes these while parsing and an attaching process has
+	   no other way to get them: it returns from gridmap_initialise() before
+	   the parse.  Without them gridenergy_lower_bound() sees zeros, returns 0
+	   instead of a negative bound, and the v2 pruning test degenerates to
+	   "prune as soon as the partial score exceeds the incumbent" -- which
+	   prunes rotamers that would have won.  Measured: attaching changed the
+	   result in every replica but the creator. */
+	double	 mapMin[9];
+	double	 mapMax[9];
 	int32_t	 refcount;
 	int32_t	 _pad;
 } gridmap_shm_hdr;
@@ -518,9 +527,10 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	memset(&st, 0, sizeof(st));
 	if (stat("rigidReceptor.C.map", &st) != 0)
 		memset(&st, 0, sizeof(st));
-	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld",
+	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu",
 		 cwd, NX, NY, NZ, g_map.centerX, g_map.centerY, g_map.centerZ,
-		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size);
+		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size,
+		 sizeof(gridmap_shm_hdr));
 	snprintf(g_gm_name, sizeof(g_gm_name), "/adcp_grid_%08x", gm_hash(key));
 
 	permap = (size_t)NX * NY * NZ;
@@ -616,8 +626,16 @@ void gridmap_initialise(char *filename, int atype)
 	if (g_gm_base && atype >= 0 && atype < g_gm_ntypes) {
 		curr_gridmap_values	   = gm_slot(atype);
 		g_map.gridmapvalues[atype] = curr_gridmap_values;
-		if (!g_gm_creator)
-			return; /* already filled by the process that created it */
+		if (!g_gm_creator) {
+			/* already filled by the process that created it -- including
+			   mapMin/mapMax, which this process never computes because it
+			   skips the parse below */
+			if (atype < 9) {
+				g_map.mapMin[atype] = ((gridmap_shm_hdr *)g_gm_base)->mapMin[atype];
+				g_map.mapMax[atype] = ((gridmap_shm_hdr *)g_gm_base)->mapMax[atype];
+			}
+			return;
+		}
 	} else {
 		curr_gridmap_values = (double *)malloc(g_map.NX * g_map.NY * g_map.NZ * sizeof(double));
 		g_map.gridmapvalues[atype] = curr_gridmap_values;
@@ -651,6 +669,12 @@ void gridmap_initialise(char *filename, int atype)
 	if (atype >= 0 && atype < 9 && nseen > 0) {
 		g_map.mapMin[atype] = vmin;
 		g_map.mapMax[atype] = vmax;
+		if (g_gm_base && g_gm_creator && atype < g_gm_ntypes) {
+			/* before gridmap_shm_publish() sets ready, so an attacher that
+			   waited for ready sees them */
+			((gridmap_shm_hdr *)g_gm_base)->mapMin[atype] = vmin;
+			((gridmap_shm_hdr *)g_gm_base)->mapMax[atype] = vmax;
+		}
 	}
 	fclose(gridmap_file);
 }

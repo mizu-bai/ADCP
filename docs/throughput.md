@@ -102,6 +102,42 @@ itself and that the installed engine identifies itself.  `ADFRsuite_w015` and
 `ADFRsuite_w025` both point at themselves, so those two comparisons used the
 engines they claim (their binaries differ: 843293ef and f49432b6).
 
+### 2.2c The shared map segment, and the pruning bound it broke
+
+Twenty replicas of a pool each need the same 17.3 MB of grid maps, so the first
+process to call `gridmap_shm_init()` creates a POSIX shared segment, parses the
+files into it and publishes a `ready` flag; the other nineteen attach, wait for
+`ready`, and skip the parse.  One writer, nineteen readers, plus an atomic
+refcount that unlinks the segment when the last process exits (`atexit`).
+
+The trap is that any *derived* quantity must live in the shared header too.
+`g_map.mapMin/mapMax` are computed while parsing -- they are the per-map extrema
+that `gridenergy_lower_bound()` reads -- and the attaching path returned from
+`gridmap_initialise()` **before** that assignment, so nineteen of every twenty
+replicas ran with `mapMin = mapMax = 0`:
+
+* `gridenergy_lower_bound()` returned `min(0, 0+0+0) = 0` instead of a negative
+  bound, so `suffix[]` was 0 for every `j`;
+* the v2 pruning test `score + suffix[j+1] >= bestScore` therefore degenerated to
+  `score >= bestScore` at *every* atom instead of only at the last one;
+* and since the remaining atoms can still lower the score (grid energies are
+  negative), that prunes rotamers which would have won.
+
+Measured, one seed, 300,000 steps: the attaching process took **13 s against the
+creator's 63 s** and produced a different trajectory, while the *previous*
+build's attaching process matched its creator exactly.  In a pool this is
+invisible except as a fivefold speed-up and a different answer -- it is a
+performance claim's evil twin.  Single-process runs are always their own
+creator, which is why `make check`, every GPU measurement and every Advisor
+profile are unaffected.
+
+The fix keeps `mapMin/mapMax` in the header (the creator writes them before
+publishing `ready`, attachers read them after waiting for it) and adds
+`sizeof(gridmap_shm_hdr)` to the segment name, so a segment left behind by a
+killed run -- no `atexit`, no unlink -- cannot be attached by a binary that lays
+the header out differently.  `make check`'s golden hash is unchanged, because it
+runs one process.
+
 ### 2.2 The driver ignores the Slurm allocation
 
 `runADCP.py` detects cores itself (`Detected 64 cores, using 64 cores`) and does
