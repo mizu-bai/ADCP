@@ -215,3 +215,30 @@ ends one brace off is still a compiling program with different behaviour.
 The extraction was reverted again rather than left in, so the tree stays green;
 the constants list and the ruled-out list above are the starting point for the
 bisect.
+
+A1's dependency set, measured the same way A0's was
+---------------------------------------------------
+
+adcp_mc_loop calls sixteen distinct functions.  Sorted by what has to happen to
+each, that is the whole of A1:
+
+  already device-ready     copybetween (a static inline in peptide.h), and
+                           adcp_rand is per-chain already -- but for A1 the
+                           draws must come from a host-filled buffer in the
+                           order the host takes them, or the stream changes and
+                           byte-identity is impossible
+  small, make device       totenergy, extenergy, locenergy -- sums over
+                           chain->erg, a few lines each, so ADCP_DEV_INLINE
+  the move machinery       move, transmutate, transopt, rotate_cyclic, and
+                           through them allowed and the energy1/energy2 call
+                           graph.  This is the bulk, and it is the same kind of
+                           work A0 was: the functions they already call
+                           (ADenergyNoClash and the device-side scorer) have
+                           had device hooks since stage 3a
+  host-only diagnostics    pdbprint (writes a file), sprintf, fopen, fclose,
+                           tests -- neutralised with macros, as in A0
+
+So A1 is: annotate, macro, and move one file's worth of machinery into the device
+translation unit, with byte-identity against the host path as the gate.  The same
+shape as A0, which also looked large and turned out to be fifty print statements,
+nine probes and four variables.
