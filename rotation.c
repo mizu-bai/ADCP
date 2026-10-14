@@ -41,12 +41,7 @@ void matrixvector(vec3 x, matrix t, vec3 y)
 	x[2] = dotprod(t[2], y);
 }
 
-void vectortriplet(vec3 x, vec3 y, triplet t)
-{
-	x[0] = y[0] * t[0][0] + y[1] * t[1][0] + y[2] * t[2][0];
-	x[1] = y[0] * t[0][1] + y[1] * t[1][1] + y[2] * t[2][1];
-	x[2] = y[0] * t[0][2] + y[1] * t[1][2] + y[2] * t[2][2];
-}
+/* vectortriplet: the body lives in energy_device.h now (A1's pattern). */
 
 void rotation(triplet x, matrix t, triplet x0)
 {

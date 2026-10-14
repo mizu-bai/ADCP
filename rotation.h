@@ -31,7 +31,9 @@ static inline void casttriplet(triplet x, triplet x0)
 }
 void transset(matrix, triplet);
 void matrixvector(vec3, matrix, vec3);
+#ifndef ADCP_DEVICE
 void vectortriplet(vec3, vec3, triplet);
+#endif
 void rotation(triplet, matrix, triplet);
 void fixtriplet(triplet);
 void printout(triplet);
