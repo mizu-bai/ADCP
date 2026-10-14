@@ -350,6 +350,30 @@ ADCP_DEV_INLINE int hbond_acceptor(char id, int atom, sidechain_properties_ *sid
 	return 0;
 }
 
+/* The side chain's vdW radius, keyed through convert_to_index(): clash(),
+   exclude() and exclude_neighbor() all ask it.  Prototype guarded in aadict.h. */
+ADCP_DEV_INLINE double sidechain_vdw_radius(char id, int which_gamma, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		if (which_gamma == 1) {
+			return sidechain_properties[i].sidechain_vdw_radius1;
+		} else if (which_gamma == 2) {
+			return sidechain_properties[i].sidechain_vdw_radius2;
+		} else {
+#ifndef ADCP_DEVICE
+			fprintf(stderr, "Unknown value %d of which_gamma, must be 1 or 2.\n", which_gamma);
+#endif
+		}
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

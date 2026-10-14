@@ -373,23 +373,8 @@ double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid
    which_gamma:  1 or 2, referring to the two possible gamma atoms */
-double sidechain_vdw_radius(char id, int which_gamma, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-
-	if ((i = convert_to_index(id)) != -1) {
-		if (which_gamma == 1) {
-			return sidechain_properties[i].sidechain_vdw_radius1;
-		} else if (which_gamma == 2) {
-			return sidechain_properties[i].sidechain_vdw_radius2;
-		} else {
-			fprintf(stderr, "Unknown value %d of which_gamma, must be 1 or 2.\n", which_gamma);
-		}
-	}
-
-	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
-	return 0.0;
-}
+/* The side chain's vdW radius: the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Function to return the most common sidechain vdw depth for an amino acid
    that was stored in the sidechain_properties library.
