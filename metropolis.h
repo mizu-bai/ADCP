@@ -16,7 +16,10 @@ void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, do
 int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params);
 #endif
 
+#ifndef ADCP_DEVICE
 int rotate_cyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params);
+#endif
+
 #ifndef ADCP_DEVICE
 int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod);
 #endif
