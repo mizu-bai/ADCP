@@ -14,7 +14,10 @@ extern const double clash_energy_at_hard_cutoff;
 //double all_vdw(Biasmap *biasmap, Chain *chain, model_params *mod_params);
 
 /* energy functions */
+#ifndef ADCP_DEVICE
 double clash(AA *a, model_params *mod_params);
+#endif
+
 double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff);
 /* Device-shared: defined in energy_device.h, where it is static inline under
    ADCP_DEVICE.  vdw.c calls it through the vdw_fn macro, so without this

@@ -1517,6 +1517,80 @@ ADCP_DEV_INLINE double vdw_dispatch(int vdw_potential, vec3 r1, vec3 r2, double 
 	return vdw_lj(r1, r2, Rmin, depth, vdw_rel_cutoff, energy_shift, clash_energy_at_hard_cutoff);
 }
 
+/* The vdW clash term, shared with the device.  It reached its potential
+   through vdw_fn; the two live calls are direct now, which is what makes this
+   body movable. */
+ADCP_DEV_INLINE double clash(AA *a, model_params *mod_params)
+{
+	double erg = 0.0;
+	double rg;
+	double depth   = 0;
+	double erg_tmp = 0.0;
+
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (declared in vdw.h, defined in energy_device.h), which
+	// branches directly -- device code cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+
+	//	/* CB_ -- O__*/
+	//	if (a->etc & CB_ && a->etc & O__ && mod_params->ro > 0.0 && mod_params->rcb > 0.0) {
+	//		erg_tmp = vdw_fn(a->cb, a->o, mod_params->rcb + mod_params->ro,mod_params->vdw_depth_cb_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+	//		if (erg_tmp > 5.) fprintf(stderr,"Clash within residue %d CB_-O__.\n",a->num);
+	//		erg += erg_tmp;
+	//	}
+
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		if (a->etc & G__) {
+			if ((rg = sidechain_vdw_radius(a->id, 1, mod_params->sidechain_properties)) < 0.0) {
+#ifndef ADCP_DEVICE
+				fprintf(stderr, "Negative vdw radius for amino acid %c\n", a->id);
+#endif
+				//exit(EXIT_FAILURE);
+			} else {
+				/* G__ -- O__ */
+				if (a->etc & O__ && mod_params->ro > 0.0) {
+					depth	= sidechain_vdw_depth_sqrt(a->id, 1, mod_params->sidechain_properties) * mod_params->vdw_depth_o_sqrt;
+					erg_tmp = vdw_dispatch(vdw_pot, a->g, a->o, rg + mod_params->ro, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+					//			if (erg_tmp > 5.) fprintf(stderr,"Clash within residue %d G__-O__.\n",a->num);
+					erg += erg_tmp;
+				}
+				//		      /* G__ -- C__ */
+				//		      if (a->etc & C__ && mod_params->rc > 0.0) {
+				//			depth = sidechain_vdw_depth_sqrt(a->id,1,mod_params->sidechain_properties)*mod_params->vdw_depth_c_sqrt;
+				//			erg_tmp = vdw_fn(a->g, a->c, rg + mod_params->rc,depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift*depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+				//			if (erg_tmp > 5.) fprintf(stderr,"Clash within residue %d G__-C__.\n",a->num);
+				//			erg += erg_tmp;
+				//		      }
+			}
+		}
+		if (a->etc & G2_) { /* I, V, T */
+			if ((rg = sidechain_vdw_radius(a->id, 2, mod_params->sidechain_properties)) < 0.0) {
+#ifndef ADCP_DEVICE
+				fprintf(stderr, "Negative vdw radius for amino acid %c\n", a->id);
+#endif
+				//exit(EXIT_FAILURE);
+			} else {
+				/* G2_ -- O__ */
+				if (a->etc & O__ && mod_params->ro > 0.0) {
+					depth	= sidechain_vdw_depth_sqrt(a->id, 2, mod_params->sidechain_properties) * mod_params->vdw_depth_o_sqrt;
+					erg_tmp = vdw_dispatch(vdw_pot, a->g2, a->o, rg + mod_params->ro, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+					//			if (erg_tmp > 5.) fprintf(stderr,"Clash within residue %d G2_-O__.\n",a->num);
+					erg += erg_tmp;
+				}
+				//		      /* G2_ -- C__ */
+				//		      if (a->etc & C__ && mod_params->rc > 0.0) {
+				//			depth = sidechain_vdw_depth_sqrt(a->id,2,mod_params->sidechain_properties)*mod_params->vdw_depth_c_sqrt;
+				//			erg_tmp = vdw_fn(a->g2, a->c, rg + mod_params->rc,depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift*depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+				//			if (erg_tmp > 5.) fprintf(stderr,"Clash within residue %d G2_-C__.\n",a->num);
+				//			erg += erg_tmp;
+				//		      }
+			}
+		}
+	}
+
+	return erg;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
