@@ -374,6 +374,31 @@ ADCP_DEV_INLINE double sidechain_vdw_radius(char id, int which_gamma, sidechain_
 	return 0.0;
 }
 
+/* The square root of the side chain's vdW depth, keyed through
+   convert_to_index(): clash(), exclude() and exclude_neighbor() ask it.
+   Prototype guarded in aadict.h. */
+ADCP_DEV_INLINE double sidechain_vdw_depth_sqrt(char id, int which_gamma, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		if (which_gamma == 1) {
+			return sidechain_properties[i].sidechain_vdw_depth1_sqrt;
+		} else if (which_gamma == 2) {
+			return sidechain_properties[i].sidechain_vdw_depth2_sqrt;
+		} else {
+#ifndef ADCP_DEVICE
+			fprintf(stderr, "Unknown value %d of which_gamma, must be 1 or 2.\n", which_gamma);
+#endif
+		}
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

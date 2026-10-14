@@ -63,7 +63,9 @@ double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain
 double sidechain_vdw_radius(char id, int which_gamma, sidechain_properties_ *sidechain_properties);
 #endif
 double sidechain_vdw_depth(char id, int which_gamma, sidechain_properties_ *sidechain_properties);
+#ifndef ADCP_DEVICE
 double sidechain_vdw_depth_sqrt(char id, int which_gamma, sidechain_properties_ *sidechain_properties);
+#endif
 double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *sidechain_properties);
 unsigned int hydrophobic_atoms_list(char id, sidechain_properties_ *sidechain_properties);
 #ifndef ADCP_DEVICE
