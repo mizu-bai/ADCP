@@ -27,6 +27,20 @@
 #define ADCP_DEV_INLINE
 #endif
 
+/* The energy matrix is reached through Erg, which energy.c and metropolis.c
+   each define for themselves.  The invocation `chain->Erg(i, j)` expands to
+   `chain->erg[(i) * chain->NAA + (j)]`, so the body names the pointer
+   expression *and* a local called `chain`: it is only correct where the
+   receiver is named `chain`.  Nothing defines it for the device translation
+   unit -- sycl_score.cpp includes this header and defines no Erg of its own --
+   which is the second half of why A1 step 1 did not compile for sm_89.  The
+   guard leaves the .c files' own copies alone.  Ergt is deliberately absent:
+   energy.c and metropolis.c define it differently, (I) against (I - start),
+   and nothing in this header uses it yet. */
+#ifndef Erg
+#define Erg(I, J) erg[(I) * chain->NAA + (J)]
+#endif
+
 /* --- small helpers, shared with the device ------------------------- */
 
 /* The three erg accessors: pure reads of chain->Erg, needed by the stepping

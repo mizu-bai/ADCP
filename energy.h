@@ -16,9 +16,19 @@ extern const double hbond_cutoff;
 
 /* energy matrix and biasmap operations */
 void energy_matrix_calculate(Chain *, Biasmap *, model_params *mod_params);
+/* The three erg accessors are *defined* in energy_device.h, which
+   sycl_score.cpp includes with ADCP_DEVICE defined; there they are
+   `static inline`, and a static definition after a non-static declaration is
+   ill-formed -- clang refuses it outright, which is how A1 step 1 (dd88971)
+   broke the device translation unit while make check stayed green.  The
+   device translation unit gets its definitions from that header and calls
+   them from the same unit, so it does not need these declarations; every
+   host translation unit does. */
+#ifndef ADCP_DEVICE
 double totenergy(Chain *chain);
 double locenergy(Chain *chain);
 double extenergy(Chain *chain);
+#endif
 double firstlastenergy(Chain *chain);
 
 void energy_matrix_print(Chain *, Biasmap *, model_params *mod_params);
