@@ -313,16 +313,8 @@ double sqcosine(vec3 a, vec3 b)
 
 /* Cosine of the angle between two vectors.
 Total: 10 multiplications, 6 additions, 1 division, and 1 sqrt. */
-double cosine(vec3 a, vec3 b)
-{
-	double ab, a2, b2;
-
-	ab = dotprod(a, b);
-	a2 = square(a);
-	b2 = square(b);
-
-	return ab / sqrt(a2 * b2);
-}
+/* Cosine of the angle between two vectors: the body lives in energy_device.h
+   now (A1's pattern). */
 
 /* cosine of a-b-c angle */
 /* Cosine of the a-b-c angle: the body lives in energy_device.h now (A1's

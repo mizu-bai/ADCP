@@ -124,6 +124,21 @@ ADCP_DEV_INLINE double square(vec3 a)
 	return a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
 }
 
+/* Cosine of the angle between two vectors: sidechain_hbond() is written in
+   terms of it, and parts of this header below already call it -- so it goes
+   after square(), which it needs, and before those uses. */
+ADCP_DEV_INLINE double cosine(vec3 a, vec3 b)
+{
+	double ab, a2, b2;
+
+	ab = dotprod(a, b);
+	a2 = square(a);
+	b2 = square(b);
+
+	return ab / sqrt(a2 * b2);
+}
+
+
 /* Cross product: angle(), dihedral(), dihedral_1() and dihedral_rama() all start
    with it.  The header already had a float version of this arithmetic
    (vectorProduct, for the clash code); this is the double one the graph uses.
@@ -407,7 +422,9 @@ ADCP_DEV_INLINE double cosangle(vec3 a, vec3 b, vec3 c)
 	subtract(ba, a, b);
 	vec3 bc;
 	subtract(bc, c, b);
+#ifndef ADCP_DEVICE
 	return cosine(ba, bc);
+#endif
 }
 
 /* H-bond donor helper: hbond() asks it per pair.  Its declaration in peptide.h is
