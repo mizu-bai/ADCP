@@ -2355,6 +2355,32 @@ ADCP_DEV_INLINE double normalize(vec3 a)
 	return inva;
 }
 
+ADCP_DEV_INLINE double *branch(vec3 zz, vec3 can, vec3 cac, int levo)
+{
+	double p, q;
+	vec3 xy;
+
+	/* normalize bond vectors */
+	scale(can, ican, can);
+	scale(cac, icac, cac);
+
+	add(zz, can, cac);
+	crossprod(xy, can, cac);
+	q = dotprod(can, cac);
+
+	/* -CA- angles are flexible synchronous scissors */
+	p = -.54835422911833237471;
+	q = .56844147803928796138 - .75614562856111715263 * q;
+
+	/* levo-dextro isomerism alters one sign */
+	if (!levo)
+		q = -q;
+
+	lincomb(zz, p * cacb, zz, q * cacb, xy);
+
+	return zz;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

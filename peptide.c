@@ -338,31 +338,7 @@ void chkpeptide(AA *a, int count, model_params *mod_params)
 /* Calculate the position of the CB atom, given the CA->N and CA->C vectors.
    The position of the CB atom depends on the tau = <(N-CA-C) angle.
    TODO: needs checking these numbers. */
-static double *branch(vec3 zz, vec3 can, vec3 cac, int levo)
-{
-	double p, q;
-	vec3 xy;
-
-	/* normalize bond vectors */
-	scale(can, ican, can);
-	scale(cac, icac, cac);
-
-	add(zz, can, cac);
-	crossprod(xy, can, cac);
-	q = dotprod(can, cac);
-
-	/* -CA- angles are flexible synchronous scissors */
-	p = -.54835422911833237471;
-	q = .56844147803928796138 - .75614562856111715263 * q;
-
-	/* levo-dextro isomerism alters one sign */
-	if (!levo)
-		q = -q;
-
-	lincomb(zz, p * cacb, zz, q * cacb, xy);
-
-	return zz;
-}
+/* branch: the body lives in energy_device.h now (A1's pattern). */
 
 /* Calculate and set the gamma atom coordinates to the amino acid, given *chi*, that is
    the N-CA-C-G dihedral angle, and the side chain properties library.

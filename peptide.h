@@ -236,6 +236,12 @@ int contact(AA *, AA *, model_params *mod_params);
 double calculateRMSD(Chain *chain, Chain *chain2);
 #endif
 
+/* Device-shared: its body is in energy_device.h, where it is static inline
+   under ADCP_DEVICE, so that unit must not see the declaration. */
+#ifndef ADCP_DEVICE
+double *branch(vec3 zz, vec3 can, vec3 cac, int levo);
+#endif
+
 #endif
 int aligned(AA *, AA *);
 
