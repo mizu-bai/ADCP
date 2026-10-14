@@ -138,6 +138,17 @@ ADCP_DEV_INLINE double distance(vec3 a, vec3 b)
 }
 
 /* Leaf of distance(), moved after it. */
+ADCP_DEV_INLINE double *castvec(vec3 b, vec3 a)
+{
+	b[0] = a[0];
+	b[1] = a[1];
+	b[2] = a[2];
+
+	return b;
+}
+
+
+/* Leaf of distance(), moved after it. */
 ADCP_DEV_INLINE double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)
 {
 	apb[0] = aa * a[0] + bb * b[0];

@@ -51,7 +51,9 @@ typedef struct {
 ********** Trivial vec3 functions
 */
 
+#ifndef ADCP_DEVICE
 double *castvec(vec3, vec3);
+#endif
 #ifndef ADCP_DEVICE
 double *add(vec3, vec3, vec3);
 #endif

@@ -12,14 +12,7 @@
 ********** Trivial vec3 functions
 */
 
-double *castvec(vec3 b, vec3 a)
-{
-	b[0] = a[0];
-	b[1] = a[1];
-	b[2] = a[2];
-
-	return b;
-}
+/* castvec: the body lives in energy_device.h now (A1's pattern). */
 
 /* vec3 addition: the body lives in energy_device.h now (A1's pattern). */
 
