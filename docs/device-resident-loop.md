@@ -439,3 +439,41 @@ What A1 still owes the device (none of it is a move):
     yet.
 
 Beyond A1: simulate() and the swap pool stay in metropolis.c -- phase A2/A3.
+
+What the kernel wrapper needs (the piece after A1, measured 2026-10-15)
+---------------------------------------------------------------------
+
+A1 is done: every machine function, the energy graph and adcp_mc_loop are in
+energy_device.h, no live g_sim reference is left in it, and all three gates pass
+(make check's golden, devcheck, devgate).  What does not exist yet is anything
+that runs on a device.  These are the concrete things it needs, each found by
+looking rather than assuming:
+
+  * _Chain is pointer-heavy: AA *aa, triplet *xaa, triplet *xaa_prev, double *erg,
+    FLEX_data *flex_data.  It cannot be copied to a device as bytes; each array
+    needs its own USM allocation and a deep copy, and the kernel needs the device
+    addresses in its Chain.  Nothing in the tree does this yet.
+  * _Chain already has an "unsigned rng; /* device RNG stream; unused on the
+    host */" field, left by the earlier phase-B sketch.  It is not the buffer
+    cursor.
+  * ADCP_RAND() has five call sites, all inside moved bodies: two in bias(),
+    two in randvector(), one in sidechain_dihedral().  Its device branch reads
+    g_randbuf[g_randidx++] -- a single global cursor -- which a kernel cannot
+    use with more than one work-item.  The cursor has to become per-chain or
+    per-replica.  Those three functions do not all have a chain in scope (bias
+    takes a Biasmap, an AA pair and mod_params), so this is a small version of
+    the threading problem that step 82 avoided for g_sim.
+  * g_randbuf and g_randidx are defined (sycl_score.cpp, step 79) and compiled
+    (devgate passes), but nothing fills the buffer.  The fill is host code: draw
+    rand() into the buffer in the order the host engine would take it.  The size
+    is known -- 21.3 draws per step on average, so 85 KB per 1,000-step batch.
+  * the verification harness does not exist either.  A1's device gate is not a
+    file hash: the same case must agree on every counter and every ATOM record,
+    with energies to the last ULP (measured before A1: 7 of 2287 output lines
+    differed in extE's last digit).  Something has to run the kernel and diff
+    that against the host run.
+
+Order that avoids the trap this project has hit twice: settle the cursor and the
+memory plan first, then write the kernel.  A kernel that compiles and runs with
+a shared cursor, or with half-copied chains, does not fail loudly -- it drifts,
+and drift looks like a numerics problem.
