@@ -92,6 +92,48 @@ pool pairs against the stored baseline, the decision counters, and the
 candidate-pose distributions (docs/fp-decisions.md 8, scripts/analysis/
 candidate_distributions.py).
 
+The RNG buffer, concretely
+--------------------------
+
+Phase A1's "host-filled buffer, in exactly the order the host takes them" needs
+one number before it stops being a wish: how many draws one step costs.  The
+surface is 49 adcp_rand(chain) sites in the loop (main.c 21, metropolis.c 28),
+8 more in energy_device.h, and 7 raw rand() calls -- metropolis.c 5 and energy.c
+2, the last two being bias()'s alpha/beta elasticity coin, which is a graph term
+and so is reached on every energy2 evaluation.
+
+The mechanism, as it should be built:
+
+  * the stream is the host's, the one make check already pins: glibc rand() from
+    whatever -s seeds it with.  The host draws it, the device consumes it.
+  * the device side is one array and one cursor per chain: adcp_rand(c) becomes
+    a read of g_randbuf[c->randcursor++].  Nothing on the device may bypass it
+    -- a single unconverted rand() desynchronises every later draw, and the
+    failure looks like trajectory drift rather than like an error.
+  * the host does not have to know how many draws a step takes, and this is what
+    makes the design work: the kernel runs the same step function, so it takes
+    its draws at the same code points, in the same order, as the host would.
+    Filling the buffer means calling rand() N times without running the engine
+    -- the same values land on the same code points because the code that
+    consumes them is the same code.  The count has to be sufficient, not
+    predicted.
+  * so the contract is a refill protocol, not a precomputation: launch a batch of
+    S steps with B draws available; if the batch exhausts B, it yields with the
+    cursor written back, and the host refills and relaunches.  The cheapest A1
+    form sizes B so generously that exhaustion cannot happen, with the assertion
+    that proves it -- but that is a decision to make from the measured number.
+  * the number to measure is the maximum draws per step, with the mean and the
+    tail, because B = max x S and a draw is 4 bytes: at 1,000 draws a step and
+    S = 1,000 the buffer is 4 MB; at 100,000 it is 400 MB and the batch has to
+    shrink instead.  The instrument is a counter in the host build, printed at
+    exit -- no behaviour change, so it lands as an ordinary Track A step, and its
+    number is what decides the batch size.
+
+What this is not: phase B's per-chain xorshift, seeded from the same seed, which
+changes the stream and therefore every trajectory.  That is the version to reach
+for if the buffer's cost ever binds, and the version that needs the thirty-pool
+licence.
+
 Expected
 --------
 
