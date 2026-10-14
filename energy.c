@@ -1005,27 +1005,31 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 {
 	if (mod_params->Sbond_strength == 0)
 		return 0;
-	int *cyslist	  = NULL;
+	/* Fixed buffers instead of malloc/realloc: the counts are bounded by the
+	   chain length (one Cys residue contributes one entry), so MAX_SSBOND_RES
+	   is an upper bound, not an assumption about the target.  Required for the
+	   device build, where there is no allocator. */
+	int cyslist[MAX_SSBOND_RES];
 	int number_of_cys = 0;
 	double ans	  = 0;
 	int i, j;
 	AA *a, *b;
-	if (cyslist == NULL) {
+	if (1) {
 		for (i = 1; i < chain->NAA; i++) {
 			if (chain->aa[i].id == 'C') {
+				if (number_of_cys >= MAX_SSBOND_RES)
+					stop("more Cys residues than MAX_SSBOND_RES");
 				number_of_cys++;
-				cyslist			   = (int *)realloc(cyslist, number_of_cys * sizeof(int));
 				cyslist[number_of_cys - 1] = i;
 			}
 		}
 		if (number_of_cys < 2) {
-			free(cyslist);
 			mod_params->Sbond_strength = 0.0;
 			return 0.0;
 		}
 	}
 
-	vec3 *cyspos = (vec3 *)malloc(number_of_cys * sizeof(vec3));
+	vec3 cyspos[MAX_SSBOND_RES];
 	for (i = 0; i < number_of_cys; i++) {
 		if (cyslist[i] <= end && cyslist[i] >= start) {
 			a = chaint->aat + cyslist[i];
@@ -1037,7 +1041,7 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 		cyspos[i][2] = a->g[2];
 	}
 
-	double *cysdist = (double *)malloc(number_of_cys * number_of_cys * sizeof(double));
+	double cysdist[MAX_SSBOND_RES * MAX_SSBOND_RES];
 	for (i = 0; i < number_of_cys; i++) {
 		for (j = i + 1; j < number_of_cys; j++) {
 			double temp		       = distance(cyspos[i], cyspos[j]);
@@ -1087,9 +1091,6 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 		} //end while
 	}
 
-	free(cyspos);
-	free(cysdist);
-	free(cyslist);
 
 	return ans;
 

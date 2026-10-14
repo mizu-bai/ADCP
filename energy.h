@@ -12,6 +12,11 @@
 //extern const double vdw_cutoff2_gg;
 //extern const double vdw_cutoff2_gng;
 /* CA-CA distance cutoff for Hbond interactions */
+/* Upper bound on the residues sbond_energy() buffers for: one entry per Cys
+   residue, so the chain length bounds it.  Fixed buffers, not malloc -- the
+   device build has no allocator. */
+#define MAX_SSBOND_RES 32
+
 extern const double hbond_cutoff;
 
 /* energy matrix and biasmap operations */
