@@ -646,6 +646,48 @@ instead are now both done and both negative: the GPU path is closed on
 measurement, and the rotamer ordering is worth 1.8%.  What remains is the one
 change big enough to be worth 30 to 40 pools per arm.
 
+### The candidate, measured
+
+Three measurements, 2026-10-15, all on the native build and reproducible from the
+recipes in `scripts/analysis/`.
+
+**The prize, by two independent methods.**  `-DNO_TRANSOPT` against the normal
+build, 500,000 steps of the check case on node17: 29 s against 52 s, 17,241
+against 9,615 steps/s -- **transopt is 44% of runtime**, and removing it entirely
+is 1.79x.  Advisor's survey of the same run agrees: `[loop in transopt]` 23.4 s
+of 52.7 s, with `scoreSideChainNoClash`'s loops carrying 20.4 s of self time
+(39%).  The 72% in the NO_TRANSOPT comment is "at the paper's goodEnergyDiff";
+production is 5.0 (main.c:620), and that comment records why lowering it is not
+an option (3UPV top-1 DockQ 0.905 -> 0.230).
+
+Note also that the 21.4% and 18.6% above are shares **of a trial**, not of total
+runtime.  Read as shares of the total they would sum to 40%, consume the whole
+44% transopt has, and leave nothing for the side-chain geometry the 80% needs.
+
+So the first-order prize is 44% x 80% ~ **35% of runtime, about 1.5x**, on this
+case at production parameters.
+
+**The risk, measured on five real poses.**  The candidate is Track B because
+recomputing from translated coordinates rounds differently, and that is
+confirmed: 25 to 44% of pair d2 values change, by up to 8,388 ULP.  The size,
+though, is 1e-13 to 7e-12 relative -- seven orders below level 1a's ~1e-6 -- and
+the *discrete* part does not move: across five poses (the check case's and four
+pool seeds), 145,000 pairs inside +-0.5 of the CLASH_R2 cutoff and 45 million
+comparisons, over translations of 0.05 to 3.0 A, **zero clash decisions
+flipped**.  At this error the expected number of flips is ~1e-8, so that is
+structural rather than a small sample.  `scripts/analysis/trackb_rounding_probe.py`
+is the probe.
+
+What this does *not* cover: the other half of the hoist caches accumulated
+energies and rotamer transform matrices.  The mechanism and the magnitude are the
+same, but they were not measured bit for bit here; levels 1 to 3 of
+`docs/precision-protocol.md` are what would cover them.
+
+**What is still unknown.**  The 35% is an upper bound: a cache has a lookup cost,
+and the geometry is recomputed per trial for a reason.  The decisive number is a
+prototype's engine-reported seconds (`scripts/analysis/engine_seconds.sh`).  Only
+if that is worth having does the 30-pool licence follow.
+
 ### transopt's first iteration is not the free lunch it looks like
 
 At step 0 `movement` is set to 0.0 on all three axes, so the chain is not moved,
