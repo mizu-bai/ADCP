@@ -4302,3 +4302,119 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	return 1;
 }
 
+
+/* transmutate() rebuilds a sidechain from its chi angles, 107 lines; its two
+   fprintf diagnostics are compiled out under ADCP_DEVICE.  Placed at the end
+   of the header, like allowed(): every function it calls is defined above. */
+ADCP_DEV_INLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+{
+	for (int i = 1; i < sim_params->NAA; i++) {
+		if (chain->aa[i].etc & FIXED)
+			return;
+	}
+
+	if (sim_params->protein_model.external_potential_type != 5) {
+		return; /* was "return 0;" - a constraint violation in a void
+		             function; gcc only warns, clang/icx refuse to build */
+	}
+
+	//no transPts identified. g_map.transPtsCount == 1 means only the center of box is found.
+	if (g_map.transPtsCount == 1)
+		return;
+	double transvec[3];
+	//copy chain to chaint
+	for (int j = 1; j < chain->NAA; j++) {
+		chaint->aat[j].etc     = chain->aa[j].etc;
+		chaint->aat[j].num     = chain->aa[j].num;
+		chaint->aat[j].id      = chain->aa[j].id;
+		chaint->aat[j].chainid = chain->aa[j].chainid;
+		chaint->aat[j].SCRot   = chain->aa[j].SCRot;
+		for (int i = 0; i < 3; i++) {
+			chaint->aat[j].h[i]   = chain->aa[j].h[i];
+			chaint->aat[j].n[i]   = chain->aa[j].n[i];
+			chaint->aat[j].ca[i]  = chain->aa[j].ca[i];
+			chaint->aat[j].c[i]   = chain->aa[j].c[i];
+			chaint->aat[j].o[i]   = chain->aa[j].o[i];
+			chaint->aat[j].cb[i]  = chain->aa[j].cb[i];
+			chaint->aat[j].g[i]   = chain->aa[j].g[i];
+			chaint->aat[j].g2[i]  = chain->aa[j].g2[i];
+			chaint->xaat[j][i][0] = chain->xaa[j][i][0];
+			chaint->xaat[j][i][1] = chain->xaa[j][i][1];
+			chaint->xaat[j][i][2] = chain->xaa[j][i][2];
+		}
+		//chaint->aat[j] = chain->aa[j];
+	}
+
+	casttriplet(chaint->xaat[0], chain->xaa[0]);
+	for (int i = 1; i <= chain->NAA - 1; i++) {
+		casttriplet(chaint->xaat[i], chain->xaa[i]);
+	}
+	casttriplet(chaint->xaat_prev[chain->aa[1].chainid], chain->xaa_prev[chain->aa[1].chainid]);
+
+	//get a random transpoints
+	int transPtsID = adcp_rand(chain) % g_map.transPtsCount;
+
+	//get the transvec
+	int centerAAID = (chain->NAA + 1) / 2;
+	transvec[0]    = -chain->aa[centerAAID].c[0] + g_map.Xpts[transPtsID];
+	transvec[1]    = -chain->aa[centerAAID].c[1] + g_map.Ypts[transPtsID];
+	transvec[2]    = -chain->aa[centerAAID].c[2] + g_map.Zpts[transPtsID];
+
+	//apply the transvec to all atoms
+	double movement = 0;
+	//fprintf(stderr, "translational move %g %g %g %d \n", transvec[0][vecind], transvec[1][vecind], transvec[2][vecind],chain->NAA);
+	for (int i = 0; i < 3; i++) {
+		movement = transvec[i];
+		for (int j = 1; j < chain->NAA; j++) {
+			if (chaint->aat[j].etc & G__) {
+				chaint->aat[j].g[i] += movement;
+			}
+			if (chaint->aat[j].etc & G2_) {
+				chaint->aat[j].g2[i] += movement;
+			}
+
+			if (chaint->aat[j].id != 'P') {
+				chaint->aat[j].h[i] += movement;
+			}
+			chaint->aat[j].n[i] += movement;
+			chaint->aat[j].ca[i] += movement;
+			chaint->aat[j].c[i] += movement;
+			chaint->aat[j].o[i] += movement;
+			if (chaint->aat[j].id != 'G') {
+				chaint->aat[j].cb[i] += movement;
+			}
+		}
+	}
+
+	//score the external energy, the internal energy stays the same
+	double ADEnergy_Chaint[chain->NAA - 1];
+	//double* ADEnergy_Chaint;
+	ADenergyNoClash(ADEnergy_Chaint, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 0);
+
+	//default is to accept all transmutate move and commit the move
+	casttriplet(chain->xaa[0], chaint->xaat[0]);
+
+	for (int i = 1; i <= chain->NAA - 1; i++) {
+		casttriplet(chain->xaa[i], chaint->xaat[i]);
+	}
+
+	chain->Erg(0, 0) = 0.0;
+	//if (transExtEne < -30) fprintf(stderr, "committing moved !!\n");
+	for (int j = 1; j < chain->NAA; j++) {
+		chain->Erg(0, j) = ADEnergy_Chaint[j - 1];
+		chain->Erg(0, 0) += chain->Erg(0, j);
+	}
+
+	for (int i = 1; i <= chain->NAA - 1; i++) {
+		chain->aa[i] = chaint->aat[i];
+	}
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "transmutate!!! %g %g %g\n", chain->aa[centerAAID].c[0], chain->aa[centerAAID].c[1], chain->aa[centerAAID].c[2]);
+#endif
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "transmutate!!! %g %g %g\n", g_map.Xpts[transPtsID], g_map.Ypts[transPtsID], g_map.Zpts[transPtsID]);
+#endif
+	//copybetween(chain, chaint);
+	//free(ADEnergy_Chaint);
+}
+
