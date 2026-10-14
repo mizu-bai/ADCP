@@ -785,46 +785,8 @@ double proline(AA *a, AA *b)
    E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2
    The body lives in energy_device.h now (A1's pattern). */
 
-/*translate rama probability into energy*/
-double ramabias(AA *prevaa, AA *a, AA *nextaa)
-{
-	//return 0.0;
-	double phi = 0.0, psi = 0.0;
-	double energy = 0.0;
-	int segphi    = 0;
-	int segpsi    = 0;
-
-	phi = dihedral_rama(prevaa->c, a->n, a->ca, a->c, 1.46);
-	psi = dihedral_rama(a->n, a->ca, a->c, nextaa->n, 1.53);
-
-	//double anglephi = phi * M_180_PI;
-	//double anglepsi = psi * M_180_PI;
-	//int sig = (anglephi>0)? 1:-1;
-	//int segphi = 2 * int(anglephi/2)+sig;
-	//sig = (anglepsi>0)? 1:-1;
-	//int segpsi = 2 * int(anglepsi/2)+sig;
-
-	segphi = (int)((phi + M_PI) / (2 * M_PI_180));
-	segpsi = (int)((psi + M_PI) / (2 * M_PI_180));
-
-	int ind = segphi * 180 + segpsi;
-
-	switch (a->id) {
-	case 'A':
-		energy = g_map.alaprob[ind];
-		break;
-	case 'G':
-		energy = g_map.glyprob[ind];
-		break;
-	default:
-		energy = g_map.ramaprob[ind];
-		break;
-	}
-
-	//fprintf(stderr,"aaa num %d id %c ind %d energy %g segphi %d segpsi %d phi %g psi %g \n",a->num, a->id, ind, -energy, segphi, segpsi, anglephi, anglepsi);
-	//energy = energy < -3.91 ? energy + 3.91 : 0.0;
-	return -energy; // RT * 0.59219 = kcal/mol
-}
+/*translate rama probability into energy: the body lives in energy_device.h now
+   (A1's pattern). */
 
 /* Csilla: energy contribution of Go-type potential
    E = kappa * C_ij * r_ij^2   for |i-j|>1

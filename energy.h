@@ -134,7 +134,9 @@ float scoreSideChain(int nbRot, int nbAtoms, double *acharges, int *aTypes, void
 double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng);
 #endif
 
+#ifndef ADCP_DEVICE
 double ramabias(AA *, AA *, AA *);
+#endif
 
 int getindex(int x, int y, int z);
 

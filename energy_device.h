@@ -222,6 +222,50 @@ ADCP_DEV_INLINE double stress(AA *a, model_params *mod_params)
 	return erg;
 }
 
+/* The rama probability as an energy.  It reads g_map.alaprob/glyprob/ramaprob,
+   which energy.h already redirects to g_map_dev under ADCP_DEVICE, and the two
+   dihedrals come from dihedral_rama() (step 13) -- so the body moves as written.
+   Prototype stays in energy.h, guarded. */
+ADCP_DEV_INLINE double ramabias(AA *prevaa, AA *a, AA *nextaa)
+{
+	//return 0.0;
+	double phi = 0.0, psi = 0.0;
+	double energy = 0.0;
+	int segphi    = 0;
+	int segpsi    = 0;
+
+	phi = dihedral_rama(prevaa->c, a->n, a->ca, a->c, 1.46);
+	psi = dihedral_rama(a->n, a->ca, a->c, nextaa->n, 1.53);
+
+	//double anglephi = phi * M_180_PI;
+	//double anglepsi = psi * M_180_PI;
+	//int sig = (anglephi>0)? 1:-1;
+	//int segphi = 2 * int(anglephi/2)+sig;
+	//sig = (anglepsi>0)? 1:-1;
+	//int segpsi = 2 * int(anglepsi/2)+sig;
+
+	segphi = (int)((phi + M_PI) / (2 * M_PI_180));
+	segpsi = (int)((psi + M_PI) / (2 * M_PI_180));
+
+	int ind = segphi * 180 + segpsi;
+
+	switch (a->id) {
+	case 'A':
+		energy = g_map.alaprob[ind];
+		break;
+	case 'G':
+		energy = g_map.glyprob[ind];
+		break;
+	default:
+		energy = g_map.ramaprob[ind];
+		break;
+	}
+
+	//fprintf(stderr,"aaa num %d id %c ind %d energy %g segphi %d segpsi %d phi %g psi %g \n",a->num, a->id, ind, -energy, segphi, segpsi, anglephi, anglepsi);
+	//energy = energy < -3.91 ? energy + 3.91 : 0.0;
+	return -energy; // RT * 0.59219 = kcal/mol
+}
+
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
    leaf of that graph: its only call is distance(), defined just above, and it
    needs nothing the device cannot do.  The prototype stays in energy.h, guarded
