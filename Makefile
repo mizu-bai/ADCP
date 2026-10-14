@@ -83,8 +83,8 @@ LDLIBS    = -lm
 
 SERIAL_SRC = nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c \
              probe.c rotation.c vec3.c params.c error.c checkpoint_io.c \
-             vdw.c canonicalAA.c
-MPI_SRC    = $(SERIAL_SRC) random16.c
+             vdw.c canonicalAA.c random16.c
+MPI_SRC    = $(SERIAL_SRC)
 
 # (SERIAL_SRC has to exist before BUILD_FP is expanded, hence the order.)
 CFLAGS  += -DADCP_BUILD_FP='"$(BUILD_FP)"'

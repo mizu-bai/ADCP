@@ -8,6 +8,14 @@
 #ifdef USE_SYCL
 #include "sycl_score.h"
 #endif
+/* _POSIX_C_SOURCE before any include: -std=c99 sets __STRICT_ANSI__, which
+   hides pthread_* and the POSIX bits we now need outside the PARALLEL build. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <pthread.h>
+#include "random16.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -984,6 +992,97 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 	}
 }
 
+/* --- K replicas in one process ------------------------------------------
+   Opt-in through ADCP_REPLICAS, default 1.  With K == 1 main() runs exactly
+   the single simulate() call it always has, which is what keeps make check's
+   golden hash meaningful.  With K > 1 the extra replicas are deep copies of
+   the prepared chain: their own trial structure, their own parameters (the
+   output stream is a FILE*, so K threads sharing one would interleave two
+   PDBs) and their own seed.  Replica 0 is the caller's own chain. */
+struct adcp_replica_task {
+	Chain *chain;
+	Chaint *chaint;
+	Biasmap *biasmap;
+	simulation_params params;
+	unsigned int seed;
+};
+
+static void *adcp_replica_thread(void *arg)
+{
+	struct adcp_replica_task *t = (struct adcp_replica_task *)arg;
+
+	/* the generator is thread-local, so the seeding has to happen here and
+	   not in main() */
+	srand16(t->seed);
+	simulate(t->chain, t->chaint, t->biasmap, &t->params);
+	return NULL;
+}
+
+static void adcp_run_replicas(Chain *chain, Chaint *chaint, Biasmap *biasmap,
+			      simulation_params *sim_params, int nrep)
+{
+	pthread_t *th = (pthread_t *)calloc((size_t)nrep, sizeof(pthread_t));
+	struct adcp_replica_task *tk = (struct adcp_replica_task *)
+		calloc((size_t)nrep, sizeof(struct adcp_replica_task));
+	int k;
+
+	if (th == NULL || tk == NULL)
+		stop("adcp_run_replicas: out of memory");
+
+	for (k = 1; k < nrep; k++) {
+		char name[512];
+		const char *base = sim_params->outfile_name;
+		const char *dot;
+
+		tk[k].chain = (Chain *)calloc(1, sizeof(Chain));
+		if (tk[k].chain == NULL)
+			stop("adcp_run_replicas: out of memory (chain)");
+		allocmem_chain(tk[k].chain, chain->NAA, chain->Nchains);
+		copybetween(tk[k].chain, chain);
+
+		tk[k].chaint = (Chaint *)calloc(1, sizeof(Chaint));
+		if (tk[k].chaint == NULL)
+			stop("adcp_run_replicas: out of memory (chaint)");
+		tk[k].chaint->aat  = (AA *)malloc((size_t)chain->NAA * sizeof(AA));
+		tk[k].chaint->xaat = (triplet *)malloc((size_t)chain->NAA * sizeof(triplet));
+		if (tk[k].chaint->aat == NULL || tk[k].chaint->xaat == NULL)
+			stop("adcp_run_replicas: out of memory (chaint arrays)");
+		memcpy(tk[k].chaint->aat, chaint->aat, (size_t)chain->NAA * sizeof(AA));
+		memcpy(tk[k].chaint->xaat, chaint->xaat, (size_t)chain->NAA * sizeof(triplet));
+
+		tk[k].biasmap = biasmap;	/* read-only during sampling */
+		tk[k].params  = *sim_params;	/* the struct, so the FILE* can differ */
+
+		if (base != NULL) {
+			dot = strrchr(base, '.');
+			if (dot != NULL)
+				snprintf(name, sizeof(name), "%.*s_r%d%s",
+					 (int)(dot - base), base, k, dot);
+			else
+				snprintf(name, sizeof(name), "%s_r%d", base, k);
+		} else {
+			snprintf(name, sizeof(name), "replica_r%d.pdb", k);
+		}
+		/* no strdup: -std=c99 hides it behind __STRICT_ANSI__ */
+		tk[k].params.outfile_name = (char *)malloc(strlen(name) + 1);
+		if (tk[k].params.outfile_name == NULL)
+			stop("adcp_run_replicas: out of memory (name)");
+		strcpy(tk[k].params.outfile_name, name);
+		tk[k].params.outfile = fopen(name, "w");
+		if (tk[k].params.outfile == NULL)
+			stop("adcp_run_replicas: cannot open the replica's output file");
+		tk[k].seed = sim_params->seed + (unsigned int)k;
+
+		if (pthread_create(&th[k], NULL, adcp_replica_thread, &tk[k]) != 0)
+			stop("adcp_run_replicas: pthread_create failed");
+	}
+
+	simulate(chain, chaint, biasmap, sim_params);	/* replica 0 */
+
+	for (k = 1; k < nrep; k++)
+		pthread_join(th[k], NULL);
+}
+
 int main(int argc, char *argv[])
 {
 	//set a timer
@@ -1196,7 +1295,15 @@ int main(int argc, char *argv[])
 		}
 
 		/* MC */
-		simulate(chain, chaint, biasmap, &sim_params);
+		{
+			const char *e = getenv("ADCP_REPLICAS");
+			int nrep = (e != NULL && atoi(e) > 0) ? atoi(e) : 1;
+
+			if (nrep <= 1)
+				simulate(chain, chaint, biasmap, &sim_params);
+			else
+				adcp_run_replicas(chain, chaint, biasmap, &sim_params, nrep);
+		}
 		/* print last snapshots for restart */
 #ifdef PARALLEL
 		FILE *fptr1;
