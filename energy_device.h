@@ -123,6 +123,19 @@ ADCP_DEV_INLINE double square(vec3 a)
 	return a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
 }
 
+/* Cross product: angle(), dihedral(), dihedral_1() and dihedral_rama() all start
+   with it.  The header already had a float version of this arithmetic
+   (vectorProduct, for the clash code); this is the double one the graph uses.
+   Prototype stays in vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double *crossprod(vec3 ab, vec3 a, vec3 b)
+{
+	ab[0] = a[1] * b[2] - a[2] * b[1];
+	ab[1] = a[2] * b[0] - a[0] * b[2];
+	ab[2] = a[0] * b[1] - a[1] * b[0];
+
+	return ab;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a

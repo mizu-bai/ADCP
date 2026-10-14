@@ -75,15 +75,7 @@ double invsquare(vec3 a)
 	return 1.0 / square(a);
 }
 
-/* cross product */
-double *crossprod(vec3 ab, vec3 a, vec3 b)
-{
-	ab[0] = a[1] * b[2] - a[2] * b[1];
-	ab[1] = a[2] * b[0] - a[0] * b[2];
-	ab[2] = a[0] * b[1] - a[1] * b[0];
-
-	return ab;
-}
+/* cross product: the body lives in energy_device.h now (A1's pattern). */
 
 /* entry-wise Schur-Hadamard product */
 double *schurprod(vec3 ab, vec3 a, vec3 b)

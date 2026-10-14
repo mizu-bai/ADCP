@@ -66,7 +66,9 @@ double dotprod(vec3, vec3);
 double square(vec3);
 #endif
 double invsquare(vec3);
+#ifndef ADCP_DEVICE
 double *crossprod(vec3, vec3, vec3);
+#endif
 double *schurprod(vec3, vec3, vec3);
 double triprod(vec3, vec3, vec3);
 double *triarea(vec3, vec3, vec3, vec3);
