@@ -56,7 +56,10 @@ void initialize_sidechain_properties(model_params *mod_params);
 #ifndef ADCP_DEVICE
 double charge(char id, sidechain_properties_ *sidechain_properties);
 #endif
+#ifndef ADCP_DEVICE
 int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechain_properties_ *sidechain_properties);
+#endif
+
 double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties);
 double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties);
 #ifndef ADCP_DEVICE

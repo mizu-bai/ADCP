@@ -4639,3 +4639,31 @@ ADCP_DEV_INLINE double *sphereframe(vec3 a, triplet x, double r, double theta, d
 	return a;
 }
 
+
+/* beta_gamma_dist() is the sidechain gamma-table lookup gammalate() uses;
+   its fprintf diagnostics are compiled out under ADCP_DEVICE. */
+ADCP_DEV_INLINE int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+	if ((i = convert_to_index(id)) != -1) {
+		if (which_gamma == 1) {
+			*r     = sidechain_properties[i].beta_gamma1_distance;
+			*theta = sidechain_properties[i].alpha_beta_gamma1_angle;
+			return 0;
+		} else if (which_gamma == 2) {
+			*r     = sidechain_properties[i].beta_gamma2_distance;
+			*theta = sidechain_properties[i].alpha_beta_gamma2_angle;
+			return 0;
+		} else {
+#ifndef ADCP_DEVICE
+			fprintf(stderr, "Unknown value %d of which_gamma, must be 1 or 2.\n", which_gamma);
+#endif
+			return 1;
+		}
+	}
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0;
+}
+

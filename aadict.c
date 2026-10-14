@@ -292,26 +292,7 @@ void initialize_sidechain_properties(model_params *mod_params)
    which_gamma:  1 or 2, referring to the two possible gamma atoms
    r: CB-G distance
    theta: CA-CB-G angle */
-int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-	if ((i = convert_to_index(id)) != -1) {
-		if (which_gamma == 1) {
-			*r     = sidechain_properties[i].beta_gamma1_distance;
-			*theta = sidechain_properties[i].alpha_beta_gamma1_angle;
-			return 0;
-		} else if (which_gamma == 2) {
-			*r     = sidechain_properties[i].beta_gamma2_distance;
-			*theta = sidechain_properties[i].alpha_beta_gamma2_angle;
-			return 0;
-		} else {
-			fprintf(stderr, "Unknown value %d of which_gamma, must be 1 or 2.\n", which_gamma);
-			return 1;
-		}
-	}
-	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
-	return 0;
-}
+/* beta_gamma_dist(): the body lives in energy_device.h now (A1's pattern). */
 
 /* Function to return the N-CA-CB-CG sidechain dihedral angle for an amino acid
    that was stored in the sidechain_properties library.
