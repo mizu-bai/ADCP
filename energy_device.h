@@ -309,6 +309,27 @@ ADCP_DEV_INLINE double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_param
 	return 0.0;
 }
 
+/* Whether the side-chain atom is an H-bond donor, keyed through
+   convert_to_index().  hbond() and sidechain_hbond() ask it.  Prototype stays
+   in aadict.h, guarded. */
+ADCP_DEV_INLINE int hbond_donor(char id, int atom, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		if (sidechain_properties[i].hydrogen_bond_donor_atoms & atom) {
+			return 1;
+		} else {
+			return 0;
+		}
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

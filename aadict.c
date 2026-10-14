@@ -480,21 +480,8 @@ double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *side
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid
    atom:  the binary code of the side chain atom (e.g. G__) */
-int hbond_donor(char id, int atom, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-
-	if ((i = convert_to_index(id)) != -1) {
-		if (sidechain_properties[i].hydrogen_bond_donor_atoms & atom) {
-			return 1;
-		} else {
-			return 0;
-		}
-	}
-
-	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
-	return 0;
-}
+/* Whether the residue has an H-bond donor at that atom: the body lives in
+   energy_device.h now (A1's pattern). */
 
 /* Function to return whether a certain side chain atom is a H-bond acceptor
    that was stored in the sidechain_properties library.
