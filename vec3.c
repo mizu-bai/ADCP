@@ -273,18 +273,8 @@ energy_device.h now (A1's pattern). */
 /* dihedral calculates the angle given by three vectors
 	dihedral = atan { [abc]|b| / ([ab][bc]) }
 Using atan2 saves CPU cycles and defines the proper quadrant.
-Total: 22 multiplications, 12 additions, 1 sqrt and 1 atan2. */
-double dihedral(vec3 a, vec3 b, vec3 c)
-{
-	vec3 ab, bc;
-	double b1;
-
-	crossprod(ab, a, b);
-	crossprod(bc, b, c);
-	b1 = sqrt(square(b));
-
-	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
-}
+Total: 22 multiplications, 12 additions, 1 sqrt and 1 atan2.
+The body lives in energy_device.h now (A1's pattern). */
 
 /* If |b| = 1, dihedral angle calculation avoids sqrt. It is very fast. */
 double dihedral_1(vec3 a, vec3 b, vec3 c)

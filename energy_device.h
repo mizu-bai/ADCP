@@ -149,6 +149,23 @@ ADCP_DEV_INLINE double angle(vec3 a, vec3 b)
 	return atan2(sqrt(square(ab)), dotprod(a, b));
 }
 
+/* The dihedral angle given by three vectors:
+	dihedral = atan { [abc]|b| / ([ab][bc]) }
+   Using atan2 saves CPU cycles and defines the proper quadrant.
+   dihedral_4() is written in terms of it, and proline() calls that.  Prototype
+   stays in vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double dihedral(vec3 a, vec3 b, vec3 c)
+{
+	vec3 ab, bc;
+	double b1;
+
+	crossprod(ab, a, b);
+	crossprod(bc, b, c);
+	b1 = sqrt(square(b));
+
+	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
