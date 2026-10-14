@@ -74,6 +74,22 @@ not read the `-c` value from Slurm. Submitting several dockings per node with
 A measured `80 x 1M` job took **1,875 s** under that contention against the 941 s
 it takes alone.
 
+**With `srun`, `--exclusive` is necessary but not sufficient.** `srun -n1` gives
+the *step* `CPUs/Task=1` even when the job's allocation is the whole node
+(`scontrol show job` then reads `NumCPUs=40 NumTasks=1 CPUs/Task=1`, and the
+task's affinity is one core). The driver still spawns 20 processes, they all
+share that one core, and the run crawls: measured 20 `adcp_Linux-x86_64`
+processes at 10.0% CPU each with the node 95% idle, against 314 s per replica
+when it is not throttled. Give the step the node's cores explicitly --
+
+```sh
+srun -p workq -w node18 --exclusive -n1 -c40 --time=01:30:00 bash job.sh
+```
+
+-- with the value taken from the node (40 for node17-24, 64 for node01-10, 96
+for node13-16). Run `nproc` inside the job to confirm: it reports the affinity,
+not the machine, so it is the cheapest possible check.
+
 Use `--exclusive`. That also turns the "detects all cores" behaviour from a bug
 into the correct thing to do.
 
