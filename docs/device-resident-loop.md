@@ -105,3 +105,37 @@ Risks
     pl_N.pdb and prints one "best target energy" line, so with K chains inside a
     process the host reports the best of its K and the pool's replica count
     becomes processes x K.
+
+A0 in detail: where the seams are
+---------------------------------
+
+simulate() is 206..1107 in main.c, and the three pieces are visible in the
+source:
+
+  prologue   206..316   the trial chain and the swap pool are allocated here
+                        (malloc at 201 and 288), the constants live here
+  the loop   317..629   the stepping loop, for (i = 1; i < stretch*pace; i++),
+                        about 313 lines -- this is the only part destined for a
+                        kernel
+  epilogue   630..1107  the pool is torn down (the free loop at 630, free(chain2)
+                        at 738) and the run is reported
+
+A0 step 1 (done, commit 3a5168d): the fifty print statements inside the loop are
+ADCP_LOG/ADCP_LOGF, which are fprintf on the host and nothing under ADCP_DEVICE.
+
+A0 step 2 (done, commit 4ca894a): the nine live tests() calls are ADCP_PROBE, the
+same arrangement.  tests() is a dispatcher over reporters that write files and
+compute nothing the sampling reads, and its mask defaults to 0x0, so production
+runs never enter it.
+
+What is left in A0 is the split: move 317..629 verbatim into a function taking
+the replica, the chain and its trial, the biasmap and the parameters.  It is a
+text move, so the gate is the one that has been used all along:
+
+  make check   ->  a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f
+
+Two things to watch, both caught by the compiler and the hash rather than by
+review: any value the loop reads that was declared in the prologue has to be
+passed rather than re-derived, and any global it touches resolves silently --
+which is correct at one replica and is exactly what the thread-local work in
+steps 3a/3b and the Replica struct in step 2 were for.
