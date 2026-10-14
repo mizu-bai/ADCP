@@ -569,6 +569,172 @@ ADCP_DEV_INLINE double linear_decay(double distance,	  /* distance of the 2 atom
 	return 1.0 - (distance - contact_cutoff) / decay_width;
 }
 
+/* The side-chain H-bond term: energy2() sums it when use_gamma_atoms is on.
+   All nine of its leaves are in the header.  Declarations guarded: energy.h(1). */
+ADCP_DEV_INLINE double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	double intensity;
+	double erg = 0.0;
+	double hbond_distance;
+	double cos_goc_angle;
+
+	/* only from i, i+X */
+	/* works for multi-chain proteins */
+	if ((abs(a->num - b->num) < mod_params->sidechain_hbond_min_separation) && (a->chainid == b->chainid))
+		return 0.0;
+
+	/* side chain donor - backbone acceptor */
+	if (a->etc & G__ && b->etc & C__ && hbond_donor(a->id, G__, mod_params->sidechain_properties)) {
+		// check G--C distance
+		hbond_distance = sqrt(distance(a->g, b->c));
+		if (hbond_distance < sidechain_hbond_donor_radius(a->id, mod_params->sidechain_properties) + BACKBONE_ACCEPTOR_RADIUS + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"%c%d %c%d G-C distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
+#endif
+			// check C--O--G angle
+			cos_goc_angle = cosangle(a->g, b->o, b->c);
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"cos_goc_angle %g\n",cos_goc_angle);
+#endif
+			if (cos_goc_angle < mod_params->sidechain_hbond_angle_cutoff) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_donor_radius(a->id, mod_params->sidechain_properties) + BACKBONE_ACCEPTOR_RADIUS, mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//		      fprintf(stderr,"found hbond %c %d G__ >> %c %d C__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->c));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_s2b * intensity;
+				}
+			}
+		}
+	}
+	if (b->etc & G__ && a->etc & C__ && hbond_donor(b->id, G__, mod_params->sidechain_properties)) {
+		// check G--C distance
+		hbond_distance = sqrt(distance(b->g, a->c));
+		if (hbond_distance < sidechain_hbond_donor_radius(b->id, mod_params->sidechain_properties) + BACKBONE_ACCEPTOR_RADIUS + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"%c%d %c%d G-C distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
+#endif
+			// check C--O--G angle
+			cos_goc_angle = cosangle(b->g, a->o, a->c);
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"cos_goc_angle %g\n",cos_goc_angle);
+#endif
+			if (cos_goc_angle < mod_params->sidechain_hbond_angle_cutoff) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_donor_radius(b->id, mod_params->sidechain_properties) + BACKBONE_ACCEPTOR_RADIUS, mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//		      fprintf(stderr,"found hbond %c %d G__ >> %c %d C__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->c));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_s2b * intensity;
+				}
+			}
+		}
+	}
+
+	/* side chain acceptor - backbone donor */
+	if (a->etc & G__ && b->etc & N__ && b->etc & H__ && hbond_acceptor(a->id, G__, mod_params->sidechain_properties)) {
+		// check G--N distance
+		hbond_distance = sqrt(distance(a->g, b->n));
+#ifndef ADCP_DEVICE
+		//fprintf(stderr,"check %c %d %c %d G-N distance %g (%g) %g \n",a->id,a->num,b->id,b->num,hbond_distance,sidechain_hbond_acceptor_radius(a->id,mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + sidechain_hbond_decay_width,sqrt(distance(a->g,b->h)));
+#endif
+		if (hbond_distance < sidechain_hbond_acceptor_radius(a->id, mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"found %c %d %c %d G-N distance %g (%g) %g \n",a->id,a->num,b->id,b->num,hbond_distance,sidechain_hbond_acceptor_radius(a->id,mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + sidechain_hbond_decay_width,sqrt(distance(a->g,b->h)));
+#endif
+			// check C--H--N angle
+			cos_goc_angle = cosangle(a->g, b->h, b->n);
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"cos_ghn_angle %g\n",cos_goc_angle);
+#endif
+			if (cos_goc_angle < mod_params->sidechain_hbond_angle_cutoff) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_acceptor_radius(a->id, mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS, mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//		      fprintf(stderr,"found hbond %c %d G__ >> %c %d N__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->n));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_b2s * intensity;
+				}
+			}
+		}
+	}
+	if (b->etc & G__ && a->etc & N__ && a->etc & H__ && hbond_acceptor(b->id, G__, mod_params->sidechain_properties)) {
+		// check G--N distance
+		hbond_distance = sqrt(distance(b->g, a->n));
+#ifndef ADCP_DEVICE
+		//fprintf(stderr,"check %c %d %c %d G-N distance %g (%g) %g\n",b->id,b->num,a->id,a->num,hbond_distance,sidechain_hbond_acceptor_radius(b->id,mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + sidechain_hbond_decay_width,sqrt(distance(b->g,a->h)));
+#endif
+		if (hbond_distance < sidechain_hbond_acceptor_radius(b->id, mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"found %c %d %c %d G-N distance %g (%g) %g\n",b->id,b->num,a->id,a->num,hbond_distance,sidechain_hbond_acceptor_radius(b->id,mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS + sidechain_hbond_decay_width,sqrt(distance(b->g,a->h)));
+#endif
+			// check C--H--N angle
+			cos_goc_angle = cosangle(b->g, a->h, a->n);
+#ifndef ADCP_DEVICE
+			//fprintf(stderr,"cos_ghn_angle %g\n",cos_goc_angle);
+#endif
+			if (cos_goc_angle < mod_params->sidechain_hbond_angle_cutoff) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_acceptor_radius(b->id, mod_params->sidechain_properties) + BACKBONE_DONOR_RADIUS, mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//		      fprintf(stderr,"found hbond %c %d G__ >> %c %d N__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->n));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_b2s * intensity;
+				}
+			}
+		}
+	}
+
+	/* side chain donor - side chain acceptor */
+	if (a->etc & G__ && b->etc & G__) {
+		if (hbond_donor(a->id, G__, mod_params->sidechain_properties) && hbond_acceptor(b->id, G__, mod_params->sidechain_properties)) {
+			// check G-G' distance
+			hbond_distance = sqrt(distance(a->g, b->g));
+			if (hbond_distance < sidechain_hbond_donor_radius(a->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(b->id, mod_params->sidechain_properties) + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+				//fprintf(stderr,"%c%d %c%d G-G distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
+#endif
+				// check B-G,G'-B' angle
+				vec3 x, z;
+				subtract(x, a->g, a->cb);
+				subtract(z, b->g, b->cb);
+#ifndef ADCP_DEVICE
+				//fprintf(stderr,"cos_gbbg = %g, gb.bg = %g\n",cosine(x,z),dotprod(x,z));
+#endif
+				//		 if (cosine(x,z)<mod_params->sidechain_hbond_angle_cutoff) { // && dotprod(x,z)<0) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_donor_radius(a->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(b->id, mod_params->sidechain_properties), mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//	         fprintf(stderr,"found hbond %c %d G__ >> %c %d G__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->g));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_s2s * intensity;
+				}
+				//		 }
+			}
+		}
+		if (hbond_donor(b->id, G__, mod_params->sidechain_properties) && hbond_acceptor(a->id, G__, mod_params->sidechain_properties)) {
+			// check G-G' distance
+			hbond_distance = sqrt(distance(a->g, b->g));
+			if (hbond_distance < sidechain_hbond_donor_radius(b->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(a->id, mod_params->sidechain_properties) + mod_params->sidechain_hbond_decay_width) {
+#ifndef ADCP_DEVICE
+				//fprintf(stderr,"%c%d %c%d G-G distance %g ,",a->id,a->num,b->id,b->num,hbond_distance);
+#endif
+				// check B-G,G'-B' angle
+				vec3 x, z;
+				subtract(x, a->g, a->cb);
+				subtract(z, b->g, b->cb);
+#ifndef ADCP_DEVICE
+				//fprintf(stderr,"cos_gbbg = %g, gb.bg = %g\n",cosine(x,z),dotprod(x,z));
+#endif
+				//		 if (cosine(x,z)<mod_params->sidechain_hbond_angle_cutoff) { // && dotprod(x,z)<0) {
+				if ((intensity = linear_decay(hbond_distance, sidechain_hbond_donor_radius(b->id, mod_params->sidechain_properties) + sidechain_hbond_acceptor_radius(a->id, mod_params->sidechain_properties), mod_params->sidechain_hbond_decay_width)) > 0.0) {
+#ifndef ADCP_DEVICE
+					//	         fprintf(stderr,"found hbond %c %d G__ >> %c %d G__ %g\n",a->id,a->num,b->id,b->num,distance(a->g,b->g));
+#endif
+					erg += -mod_params->sidechain_hbond_strength_s2s * intensity;
+				}
+				//		 }
+			}
+		}
+	}
+	return erg;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

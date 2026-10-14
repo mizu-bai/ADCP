@@ -184,7 +184,9 @@ double hydrophobic_low(double distance, double contact_cutoff, model_params *mod
 #ifndef ADCP_DEVICE
 double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #endif
+#ifndef ADCP_DEVICE
 double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#endif
 double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic);
 
 /* custom tests that depend on the energy implementation */
