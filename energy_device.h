@@ -2334,6 +2334,16 @@ ADCP_DEV_INLINE void vectortriplet(vec3 x, vec3 y, triplet t)
 	x[2] = y[0] * t[0][2] + y[1] * t[1][2] + y[2] * t[2][2];
 }
 
+ADCP_DEV_INLINE double normalize(vec3 a)
+{
+	double inva;
+
+	inva = 1.0 / sqrt(square(a));
+	scale(a, inva, a);
+
+	return inva;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

@@ -166,15 +166,7 @@ double *tricomps(vec3 q, vec3 p, vec3 a, vec3 b, vec3 c)
 }
 
 /* vec3 normalization */
-double normalize(vec3 a)
-{
-	double inva;
-
-	inva = 1.0 / sqrt(square(a));
-	scale(a, inva, a);
-
-	return inva;
-}
+/* normalize: the body lives in energy_device.h now (A1's pattern). */
 
 /* quick normalization of an almost unit vec3 */
 double normalize_1(vec3 a)

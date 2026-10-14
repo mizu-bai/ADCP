@@ -93,7 +93,9 @@ double lineline(vec3, vec3, vec3, vec3);
 double *triprjct(vec3, vec3, vec3, vec3, vec3);
 double *twocomps(vec3, vec3, vec3, vec3);
 double *tricomps(vec3, vec3, vec3, vec3, vec3);
+#ifndef ADCP_DEVICE
 double normalize(vec3);
+#endif
 double normalize_1(vec3);
 
 /*
