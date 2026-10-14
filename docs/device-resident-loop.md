@@ -1,0 +1,107 @@
+# The MC loop resident in one kernel
+
+The measured case
+-----------------
+
+The GPU path today answers each energy call with one launch and needs 1.28
+submissions per step (chain kernel, docs/throughput.md 2.4).  One process
+reaches 3,188 steps/s on a quiet card, and thirty-two of them sharing it through
+MPS reach 37,672 -- 0.56x what a CPU node delivers as pool work, 67,000.  The
+aggregate stops there because the device dispatches about 55,000 launches a
+second and 55,000 / 1.28 is 43,000: it is charged per launch, not per unit of
+work.
+
+Two other ceilings were measured on the way.  A process costs 404 MB of VRAM (one
+SYCL context plus its own copy of the nine maps), so 48 fit where 128 did not.
+And K replicas in one process -- which would amortise both -- cannot work on this
+stack: every K > 1 segfaults, because AdaptiveCpp's runtime is not thread-safe.
+Serialising the lazy setup and the queue creation did not help (commit afd25e3).
+
+What is left is the design that enters the runtime once and never comes back:
+the sampling loop inside a single kernel, with K chains as K work-groups of one
+launch.  Parallelism lives inside the kernel, so no threads are needed; one
+launch carries K chains, so the dispatch ceiling is charged once per chain
+instead of once per energy call.
+
+Why this is now cheaper than it was
+-----------------------------------
+
+Refactor steps 2 to 5 built the pieces this needs, each behind a gate:
+
+  * a replica's sampling state is one struct (step 2, replica.h) -- a kernel has
+    no locals that survive, so state has to be explicit
+  * g_sim and the generator are thread-local (3a, 3b) and become per-chain
+  * the device state is split into what is built once (grid maps, library) and
+    what each call writes (queue, staging, counters) (step 4)
+
+The loop's control flow does NOT have to be re-architected.  Inside the kernel
+the order of the energy calls is what it always was; the propose/decide split
+that the K-chains-in-threads design needed was only needed because a host had to
+interleave other chains' work.  A kernel does not.
+
+What has to become device code
+------------------------------
+
+This is the honest list, and it is the size of the project:
+
+  * the move machinery in metropolis.c -- crankshaft, crankshaftcyclic,
+    transmove, transmutate, transopt, allowed, move -- which today is host code
+    and would have to be compiled into the device translation unit
+    (sycl_score.cpp) or marked ADCP_DEV_INLINE
+  * the geometry in rotation.c, already partly device-inlined through
+    energy_device.h
+  * the RNG: Track B.  Phase A keeps the draws on the host, so the stream and
+    therefore the output stay identical (see the phases below)
+  * everything that cannot exist in a kernel has to leave the loop: the swap
+    pool's malloc/realloc, the swap%d.pdb writes, the fprintf diagnostics, the
+    checkpoint I/O
+
+Phases, each with a gate
+------------------------
+
+Phase A0 (host refactor, no device code).  Extract the body of simulate() into a
+pure step function that takes the replica, writes nothing to files, allocates
+nothing, and touches no global.  This is mechanical, and the gate is the one
+everything else has used: make check's golden hash, plus a PDB compared byte for
+byte against a pre-refactor run.
+
+Phase A1 (single chain in the kernel).  The same step function compiled for the
+device, driven by a kernel that runs the whole chain, with the RNG draws still
+supplied from a host-filled buffer in exactly the order the host takes them.
+Gate: byte-identical output against the host path, and identical counters.  If
+this passes, the port has not changed the science at all.
+
+Phase A2 (K chains).  K work-groups, one chain each, one launch.  Gate: the
+output of a K=4 run must equal four separate single-chain runs, chain by chain --
+the same test the K-thread harness would have needed, and it does not depend on
+the RNG change.
+
+Phase B (the RNG on the device).  Only now, and only if the speed justifies it:
+xorshift per chain, seeded from the host seed.  This changes every trajectory, so
+it needs the ensemble licence the project already has instruments for: the thirty
+pool pairs against the stored baseline, the decision counters, and the
+candidate-pose distributions (docs/fp-decisions.md 8, scripts/analysis/
+candidate_distributions.py).
+
+Expected
+--------
+
+With the loop resident, submissions per chain fall from 33,375 to about 1, so the
+dispatch ceiling stops being the binding constraint.  What is left is SM
+occupancy (one chain is 891 lanes, so K ~ 6 fills a 4090) and the host, which
+still spends a core per process but no longer spends it waiting.  The arithmetic
+puts the aggregate at 150,000 to 234,000 steps/s, or 2.3x to 3.5x a CPU node.
+
+Risks
+-----
+
+  * the move machinery is control flow, and control flow is the algorithm.  A0's
+    gate is what keeps that honest; A1's byte-identity is what proves the device
+    version of it.
+  * the persistent kernel must not spin the SMs into a livelock when K chains
+    contend; the work-group size and the local memory per group need the same
+    measurement discipline as everything else here.
+  * the contract with runADCP.py does not move: one process still writes its
+    pl_N.pdb and prints one "best target energy" line, so with K chains inside a
+    process the host reports the best of its K and the pool's replica count
+    becomes processes x K.
