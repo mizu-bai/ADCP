@@ -139,40 +139,8 @@ void energy_matrix_calculate(Chain *chain, Biasmap *biasmap, model_params *mod_p
 }
 
 /* Calculate the total energy by adding up the energy matrix. */
-double totenergy(Chain *chain)
-{
-	int i, j;
-	double toten = 0.0;
-
-	//fprintf(stderr, "tote... %g\n", chain->Erg(0,0));
-	for (i = 0; i < chain->NAA; i++)
-		for (j = 0; j <= i; j++) {
-			toten += chain->Erg(i, j);
-			//		fprintf(stderr, "%g ", chain->Erg(i,j));
-		}
-	//	fprintf(stderr,"\n");
-
-	return toten;
-}
-
 /* Calculate the local energy by adding up the diagonal of the energy matrix. */
-double locenergy(Chain *chain)
-{
-	int i;
-	double toten = 0.;
-
-	for (i = 1; i < chain->NAA; i++)
-		toten += chain->Erg(i, i);
-
-	return toten;
-}
-
 /* Return the external energy. */
-double extenergy(Chain *chain)
-{
-	return chain->Erg(0, 0) + chain->Erg(1, 0);
-}
-
 /* Return the energy between first and last energy. */
 double firstlastenergy(Chain *chain)
 {

@@ -29,6 +29,42 @@
 
 /* --- small helpers, shared with the device ------------------------- */
 
+/* The three erg accessors: pure reads of chain->Erg, needed by the stepping
+   loop.  ADCP_DEV_INLINE is static inline under ADCP_DEVICE and empty on the
+   host, so each binary still gets exactly one definition -- from energy.c's
+   include of this header on the host, and from sycl_score.cpp's on the device. */
+ADCP_DEV_INLINE double totenergy(Chain *chain)
+{
+	int i, j;
+	double toten = 0.0;
+
+	//fprintf(stderr, "tote... %g\n", chain->Erg(0,0));
+	for (i = 0; i < chain->NAA; i++)
+		for (j = 0; j <= i; j++) {
+			toten += chain->Erg(i, j);
+			//		fprintf(stderr, "%g ", chain->Erg(i,j));
+		}
+	//	fprintf(stderr,"\n");
+
+	return toten;
+}
+
+ADCP_DEV_INLINE double extenergy(Chain *chain)
+{
+	return chain->Erg(0, 0) + chain->Erg(1, 0);
+}
+
+ADCP_DEV_INLINE double locenergy(Chain *chain)
+{
+	int i;
+	double toten = 0.;
+
+	for (i = 1; i < chain->NAA; i++)
+		toten += chain->Erg(i, i);
+
+	return toten;
+}
+
 ADCP_DEV_INLINE void vectorProduct(float *a, float *b, float *c)
 {
 	c[0] = a[1] * b[2] - a[2] * b[1];
