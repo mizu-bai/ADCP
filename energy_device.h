@@ -507,7 +507,9 @@ ADCP_DEV_INLINE int clash_query(const struct clash_state *cs,
 	return hit;
 }
 
-/* Interleaved setCoords, branchless, no transpose needed. */
+/* Interleaved setCoords, branchless, no transpose needed.  This is the fp64
+   version, kept for the flat kernel: see clash_scan_f32() below for the
+   measured reason the two exist. */
 ADCP_DEV_INLINE int clash_scan(double x, double y, double z,
 			       const double *setCoords, int ind)
 {
@@ -518,6 +520,84 @@ ADCP_DEV_INLINE int clash_scan(double x, double y, double z,
 		double dy = y - setCoords[i + 1];
 		double dz = z - setCoords[i + 2];
 		hit |= (dx * dx + dy * dy + dz * dz) < CLASH_R2;
+	}
+	return hit;
+}
+
+/* The same decisions, made in fp32 whenever fp32 can make them, and in fp64
+ * otherwise.  The fp32 squared distance is compared against the cutoff widened
+ * by a bound on its own error; inside that band fp32 cannot decide, and the
+ * double computation runs exactly as it always did.  So the result is identical
+ * to clash_scan() bit for bit -- this is not an approximation, it is the same
+ * decision reached more cheaply.
+ *
+ * It exists because an AD102 SM runs fp64 at 2 ops/cycle against 128 for fp32,
+ * and the cooperative search is fp64 bound on that pipe: measured 2.4 fp64
+ * ops/cycle/SM against the peak of 2 (docs/stage3a.md section 3).
+ *
+ * It is NOT used by the flat kernel, and that is a measurement, not a
+ * preference: with it the cooperative kernel fell from 14.2 s to 9.7 s on the
+ * 4090, while the flat kernel's staging kernel rose from 7.6 s to 8.3 s.  The
+ * flat kernel is latency bound, not fp64 bound, and there the conversions of
+ * setCoords to fp32 and the bound's arithmetic are simply more work.
+ *
+ * The bound is derived, not tuned.  With u = 2^-24, converting the two inputs
+ * to fp32, subtracting and summing each cost at most u in relative terms, and
+ * an ULP of slack is added at the cutoff so that the fp32 constant itself
+ * cannot decide the wrong way:
+ *
+ *     |d2_fp32 - d2_fp64| <= 2u * sum_i |di| (|xi| + |si| + |di|) + 2u * d2
+ *
+ * CLASH_F32_U is 1.2e-7 = 2u with a little room.  For coordinates of 100 A
+ * that bound is ~1e-3, against a largest measured flip distance of 5.86e-6
+ * (over 2,290,624,280 point-tests on the 50,000-step case), and 3.6e-5 of
+ * tests land inside the band and take the fp64 path.
+ * scripts/sycl/test_clash_f32.c covers the adversarial cases, which put d2
+ * within 1e-9 of the cutoff, and its random cases span 0.1 to 1000 A. */
+#define CLASH_F32_U   1.2e-7f
+#define CLASH_F32_ULP 1e-6	/* > half an ULP of fp32 at 4.84, ~2.4e-7 */
+
+ADCP_DEV_INLINE float clash_absf(float v)
+{
+	return v < 0.f ? -v : v;
+}
+
+ADCP_DEV_INLINE int clash_scan_f32(double x, double y, double z,
+				   const double *setCoords, int ind)
+{
+	const float fx = (float)x, fy = (float)y, fz = (float)z;
+	const float lo = (float)(CLASH_R2 - CLASH_F32_ULP);
+	const float hi = (float)(CLASH_R2 + CLASH_F32_ULP);
+	int i, hit = 0;
+
+	/* Straight-line bar one branch, taken when a point is too close to the
+	   cutoff for fp32 to call; the fallback loops are out of the hot path. */
+	for (i = 0; i < ind; i += 3) {
+		const float sx = (float)setCoords[i];
+		const float sy = (float)setCoords[i + 1];
+		const float sz = (float)setCoords[i + 2];
+		const float dx = fx - sx;
+		const float dy = fy - sy;
+		const float dz = fz - sz;
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		const float e = CLASH_F32_U *
+			(clash_absf(dx) * (clash_absf(fx) + clash_absf(sx) + clash_absf(dx)) +
+			 clash_absf(dy) * (clash_absf(fy) + clash_absf(sy) + clash_absf(dy)) +
+			 clash_absf(dz) * (clash_absf(fz) + clash_absf(sz) + clash_absf(dz)) +
+			 d2);
+
+		if (d2 >= lo - e && d2 <= hi + e)
+			break;			/* fp32 cannot call this one */
+		hit |= d2 < lo - e;
+	}
+	if (i < ind) {
+		for (; i < ind; i += 3) {
+			const double ddx = x - setCoords[i];
+			const double ddy = y - setCoords[i + 1];
+			const double ddz = z - setCoords[i + 2];
+
+			hit |= (ddx * ddx + ddy * ddy + ddz * ddz) < CLASH_R2;
+		}
 	}
 	return hit;
 }

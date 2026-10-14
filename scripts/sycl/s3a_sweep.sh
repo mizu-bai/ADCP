@@ -40,6 +40,8 @@ run flat ADCP_COOP=0
 for wg in $WGS; do
   run wg$wg ADCP_COOP=1 ADCP_COOP_WG=$wg
 done
+run f32 ADCP_COOP=1 ADCP_CLASH_F32=1
+run f32f64 ADCP_COOP=1 ADCP_CLASH_F32=0
 echo "--- outputs against the flat run ---"
 REF=$(grep -v '^outfile_name' flat.pdb | sha256sum | cut -d' ' -f1)
 for f in *.pdb; do

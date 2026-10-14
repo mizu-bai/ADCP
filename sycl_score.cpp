@@ -478,7 +478,7 @@ static inline void coop_pass(sycl::nd_item<1> it, const Grp &grp, const CoopBuf 
 			     int nbRot, int nbAtoms,
 			     const double *coords, const int *atypes, const double *charges,
 			     const float *lmat, const double *setCoords, int ind, int useClash,
-			     const struct map_state *gmp)
+			     const int clash_f32, const struct map_state *gmp)
 {
 	const int WG  = (int)it.get_local_range(0);
 	const int lid = (int)it.get_local_linear_id();
@@ -496,7 +496,12 @@ static inline void coop_pass(sycl::nd_item<1> it, const Grp &grp, const CoopBuf 
 
 		float cl = 0.0f;
 		if (useClash && atypes[j] != 3) {
-			if (clash_scan(t[0], t[1], t[2], setCoords, ind))
+			/* Which scan is worth it here is a property of the card, not of
+			   the kernel: fp32 is 32% faster on the 4090's 1/64-rate fp64 and
+			   44% slower on the Titan V's 1/2-rate one (docs/stage3a.md 9).
+			   The branch is on a kernel argument, so it is uniform. */
+			if ((clash_f32 ? clash_scan_f32(t[0], t[1], t[2], setCoords, ind)
+				       : clash_scan(t[0], t[1], t[2], setCoords, ind)))
 				cl = 6.5f;
 		}
 		B.clash[p] = cl;
@@ -690,6 +695,22 @@ static int coop_enabled(void)
 	return on;
 }
 
+/* ADCP_CLASH_F32=1 tests for a clash in fp32 where fp32 can decide it, with
+   the fp64 fallback that keeps the decision identical (clash_scan_f32()).
+   Off by default: it is worth 32% on a card whose fp64 runs at 1/64 rate
+   (RTX 4090) and costs 44% on one where fp64 is half rate (Titan V), and the
+   default must not assume which card it is on. */
+static int clash_f32_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("ADCP_CLASH_F32");
+		on = (e != NULL && atoi(e) != 0) ? 1 : 0;
+	}
+	return on;
+}
+
 /* Whether sycl_score_rotamers_coop() will run.  The caller has to know before
    it draws the perturbations, because a draw followed by a fallback would move
    the engine's random stream and change the trajectory -- the exact failure the
@@ -736,6 +757,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 	const size_t n_set = (size_t)(ind > 0 ? ind : 1);
 	const int ndraw = 3 * (numRand - 1);
 	const int WI = coop_wg();
+	const int clash_f32 = clash_f32_on();
 
 	ensure(g_dev.aa_in, g_dev.cap_aa_in, 1, "aa");
 	ensure(g_dev.d_coords1, g_dev.cap_d_coords1, n_dbl, "coords1");
@@ -805,7 +827,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 				}
 				sycl::group_barrier(grp);
 				coop_pass(it, grp, B, nbRot, nbAtoms, d_coords, d_atypes, d_charges,
-					  &L_mat[0], d_set, ind, useClash, &grid);
+					  &L_mat[0], d_set, ind, useClash, clash_f32, &grid);
 				if (lid == 0) {
 					for (int i = 0; i < nbRot; i++) {
 						float sc = B.score[i];

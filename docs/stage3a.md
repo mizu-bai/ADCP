@@ -424,3 +424,69 @@ the clash is 21.4% of the CPU profile.
 
 Left in the tree as the instrument it is: `-DCLASH_F32_STATS` counts the flips
 and the distance band, and prints at exit.
+
+## 9. The fp32 clash fast path, built and measured on both cards
+
+`clash_scan_f32()` (energy_device.h) makes the clash decision in fp32 whenever
+fp32 can make it, and in fp64 inside a band around the cutoff where it cannot.
+The band is the derived bound on the fp32 error, so the decision is the one
+fp64 would have made: not an approximation, the same answer reached on a
+cheaper pipe.  `ADCP_CLASH_F32=1` selects it for the cooperative search;
+`ADCP_CLASH_F32=0` keeps the fp64 scan.  **Off by default**, for the reason
+below.
+
+Verified, in four independent ways:
+
+* `scripts/sycl/test_clash_f32.c`: 2.6M cases against a fp64-only reference —
+  random with coordinate magnitudes spread over 0.1 to 1000 A, and adversarial
+  cases built to put d2 exactly on the cutoff (0, 1e-9, 1e-7, 1e-5, 1e-3, 1e-1
+  away), near the origin and 1000 A from it.  `0 mismatched`, with 347,908
+  cases landing in the band and taking the fp64 path.
+* `make check`, the same golden hash.
+* The 20,000-step 3NJG run: `f8686894...` on both cards, byte for byte.
+* `test_coop.cpp` on both cards: the cooperative search now uses fp32 and the
+  flat kernel it is compared against uses fp64, so the 3,300-case comparison in
+  section 2 became an independent check of the fast path. `0 mismatched`.
+
+Measured effect — and it is not the same on the two cards, which is the whole
+point of it being a switch:
+
+| cooperative kernel, 111,761,172 pairs | fp64 scan | fp32 fast path |
+|---|---:|---:|
+| RTX 4090 (fp64 at 1/64 rate) | 14.2 s | **9.6 s** (-32%) |
+| Titan V (fp64 at 1/2 rate) | 7.1 s | 10.8 s (+52%) |
+
+End to end, 20,000 steps:
+
+| | flat | coop, fp64 scan | coop, fp32 scan |
+|---|---:|---:|---:|
+| RTX 4090 | 1426-1444 | 1043 (0.72x) | **1372 (0.96x)** |
+| Titan V | 711 | **969 (1.36x)** | 831 (1.17x) |
+
+Both cards' outputs are `f8686894...` in every column.
+
+**The fast path is used by the cooperative search only, and that split is
+itself a measurement.**  Applied to `clash_scan()` as well — so the flat kernel
+got it too — the flat staging kernel went from 7.6 s to 8.3 s on the 4090
+(-9%) while the cooperative one kept its gain.  The flat kernel is latency
+bound, not fp64 bound: there the conversions of `setCoords` to fp32 and the
+bound's arithmetic are simply more work, and moving the fallback out of the hot
+loop did not change that.  So `clash_scan()` is unchanged, byte for byte, and
+the flat path on both cards is untouched (7.7 s / 12.6 s).
+
+### What it does to stage 3 (computed, not measured)
+
+The fp32 path removes a third of the cooperative kernel's device work, which is
+exactly the term stage 3 cannot remove, so it changes the projection:
+
+* **RTX 4090**: device work 9.6 - 3.0 s of launch floor = 6.6 s; plus ~15,400
+  launches of floor and transfers (0.5 s) is **~7.2 s against the flat path's
+  13.4 s, or 1.9x** — where section 4 had it at a tie.
+* **Titan V** (fp64 scan, since fp32 loses there): 7.1 - 2.0 = 5.1 s, plus 1.3 s
+  is **~6.4 s against 28.1 s, or 4.4x**.
+
+So the chain kernel is worth building on both cards now, with the clash scan
+chosen per card.  The switch is the honest form of that until something
+measures the device's fp64:fp32 ratio at startup and picks — which is the
+obvious next step, and the one place where a default is still being assumed
+rather than measured.
