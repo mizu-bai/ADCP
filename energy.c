@@ -1041,85 +1041,10 @@ void terms_reset(void) { g_terms_pt = g_terms_es = g_terms_ds = 0.0; }
 /* energy1: the body lives in energy_device.h now (A1's pattern). */
 
 /* interactions between two amino acids */
-double energy2cyclic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
-{
-	double d2, retval = 0.0;
-
-	/* Go-type bias potential */
-
-	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
-		retval += bias(biasmap, a, b, mod_params);
-	//fprintf(stderr,"e21 %g\n",retval);
-
-	retval += hydrophobic(biasmap, a, b, mod_params);
-	//fprintf(stderr,"e22 %d %d %g\n",a->num,b->num,hydrophobic(biasmap,a,b, mod_params));
-	if (mod_params->use_gamma_atoms != NO_GAMMA) {
-		retval += electrostatic(biasmap, a, b, mod_params);
-		//if (electrostatic(biasmap,a,b, mod_params)>0.02) {
-		//	fprintf(stderr,"e23 %d %d %g\n",a->num,b->num,electrostatic(biasmap,a,b, mod_params));
-		//}
-		retval += sidechain_hbond(biasmap, a, b, mod_params);
-		//fprintf(stderr,"e24 %g\n",retval);
-	}
-
-	retval += exclude_neighbor(b, a, mod_params) + hbond(biasmap, b, a, mod_params) + proline(b, a);
-
-	return retval;
-}
+/* energy2cyclic: the body lives in energy_device.h now (A1's pattern). */
 
 /* interactions between two amino acids */
-double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
-{
-	double d2, retval = 0.0;
-
-	/* Go-type bias potential */
-
-	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
-		retval += bias(biasmap, a, b, mod_params);
-	//fprintf(stderr,"e21 %g\n",retval);
-
-	retval += hydrophobic(biasmap, a, b, mod_params);
-	//fprintf(stderr,"e22 %d %d %g\n",a->num,b->num,hydrophobic(biasmap,a,b, mod_params));
-	if (mod_params->use_gamma_atoms != NO_GAMMA) {
-		retval += electrostatic(biasmap, a, b, mod_params);
-		//if (electrostatic(biasmap,a,b, mod_params)>0.02) {
-		//	fprintf(stderr,"e23 %d %d %g\n",a->num,b->num,electrostatic(biasmap,a,b, mod_params));
-		//}
-		retval += sidechain_hbond(biasmap, a, b, mod_params);
-		//fprintf(stderr,"e24 %g\n",retval);
-	}
-
-	int seqdist;
-	if (a->chainid == b->chainid)
-		seqdist = b->num - a->num;
-	else
-		seqdist = 1000 * abs(b->chainid - a->chainid);
-
-	switch (seqdist) {
-	case 1:
-		retval += exclude_neighbor(a, b, mod_params) + hbond(biasmap, a, b, mod_params) + proline(a, b);
-		//fprintf(stderr,"e25a %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
-		//fprintf(stderr,"e25a %g\n",retval);
-		break;
-	case -1:
-		retval += exclude_neighbor(b, a, mod_params) + hbond(biasmap, b, a, mod_params) + proline(b, a);
-		//fprintf(stderr,"e25b %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
-		//fprintf(stderr,"e25b %g\n",retval);
-		break;
-	default:
-		d2 = distance(a->ca, b->ca);
-		if (d2 < mod_params->vdw_extended_cutoff) {
-			retval += exclude(a, b, d2, mod_params);
-			if (d2 < hbond_cutoff) {
-				retval += hbond(biasmap, a, b, mod_params);
-				//fprintf(stderr,"e25c %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
-			}
-		}
-		break;
-	}
-
-	return retval;
-}
+/* energy2: the body lives in energy_device.h now (A1's pattern). */
 
 /* Gary Hack cyclic peptides type 0: C-N bond, type 1: -S-S- bond to be added if
    needed.  The body lives in energy_device.h now, so the host and the device

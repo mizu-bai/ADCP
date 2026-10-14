@@ -2401,6 +2401,89 @@ ADCP_DEV_INLINE double proline(AA *a, AA *b)
 	return 30. * phi * phi; /* RMSD by Ho et al. (2004) */
 }
 
+/* Leaf of proline(), moved after it. */
+ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	double d2, retval = 0.0;
+
+	/* Go-type bias potential */
+
+	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
+		retval += bias(biasmap, a, b, mod_params);
+	//fprintf(stderr,"e21 %g\n",retval);
+
+	retval += hydrophobic(biasmap, a, b, mod_params);
+	//fprintf(stderr,"e22 %d %d %g\n",a->num,b->num,hydrophobic(biasmap,a,b, mod_params));
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		retval += electrostatic(biasmap, a, b, mod_params);
+		//if (electrostatic(biasmap,a,b, mod_params)>0.02) {
+		//	fprintf(stderr,"e23 %d %d %g\n",a->num,b->num,electrostatic(biasmap,a,b, mod_params));
+		//}
+		retval += sidechain_hbond(biasmap, a, b, mod_params);
+		//fprintf(stderr,"e24 %g\n",retval);
+	}
+
+	int seqdist;
+	if (a->chainid == b->chainid)
+		seqdist = b->num - a->num;
+	else
+		seqdist = 1000 * abs(b->chainid - a->chainid);
+
+	switch (seqdist) {
+	case 1:
+		retval += exclude_neighbor(a, b, mod_params) + hbond(biasmap, a, b, mod_params) + proline(a, b);
+		//fprintf(stderr,"e25a %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
+		//fprintf(stderr,"e25a %g\n",retval);
+		break;
+	case -1:
+		retval += exclude_neighbor(b, a, mod_params) + hbond(biasmap, b, a, mod_params) + proline(b, a);
+		//fprintf(stderr,"e25b %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
+		//fprintf(stderr,"e25b %g\n",retval);
+		break;
+	default:
+		d2 = distance(a->ca, b->ca);
+		if (d2 < mod_params->vdw_extended_cutoff) {
+			retval += exclude(a, b, d2, mod_params);
+			if (d2 < hbond_cutoff) {
+				retval += hbond(biasmap, a, b, mod_params);
+				//fprintf(stderr,"e25c %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
+			}
+		}
+		break;
+	}
+
+	return retval;
+}
+
+/* Leaf of energy2(), moved after it. */
+ADCP_DEV_INLINE double energy2cyclic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	double d2, retval = 0.0;
+
+	/* Go-type bias potential */
+
+	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
+		retval += bias(biasmap, a, b, mod_params);
+	//fprintf(stderr,"e21 %g\n",retval);
+
+	retval += hydrophobic(biasmap, a, b, mod_params);
+	//fprintf(stderr,"e22 %d %d %g\n",a->num,b->num,hydrophobic(biasmap,a,b, mod_params));
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		retval += electrostatic(biasmap, a, b, mod_params);
+		//if (electrostatic(biasmap,a,b, mod_params)>0.02) {
+		//	fprintf(stderr,"e23 %d %d %g\n",a->num,b->num,electrostatic(biasmap,a,b, mod_params));
+		//}
+		retval += sidechain_hbond(biasmap, a, b, mod_params);
+		//fprintf(stderr,"e24 %g\n",retval);
+	}
+
+	retval += exclude_neighbor(b, a, mod_params) + hbond(biasmap, b, a, mod_params) + proline(b, a);
+
+	return retval;
+}
+
+
+
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
    leaf of that graph: its only call is distance(), defined just above, and it
    needs nothing the device cannot do.  The prototype stays in energy.h, guarded

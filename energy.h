@@ -163,8 +163,12 @@ int getindex(int x, int y, int z);
 double energy1(AA *, model_params *mod_params);
 #endif
 /* the energy of interactions between between two amino acids */
+#ifndef ADCP_DEVICE
 double energy2(Biasmap *, AA *, AA *, model_params *mod_params);
+#endif
+#ifndef ADCP_DEVICE
 double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params);
+#endif
 /* the energy terms from terms that don't involve 1 or 2 residues */
 #ifndef ADCP_DEVICE
 double cyclic_energy(AA *, AA *, int);
