@@ -19,6 +19,15 @@
    did; compiled for the device they vanish, because a kernel has no console.
    Step A0 of docs/device-resident-loop.md: separating what the loop computes
    from what it prints, which has to happen before any of it runs in a kernel. */
+/* The probe machinery in probe.c (probe.h's tests()) writes files and does
+   expensive reporting.  It never feeds the sampling, and its mask defaults to
+   0 so the production runs do not call it at all; on the device it vanishes. */
+#ifdef ADCP_DEVICE
+#define ADCP_PROBE(...) ((void)0)
+#else
+#define ADCP_PROBE(...) tests(__VA_ARGS__)
+#endif
+
 #ifdef ADCP_DEVICE
 #define ADCP_LOG(...)          ((void)0)
 #define ADCP_LOGF(params, ...) ((void)0)
@@ -420,7 +429,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 					//copybetween(chain, rep.swapChains[swapInd]);
 					if (rep.swapEnergy[swapInd] < 0) {
 						ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-						tests(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+						ADCP_PROBE(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					}
 
 					ADCP_LOG( "swap in best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
@@ -435,7 +444,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				//write out best solutions to output pdb
 				if (g_sim.currTargetEnergy < 0) {
 					ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-					tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+					ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 				}
 
 				//write to last element of swap pool;
@@ -525,7 +534,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						//fclose(rep.swapname);
 						if (rep.swapEnergy[swapInd] < 0) {
 							ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-							tests(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+							ADCP_PROBE(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 						}
 						copybetween(rep.swapChains[swapInd], chain);
 						rep.swapEnergy[swapInd] = g_sim.currTargetEnergy;
@@ -620,7 +629,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		//clean up
 		for (i = 0; i < swapLength + 1; i++) {
 			ADCP_LOGF(sim_params, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength + 1, i);
-			tests(rep.swapChains[i], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+			ADCP_PROBE(rep.swapChains[i], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 			freemem_chain(rep.swapChains[i]);
 			free(rep.swapChains[i]);
 		}
@@ -654,14 +663,14 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				//currTE = targetenergy(chain);
 				if (currTE - g_sim.targetBest < 0.0) {
 					ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-					tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+					ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					//lastTargetEnergy = currTE;
 					g_sim.targetBest = currTE;
 					//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), "Gary_Hack.pdb", totenergy(chain));
 				}
 			}
 			ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+			ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 			//lastTargetEnergy = currTE;
 			/* annealing or tempering swap */
 			if (--k == 0) {
@@ -722,7 +731,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				continue;
 #endif
 			ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
-			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
+			ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 		}
 	}
 	freemem_chain(chain2);
@@ -928,14 +937,14 @@ void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulatio
 	/* tests before projecting the peptide onto the CRANKITE model */
 	ADCP_LOGF(sim_params, "-+- PLAY BLOCK %5d -+-\n", i);
 	//	ADCP_LOGF(sim_params,"-+- before init %5d -+-\n", i);
-	tests(chain, biasmap, sim_params->tmask, sim_params, 0x1, NULL);
+	ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x1, NULL);
 	//	ADCP_LOGF(sim_params,"-+- end before init %5d -+-\n", i);
 
 	initialize(chain, chaint, sim_params); // PEPTIDE MODIFICATION!!
 	/* tests before projecting the peptide onto the CRANKITE model */
 	energy_matrix_calculate(chain, biasmap, &(sim_params->protein_model));
 	//	ADCP_LOGF(sim_params,"-+- after init %5d -+-\n", i);
-	tests(chain, biasmap, sim_params->tmask, sim_params, 0x10, NULL);
+	ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x10, NULL);
 	//	ADCP_LOGF(sim_params,"-+- end after init %5d -+-\n", i);
 }
 
