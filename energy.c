@@ -1224,55 +1224,8 @@ double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
          d_{12} is the distance between the charged atoms
    with \lambda = \infty
    without a cutoff distance */
-double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
-{
-	double q1, q2;
-	double d2, dist;
-
-	/* only for gamma atoms */
-	if (mod_params->use_gamma_atoms != NO_GAMMA) {
-		/* return 0 if 0 or negative */
-		if (mod_params->recip_dielectric_param <= 0.0)
-			return 0.0;
-
-		/* ignore if they are too close in the sequence */
-		/* works for multi-chain proteins */
-		if ((abs(a->num - b->num) < mod_params->electrostatic_min_separation) && (a->chainid == b->chainid))
-			return 0.0;
-
-		/* ignore if either is not charged */
-		if (a->etc & ELECTROSTATIC && b->etc & ELECTROSTATIC) {
-			q1 = charge(a->id, mod_params->sidechain_properties);
-			q2 = charge(b->id, mod_params->sidechain_properties);
-		} else {
-			return 0.0;
-		}
-
-		/*Nik's unphysical force */
-		/*if(q1 * q2 != 0){
-		 d2 = distance(a->g,b->g);
-	     dist = sqrt(d2);   
-	     if(dist < 4.5) return -mod_params->recip_dielectric_param;
-	     //if(dist > 5.5) return 0;
-	     return -mod_params->recip_dielectric_param * q1 * q2 * (5.5 - dist); 
-	   }*/
-
-		/* only count if both are charged */
-		if (q1 * q2 != 0) {
-			d2   = distance(a->g, b->g);
-			dist = sqrt(d2);
-			if (dist < 1.0)
-				dist = 1.0;
-			if (mod_params->debye_length_param > 0.0) /* screening */ {
-				return (q1 * q2) / dist * mod_params->recip_dielectric_param * exp(-dist / mod_params->debye_length_param);
-			} else /* no screening */ {
-				return (q1 * q2) / dist * mod_params->recip_dielectric_param;
-			}
-		}
-	}
-
-	return 0.0;
-}
+/* The screened Coulomb term between two charged side chains: the body lives in
+   energy_device.h now (A1's pattern). */
 
 /*
 	//no charges

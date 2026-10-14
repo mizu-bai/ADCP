@@ -177,7 +177,9 @@ double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params);
 double hydrophobic_low(double distance, double contact_cutoff, model_params *mod_params);
+#ifndef ADCP_DEVICE
 double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#endif
 double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic);
 
