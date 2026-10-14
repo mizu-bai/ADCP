@@ -23,7 +23,7 @@ mkdir -p "$D"
 cd "$SRC" || exit 1
 
 SERIAL="nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c probe.c \
-        rotation.c vec3.c params.c error.c checkpoint_io.c vdw.c canonicalAA.c"
+        rotation.c vec3.c params.c error.c checkpoint_io.c vdw.c canonicalAA.c random16.c"
 # ADCP_EXTRA carries defines that select an experimental arm (-DADCP_F32_MAPS
 # and the like).  It is part of the fingerprint so that two arms of the same
 # sources cannot report the same build identity.

@@ -95,6 +95,14 @@ static const double *g_lib_key_charges[ADCP_LIB_N];
 
 namespace {
 
+/* The once-only device setup is built lazily, and K replicas would race to
+   build it: two threads would each allocate a library table and both write
+   the shared pointer, leaving a torn table for everyone.  A mutex rather
+   than a forward-declared helper, because AdaptiveCpp compiles this file
+   twice and rejects a repeated static declaration as ambiguous. */
+#include <mutex>
+static std::mutex g_dev_init_mutex;
+
 struct DevState {
 	sycl::queue *q = nullptr;
 
@@ -175,6 +183,11 @@ static size_t h_stage_out_cap = 0;
 sycl::queue &dev_queue()
 {
 	if (!g_dev.q) {
+		/* g_dev is thread-local, so there is no race on the pointer itself;
+		   the lock is for AdaptiveCpp's runtime, which is not ready to have
+		   K threads create queues at the same moment -- that segfaulted. */
+		std::lock_guard<std::mutex> lk(g_dev_init_mutex);
+
 		sycl::device d = pick_device();
 		g_dev.q = new sycl::queue{d, sycl::property::queue::in_order{}};
 		fprintf(stderr, "SYCL device: %s (%s)\n",
@@ -252,8 +265,16 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	/* The library table is built lazily by whoever needs it first; the flat
 	   path needs it too now.  Without this the branch below never fires --
 	   which is exactly what the instrumentation reported the first time. */
-	if (!g_shared.lib_ready)
-		sycl_libs_init();
+	{
+		std::lock_guard<std::mutex> lk(g_dev_init_mutex);
+
+		{
+			std::lock_guard<std::mutex> lk(g_dev_init_mutex);
+
+			if (!g_shared.lib_ready)
+				sycl_libs_init();
+		}
+	}
 
 	/* If the caller hands us a library the device already has, use the
 	   resident copy and send only what really changes per call: setCoords.
@@ -946,6 +967,8 @@ static int probe_clash_f32(sycl::queue &q)
 
 static int clash_f32_on(void)
 {
+	std::lock_guard<std::mutex> lk(g_dev_init_mutex);
+
 	if (g_shared.clash_f32 < 0)
 		g_shared.clash_f32 = probe_clash_f32(dev_queue());
 	return g_shared.clash_f32;
@@ -989,8 +1012,12 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 	using clk = std::chrono::steady_clock;
 	auto t0 = clk::now();
 
-	if (!g_shared.lib_ready)
-		sycl_libs_init();
+	{
+		std::lock_guard<std::mutex> lk(g_dev_init_mutex);
+
+		if (!g_shared.lib_ready)
+			sycl_libs_init();
+	}
 
 	const int np = nbRot * nbAtoms;
 	const size_t n_dbl = (size_t)np * 3;
