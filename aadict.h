@@ -66,7 +66,9 @@ double sidechain_vdw_depth(char id, int which_gamma, sidechain_properties_ *side
 #ifndef ADCP_DEVICE
 double sidechain_vdw_depth_sqrt(char id, int which_gamma, sidechain_properties_ *sidechain_properties);
 #endif
+#ifndef ADCP_DEVICE
 double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *sidechain_properties);
+#endif
 unsigned int hydrophobic_atoms_list(char id, sidechain_properties_ *sidechain_properties);
 #ifndef ADCP_DEVICE
 int hbond_donor(char id, int atom, sidechain_properties_ *sidechain_properties);

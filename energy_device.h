@@ -735,6 +735,92 @@ ADCP_DEV_INLINE double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_par
 	return erg;
 }
 
+/* Leaf for hydrophobic(): moved with its siblings.  Declarations guarded:
+   peptide.h(1). */
+ADCP_DEV_INLINE int contact(AA *a, AA *b, model_params *mod_params)
+{
+	vec3 x, y;
+
+	lincomb(x, 1. - mod_params->part, a->ca, mod_params->part, a->cb);
+	lincomb(y, 1. - mod_params->part, b->ca, mod_params->part, b->cb);
+
+	if (distance(x, y) > mod_params->touch2)
+		return 0;
+
+	if (-1.0 < mod_params->split && mod_params->split < 1.0) {
+		subtract(x, a->cb, a->ca);
+		subtract(y, b->cb, b->ca);
+
+		if (cosine(x, y) < mod_params->split)
+			return 0;
+	}
+
+	return 1;
+}
+
+/* Leaf for hydrophobic(): moved with its siblings.  Declarations guarded:
+   energy.h(1). */
+ADCP_DEV_INLINE double hydrophobic_low(double distance /* distance of the 2 atoms */,
+			      double contact_cutoff /* sum of their contact radii */,
+			      model_params *mod_params)
+{
+	if (distance > contact_cutoff + mod_params->hydrophobic_cutoff_range)
+		return 0.0;
+	if (distance < contact_cutoff)
+		return 1.0;
+	return (distance - contact_cutoff) / mod_params->hydrophobic_cutoff_range;
+}
+
+/* Leaf for hydrophobic(): moved with its siblings.  Declarations guarded:
+   aadict.h(1). */
+ADCP_DEV_INLINE double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+	if ((i = convert_to_index(id)) != -1) {
+		if (atom == CB_) {
+			return sidechain_properties[i].hydrophobic_contact_radius_CB;
+		} else if (atom == G__) {
+			return sidechain_properties[i].hydrophobic_contact_radius_G1;
+		} else if (atom == G2_) {
+			return sidechain_properties[i].hydrophobic_contact_radius_G2;
+		} else {
+#ifndef ADCP_DEVICE
+			fprintf(stderr, "Unknown value %x of binary atom code, must be %x, %x or %x.\n", atom, CB_, G__, G2_);
+#endif
+		}
+	}
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
+}
+
+/* Leaf for hydrophobic(): moved with its siblings.  Declarations guarded:
+   energy.h(1). */
+ADCP_DEV_INLINE int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params)
+{
+	/* works for multi-chain proteins */
+	if ((abs(a->num - b->num) < mod_params->hydrophobic_min_separation) && (a->chainid == b->chainid))
+		return 0;
+
+	/* hydrophobic -- hydrophobic */
+	if ((a->etc & HYDROPHOBIC) && (b->etc & HYDROPHOBIC))
+		return 2;
+	if ((a->etc & HYDROPHOBIC) && (b->etc & AMPHIPATHIC))
+		return 1;
+	if ((a->etc & AMPHIPATHIC) && (b->etc & HYDROPHOBIC))
+		return 1;
+
+	/* hydrophobic -- polar */
+	/* this accounts for the fewer polar -- polar interactions */
+	if (a->etc & HYDROPHOBIC)
+		return -2;
+	if (b->etc & HYDROPHOBIC)
+		return -2;
+
+	return 0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

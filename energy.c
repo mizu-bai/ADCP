@@ -894,29 +894,8 @@ double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
    2 if both amino acids are hydrophobic,
    1 if one amino acid is hydrophobic, and the other one is amphipathic,
    0 otherwise */
-inline int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params)
-{
-	/* works for multi-chain proteins */
-	if ((abs(a->num - b->num) < mod_params->hydrophobic_min_separation) && (a->chainid == b->chainid))
-		return 0;
-
-	/* hydrophobic -- hydrophobic */
-	if ((a->etc & HYDROPHOBIC) && (b->etc & HYDROPHOBIC))
-		return 2;
-	if ((a->etc & HYDROPHOBIC) && (b->etc & AMPHIPATHIC))
-		return 1;
-	if ((a->etc & AMPHIPATHIC) && (b->etc & HYDROPHOBIC))
-		return 1;
-
-	/* hydrophobic -- polar */
-	/* this accounts for the fewer polar -- polar interactions */
-	if (a->etc & HYDROPHOBIC)
-		return -2;
-	if (b->etc & HYDROPHOBIC)
-		return -2;
-
-	return 0;
-}
+/* Leaf for hydrophobic(): the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Low level routine to calculate 2 atoms hydrophobic energy contribution
    E = -k_h * f(d(a,b)) * intensity,     if a and b are in contact
@@ -952,16 +931,8 @@ inline int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_par
 
 /* Low level routine to calculate 2 atoms hydrophobic energy contribution */
 /* R. Srinivasan et al., PNAS 96(25), 14258--14263 (1999) */
-inline double hydrophobic_low(double distance /* distance of the 2 atoms */,
-			      double contact_cutoff /* sum of their contact radii */,
-			      model_params *mod_params)
-{
-	if (distance > contact_cutoff + mod_params->hydrophobic_cutoff_range)
-		return 0.0;
-	if (distance < contact_cutoff)
-		return 1.0;
-	return (distance - contact_cutoff) / mod_params->hydrophobic_cutoff_range;
-}
+/* Leaf for hydrophobic(): the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Energy contribution of hydrophobic interaction between a and b
    E = -k_h * f(d(a,b)) * intensity,     if a and b are in contact

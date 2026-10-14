@@ -212,7 +212,9 @@ int hdonor(AA *, AA *, model_params *mod_params);
 #ifndef ADCP_DEVICE
 double hstrength(vec3, vec3, vec3, vec3, model_params *mod_params);
 #endif
+#ifndef ADCP_DEVICE
 int contact(AA *, AA *, model_params *mod_params);
+#endif
 int aligned(AA *, AA *);
 
 /* peptide chain i/o */

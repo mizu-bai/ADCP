@@ -422,23 +422,8 @@ unsigned int hydrophobic_atoms_list(char id, sidechain_properties_ *sidechain_pr
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid
    atom:  binary atom code */
-double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-	if ((i = convert_to_index(id)) != -1) {
-		if (atom == CB_) {
-			return sidechain_properties[i].hydrophobic_contact_radius_CB;
-		} else if (atom == G__) {
-			return sidechain_properties[i].hydrophobic_contact_radius_G1;
-		} else if (atom == G2_) {
-			return sidechain_properties[i].hydrophobic_contact_radius_G2;
-		} else {
-			fprintf(stderr, "Unknown value %x of binary atom code, must be %x, %x or %x.\n", atom, CB_, G__, G2_);
-		}
-	}
-	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
-	return 0.0;
-}
+/* Leaf for hydrophobic(): the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Function to return the charge of the side chain bead
    that was stored in the sidechain_properties library.

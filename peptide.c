@@ -1144,26 +1144,8 @@ double hstrength_linear(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params
 /* Check if amino acids a and b are in contact,
    that is the CA or CB atoms of d(a,b) < touch2.
    This is a very crude algorithm, and it does not work for gamma atoms. */
-int contact(AA *a, AA *b, model_params *mod_params)
-{
-	vec3 x, y;
-
-	lincomb(x, 1. - mod_params->part, a->ca, mod_params->part, a->cb);
-	lincomb(y, 1. - mod_params->part, b->ca, mod_params->part, b->cb);
-
-	if (distance(x, y) > mod_params->touch2)
-		return 0;
-
-	if (-1.0 < mod_params->split && mod_params->split < 1.0) {
-		subtract(x, a->cb, a->ca);
-		subtract(y, b->cb, b->ca);
-
-		if (cosine(x, y) < mod_params->split)
-			return 0;
-	}
-
-	return 1;
-}
+/* Leaf for hydrophobic(): the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Check if the side chains of two amino acids point in the same direction. */
 int aligned(AA *a, AA *b)

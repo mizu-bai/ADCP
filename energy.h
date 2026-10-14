@@ -179,8 +179,12 @@ double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #endif
 double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#ifndef ADCP_DEVICE
 int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params);
+#endif
+#ifndef ADCP_DEVICE
 double hydrophobic_low(double distance, double contact_cutoff, model_params *mod_params);
+#endif
 #ifndef ADCP_DEVICE
 double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #endif
