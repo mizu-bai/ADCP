@@ -1435,6 +1435,88 @@ ADCP_DEV_INLINE double global_energy(int start, int end, Chain *chain, Chaint *c
 	return ans;
 }
 
+/* The two vdW potentials, selected once per caller.  vdw.c used to assign a
+   function pointer (vdw_fn) and call through it at ~150 call sites; device
+   code cannot call through a pointer, so the selection is a direct branch
+   here and vdw.c defines vdw_fn as a macro over this. */
+double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+{
+	double p = Rmin;
+	double dis2, sqp;
+
+	dis2 = distance(r1, r2);
+	sqp  = 0.95 * p * p; // arbitrary adjustment
+
+	//return (dis2 < sqp) ? 10.4 * sqp / dis2 : 0.0;
+
+	//clash_energy_at_hard_cutoff = 6.5;
+	return (dis2 < sqp) ? clash_energy_at_hard_cutoff * sqp / dis2 : 0.0;
+}
+
+/* Lennard-Jones potential:
+   Energy contribution of vdW interaction
+     E = max{ clash_energy_at_hard_cutoff ; 4 * depth * ( (Rmin/|r1-r2|)^12 - (Rmin/|r1-r2|)^6 ) },    if    dist2 < (0.4 * Rmin^2)
+     E = depth * ( (Rmin/|r1-r2|)^12 - (Rmin/|r1-r2|)^6 ),    if    dist2 > (Rmin * vdw_rel_cutoff)^2
+     E =  0.0 (RT)    otherwise
+   r1: position of atom1
+   r2: position of atom2
+   Rmin: the minimum energy separation of the two atoms
+   depth: the energy at the minimum energy separation, that is the depth of the potential well
+   vdw_rel_cutoff: the cutoff of the potential is (Rmin * vdw_rel_cutoff)
+   energy_shift: the energy at the cutoff, to be subtracted to have continuous a function */
+double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+{
+	double dis2, p6; // p12;
+	int clashing = 0;
+	dis2	     = distance(r1, r2);
+	double Rmin2 = Rmin * Rmin;
+	// apply cutoff
+	//fprintf(stderr,"vdw_rel_cutoff: %g",vdw_rel_cutoff);
+	//fprintf(stderr,"Rmin2: %g",Rmin2);
+	//fprintf(stderr,"vec3 atom1: %g",r1[0]);
+	//fprintf(stderr," %g",r1[1]);
+	//fprintf(stderr," %g",r1[2]);
+	//fprintf(stderr,"vec3 atom2: %g",r2[0]);
+	//fprintf(stderr," %g",r2[1]);
+	//fprintf(stderr," %g",r2[2]);
+	//fprintf(stderr," dis2: %g\n",dis2);
+	if (dis2 > (vdw_rel_cutoff * vdw_rel_cutoff * Rmin2)) {
+		//		fprintf(stderr,"return 0 dis2 %g\n",dis2);
+		return 0.0;
+		//	} else {
+		//		fprintf(stderr,"return non0 dis2 %g\n",dis2);
+	}
+	// set a max energy at an inner cutoff
+	if (dis2 < 0.4 * Rmin2) {
+		// return clash value
+		clashing = 1; //return clash_energy_at_hard_cutoff;
+		dis2	 = 0.4 * Rmin2;
+	}
+
+	// calculate energy, with energy shifted to 0 at the cutoff
+	p6 = Rmin2 / dis2;
+	p6 *= (p6 * p6);
+
+	double ans = depth * p6 * (p6 - 2.0) - energy_shift;
+	if (clashing) {
+		if (ans > clash_energy_at_hard_cutoff)
+			return ans;
+		else
+			return clash_energy_at_hard_cutoff;
+	} else {
+		return ans;
+	}
+}
+
+ADCP_DEV_INLINE double vdw_dispatch(int vdw_potential, vec3 r1, vec3 r2, double Rmin,
+				    double depth, double vdw_rel_cutoff, double energy_shift,
+				    double clash_energy_at_hard_cutoff)
+{
+	if (vdw_potential == HARD_CUTOFF_VDW_POTENTIAL)
+		return vdw_hard_cutoff(r1, r2, Rmin, depth, vdw_rel_cutoff, energy_shift, clash_energy_at_hard_cutoff);
+	return vdw_lj(r1, r2, Rmin, depth, vdw_rel_cutoff, energy_shift, clash_energy_at_hard_cutoff);
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

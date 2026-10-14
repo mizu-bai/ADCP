@@ -16,6 +16,13 @@ extern const double clash_energy_at_hard_cutoff;
 /* energy functions */
 double clash(AA *a, model_params *mod_params);
 double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff);
+/* Device-shared: defined in energy_device.h, where it is static inline under
+   ADCP_DEVICE.  vdw.c calls it through the vdw_fn macro, so without this
+   prototype C99 assumes an int return and the energies are garbage. */
+#ifndef ADCP_DEVICE
+double vdw_dispatch(int vdw_potential, vec3 r1, vec3 r2, double Rmin, double depth,
+		    double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff);
+#endif
 double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff);
 double exclude_neighbor(AA *a, AA *b, model_params *mod_params);
 double HHvDW(AA *a, AA *b);
