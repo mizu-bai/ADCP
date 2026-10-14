@@ -64,7 +64,14 @@ double *crossprod(vec3, vec3, vec3);
 double *schurprod(vec3, vec3, vec3);
 double triprod(vec3, vec3, vec3);
 double *triarea(vec3, vec3, vec3, vec3);
+/* distance()'s body is in energy_device.h, where it is `static inline` under
+   ADCP_DEVICE.  A static definition after a non-static declaration is
+   ill-formed, so the device translation unit does not get the declaration: it
+   gets the definition, and calls it from the same unit (energy.h guards its
+   own device-shared prototypes the same way). */
+#ifndef ADCP_DEVICE
 double distance(vec3, vec3);
+#endif
 double pointline(vec3, vec3, vec3);
 double lineline(vec3, vec3, vec3, vec3);
 double *triprjct(vec3, vec3, vec3, vec3, vec3);

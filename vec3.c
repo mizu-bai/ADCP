@@ -131,17 +131,8 @@ double *triarea(vec3 abc, vec3 a, vec3 b, vec3 c)
 	return abc;
 }
 
-/* square distance between two points */
-double distance(vec3 a, vec3 b)
-{
-	double x, y, z;
-
-	x = a[0] - b[0];
-	y = a[1] - b[1];
-	z = a[2] - b[2];
-
-	return x * x + y * y + z * z;
-}
+/* square distance between two points: the body lives in energy_device.h now, so
+   the host and the device pass share one definition (A1's pattern). */
 
 /* square point-line distance */
 double pointline(vec3 a, vec3 b, vec3 v)

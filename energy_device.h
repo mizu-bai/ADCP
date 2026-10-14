@@ -79,6 +79,22 @@ ADCP_DEV_INLINE double locenergy(Chain *chain)
 	return toten;
 }
 
+/* The geometry the energy graph is written in terms of.  distance() returns the
+   *square* of the separation -- cyclic_energy takes its sqrt -- and it is a
+   leaf: no state, no diagnostics, so the device pass can use the host's own
+   body instead of a second transcription.  The prototype stays in vec3.h and
+   this is the only definition now, so vec3.c's copy is gone. */
+ADCP_DEV_INLINE double distance(vec3 a, vec3 b)
+{
+	double x, y, z;
+
+	x = a[0] - b[0];
+	y = a[1] - b[1];
+	z = a[2] - b[2];
+
+	return x * x + y * y + z * z;
+}
+
 ADCP_DEV_INLINE void vectorProduct(float *a, float *b, float *c)
 {
 	c[0] = a[1] * b[2] - a[2] * b[1];
