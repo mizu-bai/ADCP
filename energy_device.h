@@ -116,6 +116,13 @@ ADCP_DEV_INLINE double dotprod(vec3 a, vec3 b)
 	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/* Square length: with dotprod() it is what angle(), dihedral() and excess() are
+   written in terms of.  Prototype stays in vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double square(vec3 a)
+{
+	return a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a

@@ -62,7 +62,9 @@ double *lincomb(vec3, scalar, vec3, scalar, vec3);
 #ifndef ADCP_DEVICE
 double dotprod(vec3, vec3);
 #endif
+#ifndef ADCP_DEVICE
 double square(vec3);
+#endif
 double invsquare(vec3);
 double *crossprod(vec3, vec3, vec3);
 double *schurprod(vec3, vec3, vec3);
