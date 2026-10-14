@@ -61,7 +61,7 @@ struct AdcpLib {
 #define ADCP_LIB_N 26
 #define ADCP_LIB_IDX(c) ((c) - 'A')
 
-/* Host mirror of g_dev.lib_tbl.  It holds the *device* pointers, which is what
+/* Host mirror of g_shared.lib_tbl.  It holds the *device* pointers, which is what
    lets the flat path use the resident library without reading device memory. */
 static AdcpLib g_lib_host[ADCP_LIB_N];
 static int g_lib_host_n = 0;
@@ -97,8 +97,6 @@ namespace {
 
 struct DevState {
 	sycl::queue *q = nullptr;
-	struct map_state grid{};
-	bool maps_ready = false;
 
 	double *coords = nullptr; size_t cap_coords = 0;
 	int *atypes = nullptr; size_t cap_atypes = 0;
@@ -121,8 +119,6 @@ struct DevState {
 	long chain_calls = 0;	/* ADenergyNoClash calls answered by one launch */
 
 	/* --- cooperative path ------------------------------------------- */
-	AdcpLib *lib_tbl = nullptr;	/* device copy of the library table */
-	bool lib_ready = false;
 	int coop_wg = 0;		/* work-group size, 0 = unset */
 	AA *aa_in = nullptr; size_t cap_aa_in = 0;
 	double *d_coords1 = nullptr; size_t cap_d_coords1 = 0;
@@ -136,14 +132,30 @@ struct DevState {
 	AA *d_aa_temp = nullptr; size_t cap_aa_temp = 0;
 	double *d_ade = nullptr; size_t cap_ade = 0;
 	double *d_rnd_c = nullptr; size_t cap_rnd_c = 0;
-	int clash_f32 = -1;	/* measured, see probe_clash_f32() */
 	double *d_out1 = nullptr; size_t cap_d_out1 = 0;
 	float *d_tcall = nullptr; size_t cap_d_tcall = 0;
 	float *d_scall = nullptr; size_t cap_d_scall = 0;
 	float *d_ctall = nullptr; size_t cap_d_ctall = 0;
 };
 
-DevState g_dev;
+/* Written once, at upload time, and read by every call: the nine grid maps
+   live in file-scope statics, and this is the metadata that goes with them.
+   With K replicas in one process these must be shared -- a second copy would
+   mean a second 17 MB of device memory for no reason -- while everything else
+   in DevState is per-call scratch and becomes thread-local below. */
+struct DevShared {
+	struct map_state grid{};
+	bool maps_ready = false;
+	AdcpLib *lib_tbl = nullptr;
+	bool lib_ready = false;
+	int clash_f32 = -1;		/* measured once, see probe_clash_f32() */
+};
+
+static DevShared g_shared;
+
+/* Per-thread: the queue (SYCL forbids concurrent use of one queue), every
+   staging buffer a call writes, and the accounting counters. */
+static __thread DevState g_dev;
 
 sycl::device pick_device()
 {
@@ -198,30 +210,30 @@ void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
 	sycl::queue &q = dev_queue();
 	size_t n = (size_t)NX * NY * NZ;
 
-	g_dev.grid.NX = NX; g_dev.grid.NY = NY; g_dev.grid.NZ = NZ;
-	g_dev.grid.centerX = centerX; g_dev.grid.centerY = centerY;
-	g_dev.grid.centerZ = centerZ; g_dev.grid.spacing = spacing;
-	g_dev.grid.gridHalfX = (NX - 1) / 2;
-	g_dev.grid.gridHalfY = (NY - 1) / 2;
-	g_dev.grid.gridHalfZ = (NZ - 1) / 2;
-	g_dev.grid.planeXY = NX * NY;
-	g_dev.grid.gridTotal = NX * NY * NZ;
-	g_dev.grid.gridMaxX = NX - 1;
-	g_dev.grid.gridMaxY = NY - 1;
-	g_dev.grid.gridMaxZ = NZ - 1;
+	g_shared.grid.NX = NX; g_shared.grid.NY = NY; g_shared.grid.NZ = NZ;
+	g_shared.grid.centerX = centerX; g_shared.grid.centerY = centerY;
+	g_shared.grid.centerZ = centerZ; g_shared.grid.spacing = spacing;
+	g_shared.grid.gridHalfX = (NX - 1) / 2;
+	g_shared.grid.gridHalfY = (NY - 1) / 2;
+	g_shared.grid.gridHalfZ = (NZ - 1) / 2;
+	g_shared.grid.planeXY = NX * NY;
+	g_shared.grid.gridTotal = NX * NY * NZ;
+	g_shared.grid.gridMaxX = NX - 1;
+	g_shared.grid.gridMaxY = NY - 1;
+	g_shared.grid.gridMaxZ = NZ - 1;
 	for (int t = 0; t < 9; t++) {
 		adcp_map_t *d = sycl::malloc_device<adcp_map_t>(n, q);
 		if (!d) { fprintf(stderr, "SYCL: cannot allocate grid map %d\n", t); exit(1); }
 		q.memcpy(d, maps[t], n * sizeof(adcp_map_t));
-		g_dev.grid.gridmapvalues[t] = d;
+		g_shared.grid.gridmapvalues[t] = d;
 	}
 	q.wait();
 	/* Publish the map state to the device before anything reads it. */
 	{
-		struct map_state ms = g_dev.grid;
+		struct map_state ms = g_shared.grid;
 		q.single_task([ms]() { g_map_dev = ms; }).wait();
 	}
-	g_dev.maps_ready = true;
+	g_shared.maps_ready = true;
 	fprintf(stderr, "SYCL: %d grid maps resident on device (%.1f MB)\n",
 		9, 9.0 * n * sizeof(double) / (1024 * 1024));
 }
@@ -232,7 +244,7 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 			 float *tc_out, float *score_out, float *center_out,
 			 int lib_idx)
 {
-	if (!g_dev.maps_ready)
+	if (!g_shared.maps_ready)
 		return;
 
 	sycl::queue &q = dev_queue();
@@ -240,13 +252,13 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	/* The library table is built lazily by whoever needs it first; the flat
 	   path needs it too now.  Without this the branch below never fires --
 	   which is exactly what the instrumentation reported the first time. */
-	if (!g_dev.lib_ready)
+	if (!g_shared.lib_ready)
 		sycl_libs_init();
 
 	/* If the caller hands us a library the device already has, use the
 	   resident copy and send only what really changes per call: setCoords.
 	   Anything unrecognised falls back to the old upload path. */
-	if (lib_idx >= 0 && lib_idx < ADCP_LIB_N && g_dev.lib_ready &&
+	if (lib_idx >= 0 && lib_idx < ADCP_LIB_N && g_shared.lib_ready &&
 	    g_lib_host[lib_idx].nbRot == nbRot && g_lib_host[lib_idx].nbAtoms == nbAtoms) {
 		coords	= g_lib_host[lib_idx].coords;
 		atypes	= g_lib_host[lib_idx].atypes;
@@ -318,7 +330,7 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 		q.memcpy(g_dev.atypes, atypes, n_at * sizeof(int));
 	}
 
-	struct map_state grid = g_dev.grid;
+	struct map_state grid = g_shared.grid;
 	/* pk_out ensured up front: the kernel writes into it. */
 	const size_t o_tc = (size_t)nbRot * nbAtoms * 3;
 	const size_t o_sc = (size_t)nbRot;
@@ -795,9 +807,9 @@ void sycl_libs_init(void)
 	}
 	memcpy(g_lib_host, tbl, sizeof(tbl));
 	g_lib_host_n = n;
-	g_dev.lib_tbl = sycl::malloc_device<AdcpLib>(ADCP_LIB_N, q);
-	q.memcpy(g_dev.lib_tbl, tbl, sizeof(tbl)).wait();
-	g_dev.lib_ready = true;
+	g_shared.lib_tbl = sycl::malloc_device<AdcpLib>(ADCP_LIB_N, q);
+	q.memcpy(g_shared.lib_tbl, tbl, sizeof(tbl)).wait();
+	g_shared.lib_ready = true;
 }
 
 int sycl_lib_index(const void *coords, const int *atypes, const double *charges)
@@ -934,9 +946,9 @@ static int probe_clash_f32(sycl::queue &q)
 
 static int clash_f32_on(void)
 {
-	if (g_dev.clash_f32 < 0)
-		g_dev.clash_f32 = probe_clash_f32(dev_queue());
-	return g_dev.clash_f32;
+	if (g_shared.clash_f32 < 0)
+		g_shared.clash_f32 = probe_clash_f32(dev_queue());
+	return g_shared.clash_f32;
 }
 
 /* Whether sycl_score_rotamers_coop() will run.  The caller has to know before
@@ -946,7 +958,7 @@ static int clash_f32_on(void)
    guards at the top of sycl_score_rotamers_coop(). */
 int sycl_score_rotamers_coop_ready(int nbRot, int nbAtoms)
 {
-	if (!coop_enabled() || !g_dev.maps_ready)
+	if (!coop_enabled() || !g_shared.maps_ready)
 		return 0;
 	(void)clash_f32_on();
 	if (nbRot <= 0 || nbAtoms <= 0)
@@ -968,7 +980,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 {
 	if (!coop_enabled())
 		return 0;
-	if (!g_dev.maps_ready || nbRot <= 0 || nbAtoms <= 0)
+	if (!g_shared.maps_ready || nbRot <= 0 || nbAtoms <= 0)
 		return 0;
 	if (nbRot > ADCP_MAX_ROT || nbRot * nbAtoms > ADCP_MAX_PAIRS)
 		return 0;
@@ -977,7 +989,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 	using clk = std::chrono::steady_clock;
 	auto t0 = clk::now();
 
-	if (!g_dev.lib_ready)
+	if (!g_shared.lib_ready)
 		sycl_libs_init();
 
 	const int np = nbRot * nbAtoms;
@@ -1012,7 +1024,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 
 	auto t1 = clk::now();
 
-	struct map_state grid = g_dev.grid;
+	struct map_state grid = g_shared.grid;
 	AA *d_aa = g_dev.aa_in;
 	double *d_coords = g_dev.d_coords1;
 	int *d_atypes = g_dev.d_atypes1;
@@ -1460,7 +1472,7 @@ int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
 	int direction = 1, ndraw = 0, np_max = 1, nr_max = 1;
 	int i, m, j, k;
 
-	if (!chain_on() || !g_dev.maps_ready || NAA < 2)
+	if (!chain_on() || !g_shared.maps_ready || NAA < 2)
 		return 0;
 	if (start < 1 || end > NAA - 1 || nm <= 0)
 		return 0;
@@ -1470,7 +1482,7 @@ int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
 	{
 		sycl::queue &q = dev_queue();
 
-		if (!g_dev.lib_ready)
+		if (!g_shared.lib_ready)
 			sycl_libs_init();
 
 		/* local memory is sized for the largest library this chain can meet */
@@ -1541,7 +1553,7 @@ int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
 			ChainArgs A;
 			A.abase = g_dev.d_aa_base;
 			A.atemp = (chaint != NULL) ? g_dev.d_aa_temp : NULL;
-			A.lib = g_dev.lib_tbl;
+			A.lib = g_shared.lib_tbl;
 			A.rnd = g_dev.d_rnd_c;
 			A.ade = g_dev.d_ade;
 			A.NAA = NAA;
@@ -1554,7 +1566,7 @@ int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
 			A.use_side = use_side;
 			A.clash_f32 = clash_f32_on();
 
-			struct map_state grid = g_dev.grid;
+			struct map_state grid = g_shared.grid;
 
 			if (getenv("ADCP_CHAIN_TRACE"))
 				fprintf(stderr, "SYCL chain: abase=%p atemp=%p lib=%p ade=%p rnd=%p NAA=%d nm=%d np_max=%d nr_max=%d WI=%d\n",
