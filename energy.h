@@ -203,6 +203,12 @@ double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 double lowlevel_sbond(AA *a, AA *b, model_params *mod_params);
 #endif
 
+/* Device-shared: its body is in energy_device.h, where it is static inline
+   under ADCP_DEVICE, so that unit must not see the declaration. */
+#ifndef ADCP_DEVICE
+double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params);
+#endif
+
 #endif
 double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic);
 
