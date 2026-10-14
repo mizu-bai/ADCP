@@ -20,6 +20,8 @@ ARMS=${2:-both}
 W=$HOME/MetaNovas/repro_$SB
 STORE=$HOME/MetaNovas/adcp-stat3/20x1000000_$SB
 
+rm -rf "$W"; mkdir -p "$W"	# no leftovers: a stale arm once survived a rewrite
+
 SUITE_OLD=$HOME/MetaNovas/ADFRsuite_w025		# what the corpus was made with
 SUITE_NEW=$HOME/MetaNovas/suites/fp64			# the current build, installed
 
