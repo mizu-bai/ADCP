@@ -1,3 +1,4 @@
+#include <stddef.h>   /* size_t: energy.c and main.c include this header too */
 #include "adcp_map.h"
 /* sycl_score.h -- SYCL offload of the rotamer scoring inner loop.
  *
@@ -75,3 +76,8 @@ void sycl_report(void);
 
 #endif /* USE_SYCL */
 #endif /* SYCL_SCORE_H */
+
+/* Phase A1's RNG buffer: fill it from the host's rand() stream before a kernel
+   launch.  Declared with size_t, not std::size_t -- this header is included by
+   C translation units (energy.c, main.c) as well as the device one. */
+void adcp_rng_fill(size_t n);

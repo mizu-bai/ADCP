@@ -40,6 +40,32 @@
 unsigned *g_randbuf = nullptr;
 unsigned  g_randidx = 0;
 
+/* Fill the buffer ADCP_RAND's device branch reads.  The host draws rand() into
+   it in the order the host engine would take it -- the kernel runs the same
+   code, so the same values land on the same draws -- and the kernel consumes
+   them in order (docs/device-resident-loop.md, "The RNG buffer, concretely").
+   Shared memory because the host writes it and the device reads it; the caller
+   sizes n from the measured 21.3 draws per step times the batch length, times
+   whatever margin the tail needs.  Nothing calls this yet: the kernel that
+   consumes the buffer does not exist. */
+void adcp_rng_fill(size_t n)
+{
+	static unsigned *buf = nullptr;
+	static size_t cap = 0;
+
+	if (n > cap) {
+		if (buf)
+			sycl::free(buf, dev_queue());
+		buf = sycl::malloc_shared<unsigned>(n, dev_queue());
+		cap = n;
+	}
+	for (size_t i = 0; i < n; ++i)
+		buf[i] = (unsigned)rand();
+
+	g_randbuf = buf;
+	g_randidx = 0;
+}
+
 #ifdef ADCP_DEVICE
 /* Defined here rather than in energy.c: this is the translation unit the device
    pass compiles, and a kernel cannot reach another unit's globals on this
