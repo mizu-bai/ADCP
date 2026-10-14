@@ -921,6 +921,37 @@ ADCP_DEV_INLINE double calculateRMSD(Chain *chain, Chain *chain2)
 	return (RMSD / (chain->NAA - 1));
 }
 
+ADCP_DEV_INLINE double lowlevel_sbond(AA *a, AA *b, model_params *mod_params)
+{
+	double dis = sqrt(distance(a->g, b->g));
+	double specific_strength;
+	specific_strength = linear_decay(dis, mod_params->Sbond_distance, mod_params->Sbond_cutoff);
+	if (specific_strength == 0.0)
+		return 0.0;
+	vec3 x, y, z;
+	subtract(x, a->g, a->cb);
+	subtract(y, b->g, a->g);
+	subtract(z, b->cb, b->g);
+
+	double ang1 = cosine(x, y);
+	if (ang1 > 0.5 || ang1 < 0)
+		return 0.0001;
+	ang1 = cosine(y, z);
+	if (ang1 > 0.5 || ang1 < 0)
+		return 0.0001;
+
+	double chi3 = -cosdihedral(x, y, z);
+	if (fabs(chi3) > mod_params->Sbond_dihedral_cutoff)
+		return 0.0001;
+	//specific_strength = specific_strength - 2 * (fabs(chi3) - mod_params->Sbond_dihedral_cutoff);
+	// we have an S-S bond
+	// compensate for CB(a)-CG(b) interactions
+	//double energy_comp = vdw(a->g, b->cb, mod_params->rs + mod_params->rcb) +
+	//		       vdw(a->cb, b->g, mod_params->rs + mod_params->rcb);
+	//return - specific_strength * mod_params->Sbond_strength - energy_comp;
+	return -specific_strength * mod_params->Sbond_strength;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
