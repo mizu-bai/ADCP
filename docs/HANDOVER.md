@@ -11,7 +11,7 @@ fresh session needs.
 | | |
 |---|---|
 | repo | `wsl2:~/MetaNovas/ADCP-vibe`, branch `cpp-port` |
-| HEAD | `dd88971 A1 step 1: the erg accessors are device-ready` |
+| HEAD | check it: `git log --oneline -3`.  The newest commit touching **engine code** is `dd88971 A1 step 1: the erg accessors are device-ready`, and the golden hash below belongs to it; docs-only commits sit above it, so this row cannot carry a live sha. |
 | tree | clean |
 | regression | `make check` passes, golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` |
 | main doc | `docs/device-chain.md`, 828 lines |
@@ -312,10 +312,15 @@ Read three things: this file (**section 4 is the operating manual**),
 commits.  Nothing else in the history is needed -- that is the point of the
 commit messages.
 
-**State.**  HEAD `dd88971`, tree clean, `make check` green with
-`a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f`.  All three
-hosts agree (`./adcp_sync.sh full` verifies it and refuses while Slurm has jobs
-in the queue).
+**State.**  The newest commit that touches **engine code** is `dd88971 A1 step 1:
+the erg accessors are device-ready`, and the golden hash belongs to it; tree clean,
+`make check` green with
+`a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f`.  Docs-only
+commits sit above it by design, so **check the sha, do not read one here** (`git log
+--oneline -3`).  The three copies agree.  `adcp_sync.sh` and `rsh.sh` are **Mac-side**
+scripts and do not exist on wsl2: run them from the Mac workspace root, one level
+above the repo copy.  `./adcp_sync.sh full` pushes mac -> wsl2 -> master, verifies
+every file on both trees, and refuses while Slurm has jobs in the queue (section 4).
 
 **Next action.**  A1: move the move machinery out of `metropolis.c`
 (`move`, `transmutate`, `transopt`, `rotate_cyclic`, and through them `allowed`
