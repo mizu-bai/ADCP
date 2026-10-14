@@ -30,6 +30,39 @@ struct map_state g_map_dev;
 
 #include "energy_device.h"
 
+#define MAXP 64
+static double sc[3 * MAXP];
+
+/* the fp64-only SoA scan, verbatim as it was before the fast path */
+static int clash_query_ref(const struct clash_state *cs, double x, double y, double z)
+{
+	int i, hit = 0;
+
+	for (i = 0; i < cs->n4; i++) {
+		double dx = x - cs->sx[i];
+		double dy = y - cs->sy[i];
+		double dz = z - cs->sz[i];
+		hit |= (dx * dx + dy * dy + dz * dz) < CLASH_R2;
+	}
+	return hit;
+}
+
+/* the padded SoA copy, built the way energy.c builds it */
+static double soa_x[MAXP + 4], soa_y[MAXP + 4], soa_z[MAXP + 4];
+
+static void soa_build(int n)
+{
+	int k;
+
+	for (k = 0; k < n; k++) {
+		soa_x[k] = sc[3 * k];
+		soa_y[k] = sc[3 * k + 1];
+		soa_z[k] = sc[3 * k + 2];
+	}
+	for (k = n; k < ((n + 3) & ~3); k++)
+		soa_x[k] = soa_y[k] = soa_z[k] = CLASH_PAD;
+}
+
 /* the fp64-only scan, verbatim as it was before the fast path */
 static int clash_scan_ref(double x, double y, double z, const double *setCoords, int ind)
 {
@@ -49,16 +82,33 @@ static double frand(double lo, double hi)
 	return lo + (hi - lo) * (rand() / (double)RAND_MAX);
 }
 
-#define MAXP 64
-static double sc[3 * MAXP];
-
-static unsigned long long cases, bad, band;
+static unsigned long long cases, bad, band, soa_cases, soa_bad;
 
 static void one(double x, double y, double z, int ind, const char *what, int verbose)
 {
 	int a = clash_scan_f32(x, y, z, sc, ind);
 	int b = clash_scan_ref(x, y, z, sc, ind);
 	int i;
+
+	/* the SoA form, against its fp64 reference */
+	{
+		struct clash_state cs;
+		int n = ind / 3, r, h;
+
+		soa_build(n);
+		cs.sx = soa_x; cs.sy = soa_y; cs.sz = soa_z;
+		cs.n = n; cs.n4 = (n + 3) & ~3; cs.valid = 1;
+		r = clash_query_ref(&cs, x, y, z);
+		h = clash_query_f32(&cs, x, y, z);
+		if (h < 0)
+			h = clash_query_ref(&cs, x, y, z);	/* the caller's fallback */
+		soa_cases++;
+		if (h != r) {
+			if (verbose && soa_bad < 20)
+				printf("SOA MISMATCH %s: fp32 %d fp64 %d n=%d\n", what, h, r, n);
+			soa_bad++;
+		}
+	}
 
 	cases++;
 	/* did this case force the fp64 path?  (ask the band, not the code) */
@@ -148,9 +198,10 @@ int main(int argc, char **argv)
 		one(x, y, z, ind, "far", 1);
 	}
 
-	printf("clash fp32 test: %llu cases, %llu mismatched, %llu inside the 1e-2 band\n",
+	printf("clash fp32 test: interleaved %llu cases, %llu mismatched, %llu inside the 1e-2 band\n",
 	       cases, bad, band);
-	printf("clash fp32 test: %s\n", bad == 0 ? "PASS" : "FAIL");
+	printf("clash fp32 test: SoA         %llu cases, %llu mismatched\n", soa_cases, soa_bad);
+	printf("clash fp32 test: %s\n", (bad == 0 && soa_bad == 0) ? "PASS" : "FAIL");
 	(void)k;
-	return bad == 0 ? 0 : 1;
+	return (bad == 0 && soa_bad == 0) ? 0 : 1;
 }

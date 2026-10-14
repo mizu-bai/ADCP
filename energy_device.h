@@ -84,6 +84,16 @@ ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, const double *, const int
 
 ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chaint *chaint, model_params *mod_params, int mod)
 {
+#ifndef ADCP_DEVICE
+#ifdef USE_SYCL
+	/* Stage 3a: the whole call in one launch.  Returns 0 -- without having
+	   drawn anything -- when it is not enabled, and then the body below runs
+	   exactly as it always did.  ADCP_CHAIN=1. */
+	if (sycl_adenergy_noClash(ADEnergies, start, end, chain, chaint, mod_params, mod))
+		return;
+#endif
+#endif
+
 	//MS what does mod do in ADenergyNoClash
 	/* only calculate for constrained amino acids */
 	/* TODO: add constraint type other than 1 */
@@ -434,6 +444,24 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 
 	//return energiesforward;
 	//free(coordsSet);
+
+#ifndef ADCP_DEVICE
+	if (getenv("ADCP_CHAIN_FP")) {
+		/* what this call produced, so the host body and the chain kernel can
+		   be compared call by call.  Values, not a hash of the struct: the
+		   struct has padding and hashing it compares bytes nobody wrote. */
+		int q;
+		AA *act = (chaint != NULL) ? chaint->aat : chain->aa;
+
+		fprintf(stderr, "FP mod=%d start=%d end=%d ad=", mod, start, end);
+		for (q = 0; q <= end - start; q++)
+			fprintf(stderr, "%.17g,", ADEnergies[q]);
+		fprintf(stderr, " scr=");
+		for (q = 0; q < chain->NAA; q++)
+			fprintf(stderr, "%d:%g:%g,", act[q].SCRot, act[q].g[0], act[q].g2[0]);
+		fprintf(stderr, "\n");
+	}
+#endif
 }
 
 #define CLASH_PAD  1e30		/* far outside any box: never a hit */
@@ -441,6 +469,35 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 #ifndef CLASH_R2
 #define CLASH_R2 4.84
 #endif
+
+/* The fp32 clash fast paths decide in fp32 wherever fp32 can and fall back to
+ * fp64 otherwise, so their result is identical to the fp64-only scan bit for
+ * bit rather than approximately.  The band is a derived bound on the fp32
+ * error, not a tuned constant: with u = 2^-24, converting the inputs to fp32,
+ * subtracting and summing each cost at most u in relative terms, and an ULP of
+ * slack is added at the cutoff so the fp32 constant cannot decide the wrong
+ * way:
+ *
+ *     |d2_fp32 - d2_fp64| <= 2u * sum_i |di| (|xi| + |si| + |di|) + 2u * d2
+ *
+ * CLASH_F32_U is 1.2e-7 = 2u with a little room.  For coordinates of 100 A that
+ * bound is ~1e-3, against a largest measured flip distance of 5.86e-6 over
+ * 2,290,624,280 point-tests on the 50,000-step case, and 3.6e-5 of tests land
+ * inside the band and take the fp64 path.  scripts/sycl/test_clash_f32.c
+ * covers the adversarial cases, which put d2 within 1e-9 of the cutoff.
+ *
+ * Where it is worth it is a property of the hardware, not of the code: on an
+ * AD102 SM fp64 runs at 1/64 rate, so the fp32 path took 32% off the
+ * cooperative kernel; on a CPU fp64 and fp32 issue at the same rate and only
+ * the vector width differs, so the bound's extra instructions can cancel it.
+ * docs/stage3a.md has both measurements. */
+#define CLASH_F32_U   1.2e-7f
+#define CLASH_F32_ULP 1e-6	/* > half an ULP of fp32 at 4.84, ~2.4e-7 */
+
+ADCP_DEV_INLINE float clash_absf(float v)
+{
+	return v < 0.f ? -v : v;
+}
 
 /* --- clash test ------------------------------------------------------------
  *
@@ -455,7 +512,8 @@ struct clash_state {
 	const double *sx;
 	const double *sy;
 	const double *sz;
-	int n4;		/* padded to a multiple of four for the vector loop */
+	int n;		/* real points; the fp32 scan stops here */
+	int n4;		/* padded to a multiple of four for the fp64 vector loop */
 	int valid;
 };
 
@@ -507,6 +565,50 @@ ADCP_DEV_INLINE int clash_query(const struct clash_state *cs,
 	return hit;
 }
 
+/* The fp32 scan over the SoA copy, which is the shape the CPU uses.
+ *
+ * Same construction as clash_scan_f32() below: decide in fp32 wherever fp32
+ * can, and report "cannot" (a negative return) when any point lands inside the
+ * bound around the cutoff, so the caller can redo the whole scan in fp64.  The
+ * caller's fp64 scan is the code that was there before, so the result is
+ * idempotent to it.
+ *
+ * The bound costs about ten extra vector instructions per batch, which on a CPU
+ * -- where fp64 and fp32 issue at the same rate and only the width differs
+ * (4 against 8 doubles) -- may well cancel the width.  That is what the
+ * measurement in docs/stage3a.md is for; on the device, where fp64 runs at
+ * 1/64 rate, it is a clear win. */
+/* (Not gated on ADCP_DEVICE: the SoA form is host-only in practice, but the
+   unit test compiles this header with ADCP_DEVICE to reach the device bodies,
+   and an unused static inline costs nothing there.) */
+ADCP_DEV_INLINE int clash_query_f32(const struct clash_state *cs,
+				    double x, double y, double z)
+{
+	const float fx = (float)x, fy = (float)y, fz = (float)z;
+	const float lo = (float)(CLASH_R2 - CLASH_F32_ULP);
+	const float hi = (float)(CLASH_R2 + CLASH_F32_ULP);
+	int i, hit = 0, unc = 0;
+
+	for (i = 0; i < cs->n; i++) {
+		const float sx = (float)cs->sx[i];
+		const float sy = (float)cs->sy[i];
+		const float sz = (float)cs->sz[i];
+		const float dx = fx - sx;
+		const float dy = fy - sy;
+		const float dz = fz - sz;
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		const float e = CLASH_F32_U *
+			(clash_absf(dx) * (clash_absf(fx) + clash_absf(sx) + clash_absf(dx)) +
+			 clash_absf(dy) * (clash_absf(fy) + clash_absf(sy) + clash_absf(dy)) +
+			 clash_absf(dz) * (clash_absf(fz) + clash_absf(sz) + clash_absf(dz)) +
+			 d2);
+
+		hit |= (d2 < lo - e);
+		unc |= (d2 >= lo - e) & (d2 <= hi + e);
+	}
+	return unc ? -1 : hit;
+}
+
 /* Interleaved setCoords, branchless, no transpose needed.  This is the fp64
    version, kept for the flat kernel: see clash_scan_f32() below for the
    measured reason the two exist. */
@@ -554,14 +656,6 @@ ADCP_DEV_INLINE int clash_scan(double x, double y, double z,
  * tests land inside the band and take the fp64 path.
  * scripts/sycl/test_clash_f32.c covers the adversarial cases, which put d2
  * within 1e-9 of the cutoff, and its random cases span 0.1 to 1000 A. */
-#define CLASH_F32_U   1.2e-7f
-#define CLASH_F32_ULP 1e-6	/* > half an ULP of fp32 at 4.84, ~2.4e-7 */
-
-ADCP_DEV_INLINE float clash_absf(float v)
-{
-	return v < 0.f ? -v : v;
-}
-
 ADCP_DEV_INLINE int clash_scan_f32(double x, double y, double z,
 				   const double *setCoords, int ind)
 {
@@ -1069,9 +1163,25 @@ ADCP_DEV_INLINE int checkClash(double x, double y, double z, double *setCoords, 
 	   SoA state is host-only and must not be compiled there. */
 	struct clash_state cs;
 
-	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz; cs.n4 = g_sn4; cs.valid = g_svalid;
-	if (cs.valid)
+	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz;
+	cs.n = g_sn; cs.n4 = g_sn4; cs.valid = g_svalid;
+	if (cs.valid) {
+#ifdef CLASH_F32_CPU
+		/* Measured 1.63x SLOWER than the fp64 scan on a 40-core Xeon node
+		   (15.2 s -> 24.7 s over 50,000 steps, bit-identical output), so it
+		   is off by default.  A CPU issues fp64 and fp32 at the same rate
+		   and only the width differs, while the bound costs about ten extra
+		   vector instructions per batch: 2.5 instructions per point for the
+		   fp64 scan against ~3.9 for this one, which is the 1.63x.  It pays
+		   only where fp64 is starved, i.e. on the device
+		   (clash_scan_f32(), where it is worth 32%).  docs/stage3a.md 10. */
+		const int h = clash_query_f32(&cs, x, y, z);
+
+		return h >= 0 ? h : clash_query(&cs, x, y, z);
+#else
 		return clash_query(&cs, x, y, z);
+#endif
+	}
 #endif
 	return clash_scan(x, y, z, setCoords, ind);
 }

@@ -44,6 +44,15 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
    cannot consume randomness. */
 int sycl_score_rotamers_coop_ready(int nbRot, int nbAtoms);
 
+/* The whole of ADenergyNoClash in one launch (stage 3a).  Returns 1 when it
+   ran, 0 when the caller must run the host body -- and it makes no draws
+   before it knows, so the engine's random stream cannot move either way.
+   Enabled by ADCP_CHAIN=1.  `mod_params` is void * because model_params has
+   no tag to forward-declare; sycl_score.cpp casts it back. */
+int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
+                          struct _Chain *chain, struct _Chaint *chaint,
+                          void *mod_params, int mod);
+
 int sycl_score_rotamers_coop(int nbRot, int nbAtoms,
                              const double *coords, const int *atypes, const double *charges,
                              struct _AA *a, int numRand, const double *setCoords, int ind,

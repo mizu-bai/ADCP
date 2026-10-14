@@ -103,6 +103,7 @@ struct DevState {
 	long calls = 0;
 	long coop_calls = 0;	/* cooperative launches, for the A/B report */
 	long coop_pairs = 0;	/* (rotamer, atom) pairs staged, whole run */
+	long chain_calls = 0;	/* ADenergyNoClash calls answered by one launch */
 
 	/* --- cooperative path ------------------------------------------- */
 	AdcpLib *lib_tbl = nullptr;	/* device copy of the library table */
@@ -114,6 +115,13 @@ struct DevState {
 	double *d_charges1 = nullptr; size_t cap_d_charges1 = 0;
 	double *d_set1 = nullptr; size_t cap_d_set1 = 0;
 	double *d_rnd1 = nullptr; size_t cap_d_rnd1 = 0;
+
+	/* chain kernel (stage 3): the whole ADenergyNoClash in one launch */
+	AA *d_aa_base = nullptr; size_t cap_aa_base = 0;
+	AA *d_aa_temp = nullptr; size_t cap_aa_temp = 0;
+	double *d_ade = nullptr; size_t cap_ade = 0;
+	double *d_rnd_c = nullptr; size_t cap_rnd_c = 0;
+	int clash_f32 = -1;	/* measured, see probe_clash_f32() */
 	double *d_out1 = nullptr; size_t cap_d_out1 = 0;
 	float *d_tcall = nullptr; size_t cap_d_tcall = 0;
 	float *d_scall = nullptr; size_t cap_d_scall = 0;
@@ -531,6 +539,53 @@ static inline void coop_pass(sycl::nd_item<1> it, const Grp &grp, const CoopBuf 
 	sycl::group_barrier(grp);
 }
 
+/* PRO does not go through scoreSideChainNoClash: the engine scores it with
+   scoreSideChain(), which runs on the HOST even in the SYCL build, and whose
+   arithmetic is not the flat kernel's.  There, score is a float and each atom
+   contributes a full double from gridenergy():
+       score = (float)((double)score + gridenergy(...))
+   while the flat kernel stages gridenergy as a float first.  The two round
+   differently, which is why residue 7 of 3NJG (a proline) differed in the last
+   digit while every other residue matched.  This pass reproduces the host's
+   order and types; the library is 2x2, so doing it per rotamer rather than per
+   pair costs nothing. */
+template <typename Grp>
+static inline void coop_pass_plain(sycl::nd_item<1> it, const Grp &grp, const CoopBuf &B,
+				   int nbRot, int nbAtoms,
+				   const double *coords, const int *atypes, const double *charges,
+				   const float *lmat, const struct map_state *gmp)
+{
+	const int WG  = (int)it.get_local_range(0);
+	const int lid = (int)it.get_local_linear_id();
+	const float *mat = lmat;
+
+	for (int i = lid; i < nbRot; i += WG) {
+		float score = 0.0f;
+		float c0 = 0.0f, c1 = 0.0f, c2 = 0.0f;
+
+		for (int j = 0; j < nbAtoms; j++) {
+			const double *c = coords + ((size_t)i * nbAtoms + j) * 3;
+			float *t = B.tc + ((size_t)i * nbAtoms + j) * 3;
+
+			t[0] = mat[0] * c[0] + mat[1] * c[1] + mat[2] * c[2] + mat[3];
+			t[1] = mat[4] * c[0] + mat[5] * c[1] + mat[6] * c[2] + mat[7];
+			t[2] = mat[8] * c[0] + mat[9] * c[1] + mat[10] * c[2] + mat[11];
+			if (atypes[j] != 3) {
+				c0 += t[0];
+				c1 += t[1];
+				c2 += t[2];
+			}
+			score = (float)((double)score +
+					gridenergy_core(gmp, t[0], t[1], t[2], atypes[j], charges[j]));
+		}
+		B.score[i] = score;
+		B.ctr[i * 3 + 0] = c0;
+		B.ctr[i * 3 + 1] = c1;
+		B.ctr[i * 3 + 2] = c2;
+	}
+	sycl::group_barrier(grp);
+}
+
 /* The a->g / a->g2 switch, from the transform of the winning rotamer. */
 static inline void coop_set_gamma(AA *a, const CoopBuf &B, int nbAtoms, int rot, int plain)
 {
@@ -593,6 +648,8 @@ static inline void coop_set_gamma(AA *a, const CoopBuf &B, int nbAtoms, int rot,
 
 /* --- library upload ---------------------------------------------------- */
 
+static int g_lib_sz[ADCP_LIB_N][2];	/* nbRot, nbAtoms per letter, for sizing */
+
 static void libs_init(sycl::queue &q)
 {
 	struct Src {
@@ -642,6 +699,8 @@ static void libs_init(sycl::queue &q)
 		q.memcpy(dq, src[i].charges, (size_t)src[i].nbAtoms * sizeof(double));
 		tbl[k].nbRot = src[i].nbRot;
 		tbl[k].nbAtoms = src[i].nbAtoms;
+		g_lib_sz[k][0] = src[i].nbRot;
+		g_lib_sz[k][1] = src[i].nbAtoms;
 		tbl[k].coords = dc;
 		tbl[k].atypes = da;
 		tbl[k].charges = dq;
@@ -695,20 +754,88 @@ static int coop_enabled(void)
 	return on;
 }
 
-/* ADCP_CLASH_F32=1 tests for a clash in fp32 where fp32 can decide it, with
-   the fp64 fallback that keeps the decision identical (clash_scan_f32()).
-   Off by default: it is worth 32% on a card whose fp64 runs at 1/64 rate
-   (RTX 4090) and costs 44% on one where fp64 is half rate (Titan V), and the
-   default must not assume which card it is on. */
+/* Which clash scan to use is a property of the card -- fp32 is 32% faster on
+   the 4090's 1/64-rate fp64 and 52% slower on the Titan V's 1/2-rate one -- so
+   the device is asked rather than assumed.  Both scans are run once on a
+   synthetic set of points and the faster one wins; that is a few milliseconds
+   at startup and it is the actual work, not a proxy for it.  ADCP_CLASH_F32
+   overrides the measurement (which is how the A/B in docs/stage3a.md was run).
+   The margin is 10%: the measured difference is 32% one way and 52% the other,
+   so noise cannot put it on the wrong side. */
+#define CHAIN_PROBE_POINTS 64
+#define CHAIN_PROBE_ITERS  4000
+#define CHAIN_PROBE_WI     256
+
+static int probe_clash_f32(sycl::queue &q)
+{
+	const char *e = getenv("ADCP_CLASH_F32");
+	double *d_set;
+	int *d_out;
+	double h_set[3 * CHAIN_PROBE_POINTS];
+	double t[2];
+	int w, i;
+
+	if (e != NULL)
+		return atoi(e) != 0;
+
+	for (i = 0; i < 3 * CHAIN_PROBE_POINTS; i++)
+		h_set[i] = ((i * 37) % 23) * 0.1 - 1.1;	/* deterministic, spread */
+
+	d_set = sycl::malloc_device<double>(3 * CHAIN_PROBE_POINTS, q);
+	d_out = sycl::malloc_device<int>(CHAIN_PROBE_WI, q);
+	if (!d_set || !d_out) {
+		fprintf(stderr, "SYCL: cannot probe the clash path; using fp64\n");
+		return 0;
+	}
+	q.memcpy(d_set, h_set, sizeof(h_set)).wait();
+
+	for (w = 0; w < 2; w++) {
+		double best = 0.0;
+
+		for (int rep = 0; rep < 2; rep++) {	/* twice: first run pays setup */
+			auto t0 = std::chrono::steady_clock::now();
+
+			q.submit([&](sycl::handler &cgh) {
+				cgh.parallel_for(sycl::nd_range<1>(CHAIN_PROBE_WI, CHAIN_PROBE_WI),
+						 [=](sycl::nd_item<1> it) {
+					const int lid = (int)it.get_local_linear_id();
+					int hit = 0;
+					double x = 0.11 * lid, y = 0.07 * lid, z = 0.13 * lid;
+
+					for (int k = 0; k < CHAIN_PROBE_ITERS; k++) {
+						x += 1e-3;
+						y -= 1e-3;
+						z += 5e-4;
+						if (w == 0)
+							hit += clash_scan_f32(x, y, z, d_set, 3 * CHAIN_PROBE_POINTS);
+						else
+							hit += clash_scan(x, y, z, d_set, 3 * CHAIN_PROBE_POINTS);
+					}
+					d_out[lid] = hit;
+				});
+			}).wait();
+
+			auto t1 = std::chrono::steady_clock::now();
+			double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+			if (rep == 0 || ms < best)
+				best = ms;
+		}
+		t[w] = best;
+	}
+	sycl::free(d_set, q);
+	sycl::free(d_out, q);
+
+	fprintf(stderr, "SYCL: clash probe fp32 %.2f ms vs fp64 %.2f ms -> %s\n",
+		t[0], t[1], (t[0] * 1.1 < t[1]) ? "fp32" : "fp64");
+	return (t[0] * 1.1 < t[1]) ? 1 : 0;
+}
+
 static int clash_f32_on(void)
 {
-	static int on = -1;
-
-	if (on < 0) {
-		const char *e = getenv("ADCP_CLASH_F32");
-		on = (e != NULL && atoi(e) != 0) ? 1 : 0;
-	}
-	return on;
+	if (g_dev.clash_f32 < 0)
+		g_dev.clash_f32 = probe_clash_f32(dev_queue());
+	return g_dev.clash_f32;
 }
 
 /* Whether sycl_score_rotamers_coop() will run.  The caller has to know before
@@ -720,6 +847,7 @@ int sycl_score_rotamers_coop_ready(int nbRot, int nbAtoms)
 {
 	if (!coop_enabled() || !g_dev.maps_ready)
 		return 0;
+	(void)clash_f32_on();
 	if (nbRot <= 0 || nbAtoms <= 0)
 		return 0;
 	if (nbRot > ADCP_MAX_ROT || nbRot * nbAtoms > ADCP_MAX_PAIRS)
@@ -896,6 +1024,465 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 	return 1;
 }
 
+/* ==================== one launch per ADenergyNoClash ====================
+ *
+ * This is stage 3a's goal: the whole of ADenergyNoClash -- the coordsSet built
+ * from the fixed residues, both directions, the six backbone grid energies per
+ * residue, the side-chain search and the winner, and the forward/backward
+ * choice at the end -- inside one work group and one launch.
+ *
+ * The residues are sequential by construction (residue j is scored against
+ * coordsSet as residues 1..j-1 left it) and coordsSet is shared, which is what
+ * pins the whole thing to one work group.  That is the cost this design pays
+ * and docs/stage3a.md measures it: the stages themselves cost what they cost,
+ * and only the launches and transfers are saved.
+ *
+ * The perturbations are drawn on the host, from rand(), in the same order the
+ * host loop draws them, and passed in, so the engine's random stream cannot
+ * move.  ADCP_CHAIN=1 turns it on.
+ */
+struct ChainArgs {
+	AA *abase;		/* chain->aa -- written when atemp is NULL */
+	AA *atemp;		/* chaint->aat, or NULL */
+	const AdcpLib *lib;
+	const double *rnd;
+	double *ade;
+	int NAA, start, end, mod, numRand, numDir, direction, use_side, clash_f32;
+};
+
+static int chain_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("ADCP_CHAIN");
+		on = (e != NULL && atoi(e) != 0) ? 1 : 0;
+	}
+	return on;
+}
+
+/* A and grid are taken BY VALUE.  Passed as references into the command group
+   lambda the kernel saw zeroed arguments -- a NULL abase, so the first a->id
+   faulted at address 0xd8 -- which is not a mistake the other kernels here can
+   make, since they capture locals. */
+static void chain_kernel(sycl::queue &q, ChainArgs A, struct map_state grid,
+			 int WI, int np_max, int nr_max, int nm, int ncoord)
+{
+	q.submit([&](sycl::handler &cgh) {
+		sycl::local_accessor<float, 1> L_tc(sycl::range<1>((size_t)np_max * 3), cgh);
+		sycl::local_accessor<float, 1> L_clash(sycl::range<1>((size_t)np_max), cgh);
+		sycl::local_accessor<float, 1> L_ge(sycl::range<1>((size_t)np_max), cgh);
+		sycl::local_accessor<float, 1> L_score(sycl::range<1>((size_t)nr_max), cgh);
+		sycl::local_accessor<float, 1> L_ctr(sycl::range<1>((size_t)nr_max * 3), cgh);
+		sycl::local_accessor<float, 1> L_mat(sycl::range<1>(12), cgh);
+		sycl::local_accessor<double, 1> L_coords(sycl::range<1>((size_t)ncoord), cgh);
+		sycl::local_accessor<double, 1> L_en(sycl::range<1>((size_t)nm * 2), cgh);
+		sycl::local_accessor<double, 1> L_ex(sycl::range<1>(6), cgh);
+		sycl::local_accessor<int, 1> L_istate(sycl::range<1>(4), cgh);
+
+		cgh.parallel_for(sycl::nd_range<1>((size_t)WI, (size_t)WI), [=](sycl::nd_item<1> it) {
+			const sycl::group<1> grp = it.get_group();
+			const int lid = (int)it.get_local_linear_id();
+			const int endm = (A.end - 1) % (A.NAA - 1) + 1;
+			CoopBuf B = {&L_tc[0], &L_clash[0], &L_ge[0], &L_score[0], &L_ctr[0]};
+			double *L_enf = &L_en[0];
+			double *L_enb = &L_en[nm];
+			int drawi = 0;
+			int m, j;
+
+			/* ---- coordsSet for the residues that are not being moved ---- */
+			if (lid == 0) {
+				int i, k, ind = 0;
+
+				for (k = 0; k < ncoord; k++)
+					L_coords[k] = 9999.;
+				for (i = 1; i <= A.NAA - 1; i++) {
+					const AA *a = (A.atemp != NULL && indMoved(i, A.start, endm))
+							      ? &A.atemp[i] : &A.abase[i];
+
+					if (!indMoved(i, A.start, endm)) {
+						if (a->id != 'G') {
+							L_coords[ind++] = a->cb[0];
+							L_coords[ind++] = a->cb[1];
+							L_coords[ind++] = a->cb[2];
+						}
+						if (a->etc & G__) {
+							L_coords[ind++] = a->g[0];
+							L_coords[ind++] = a->g[1];
+							L_coords[ind++] = a->g[2];
+						}
+						if (a->etc & G2_) {
+							L_coords[ind++] = a->g2[0];
+							L_coords[ind++] = a->g2[1];
+							L_coords[ind++] = a->g2[2];
+						}
+					}
+					L_coords[ind++] = a->ca[0];
+					L_coords[ind++] = a->ca[1];
+					L_coords[ind++] = a->ca[2];
+					L_coords[ind++] = a->c[0];
+					L_coords[ind++] = a->c[1];
+					L_coords[ind++] = a->c[2];
+					L_coords[ind++] = a->n[0];
+					L_coords[ind++] = a->n[1];
+					L_coords[ind++] = a->n[2];
+					L_coords[ind++] = a->o[0];
+					L_coords[ind++] = a->o[1];
+					L_coords[ind++] = a->o[2];
+				}
+				L_istate[0] = ind;	/* notmovedind */
+				L_istate[1] = ind;	/* ind, reset per direction */
+				for (m = A.start; m <= A.end; m++) {
+					L_enf[m - A.start] = 99999.0;
+					L_enb[m - A.start] = 99999.0;
+				}
+				for (m = 0; m < 6; m++)
+					L_ex[m] = 0.0;	/* exC..exH persist across residues */
+			}
+			sycl::group_barrier(grp);
+
+			for (m = 0; m < A.numDir; m++) {
+				if (lid == 0) {
+					int ii;
+
+					for (ii = L_istate[0]; ii < ncoord; ii++)
+						L_coords[ii] = 9999.;
+					L_istate[1] = L_istate[0];
+				}
+				sycl::group_barrier(grp);
+
+				for (j = A.start; j <= A.end; j++) {
+					const int i = ((A.mod == 1 && m == 0) || A.direction == 0)
+							      ? j : A.end - j + A.start;
+					const int ai = 1 + (i - 1) % (A.NAA - 1);
+					/* The host scores chaint->aat when there is one and
+					   chain->aa otherwise, and writes SCRot/g/g2 through the
+					   same pointer -- which is what made passing the chaint
+					   pointer (NULL here) to coop_set_gamma a fault at
+					   offset 0xd8, the id field. */
+					AA *ac = (A.atemp != NULL) ? &A.atemp[ai] : &A.abase[ai];
+					double CCharge = 0.241, CaCharge = 0.186, NCharge = -0.346;
+					double OCharge = -0.271, CbCharge = 0.050, HCharge = 0.163;
+					double sideChainEnergy = 0.0;
+					const AdcpLib *lib = NULL;
+					int this_nr = 1;
+
+					if (ac->id == 'G') {
+						CaCharge = 0.218;
+					} else if (ac->id == 'S') {
+						CaCharge = 0.219;
+						CbCharge = 0.199;
+					} else if (ac->id == 'P') {
+						CaCharge = 0.165;
+						CbCharge = 0.034;
+						NCharge = -0.29;
+					} else if (ac->id == 'C') {
+						CbCharge = 0.120;
+					} else if (ac->id == 'T' || ac->id == 'D' || ac->id == 'N') {
+						CbCharge = 0.146;
+					}
+					if (ac->num == 1) {
+						NCharge = -0.06;
+						HCharge = 0.275;
+						CCharge = 0.21;
+					}
+					if (ac->num == A.NAA - 1) {
+						OCharge = -0.65;
+						CCharge = 0.21;
+					}
+
+					/* six backbone energies, one per work item, into the
+					   state that persists across residues exactly as the
+					   host's exC..exH do */
+					if (lid == 0)
+						L_ex[0] = gridenergy_core(&grid, ac->c[0], ac->c[1], ac->c[2], 0, CCharge);
+					else if (lid == 1)
+						L_ex[1] = gridenergy_core(&grid, ac->ca[0], ac->ca[1], ac->ca[2], 0, CaCharge);
+					else if (lid == 2) {
+						if (ac->id != 'P')
+							L_ex[2] = gridenergy_core(&grid, ac->h[0], ac->h[1], ac->h[2], 3, HCharge);
+					} else if (lid == 3)
+						L_ex[3] = gridenergy_core(&grid, ac->n[0], ac->n[1], ac->n[2], 1, NCharge);
+					else if (lid == 4)
+						L_ex[4] = gridenergy_core(&grid, ac->o[0], ac->o[1], ac->o[2], 2, OCharge);
+					else if (lid == 5) {
+						if (ac->id != 'G')
+							L_ex[5] = gridenergy_core(&grid, ac->cb[0], ac->cb[1], ac->cb[2], 0, CbCharge);
+					}
+
+					/* the residue's side chain */
+					if (A.use_side) {
+						const int li = ADCP_LIB_IDX(ac->id);
+
+						if (ac->id != 'C' && li >= 0 && li < ADCP_LIB_N &&
+						    A.lib[li].nbRot > 0) {
+							lib = &A.lib[li];
+							this_nr = (ac->id == 'P') ? 1 : A.numRand;
+						}
+					}
+					if (lib != NULL) {
+						const int nbRot = lib->nbRot, nbAtoms = lib->nbAtoms;
+						const int plain = (ac->id == 'P');
+						double bestScore = 99999.0;
+						int bestRot = -1;
+
+						for (int pertInd = 0; pertInd < this_nr; pertInd++) {
+							/* drawi counts individual draws, three per
+							   perturbation: the index is drawi + 3*(pertInd-1),
+							   NOT three times that.  Multiplying again read
+							   the wrong perturbation and past the buffer,
+							   which is why mod=0 matched and mod=1 did not. */
+							const double *r = (pertInd == 0)
+								? NULL : (A.rnd + (drawi + 3 * (pertInd - 1)));
+
+							if (lid == 0) {
+								float mm[12];
+
+								if (plain)
+									coop_mat_plain(ac, r, mm);
+								else
+									coop_mat_noclash(ac, r, mm);
+								for (int k = 0; k < 12; k++)
+									L_mat[k] = mm[k];
+							}
+							sycl::group_barrier(grp);
+							if (plain)
+								coop_pass_plain(it, grp, B, nbRot, nbAtoms,
+										lib->coords, lib->atypes,
+										lib->charges, &L_mat[0], &grid);
+							else
+								coop_pass(it, grp, B, nbRot, nbAtoms, lib->coords,
+									  lib->atypes, lib->charges, &L_mat[0],
+									  &L_coords[0], L_istate[1], 1,
+									  A.clash_f32, &grid);
+							if (lid == 0) {
+								for (int k = 0; k < nbRot; k++) {
+									const float sc = B.score[k];
+
+									if ((double)sc < bestScore) {
+										bestScore = (double)sc;
+										bestRot = k;
+									}
+								}
+							}
+						}
+						drawi += 3 * (this_nr - 1);
+						if (plain) {
+							/* scoreSideChain(): no 10.0 substitution
+							   and no > 90000 test at all */
+							sideChainEnergy = bestScore;
+							if (lid == 0 && bestRot >= 0) {
+								ac->SCRot = bestRot;
+								coop_set_gamma(ac, B, nbAtoms, bestRot, 1);
+							}
+						} else if (bestScore > 90000.0) {
+							sideChainEnergy = 10.0;
+						} else {
+							sideChainEnergy = bestScore;
+							if (lid == 0 && bestRot >= 0) {
+								ac->SCRot = bestRot;
+								coop_set_gamma(ac, B, nbAtoms, bestRot, 0);
+							}
+						}
+					} else if (ac->id == 'C' && A.use_side) {
+						if (lid == 0)
+							sideChainEnergy = gridenergy_core(&grid, ac->g[0], ac->g[1],
+											  ac->g[2], 4, -0.095);
+					}
+
+					/* item 0 assembles the residue and appends to coordsSet */
+					sycl::group_barrier(grp);
+					if (lid == 0) {
+						double erg = L_ex[0] + L_ex[1] + L_ex[2] + L_ex[3] + L_ex[4] + L_ex[5];
+						int ind = L_istate[1];
+
+						erg += sideChainEnergy;
+						erg = erg / 0.59219;
+						if ((A.mod == 1 && m == 0) || A.direction == 0)
+							L_enf[i - A.start] = erg;
+						else
+							L_enb[i - A.start] = erg;
+
+						if (ac->id != 'G') {
+							L_coords[ind++] = ac->cb[0];
+							L_coords[ind++] = ac->cb[1];
+							L_coords[ind++] = ac->cb[2];
+						}
+						if (ac->etc & G__) {
+							L_coords[ind++] = ac->g[0];
+							L_coords[ind++] = ac->g[1];
+							L_coords[ind++] = ac->g[2];
+						}
+						if (ac->etc & G2_) {
+							L_coords[ind++] = ac->g2[0];
+							L_coords[ind++] = ac->g2[1];
+							L_coords[ind++] = ac->g2[2];
+						}
+						L_istate[1] = ind;
+					}
+					sycl::group_barrier(grp);
+				}
+			}
+
+			if (lid == 0) {
+				double totE1 = 0.0, totE2 = 0.0;
+
+				for (m = A.start; m <= A.end; m++) {
+					totE1 += L_enf[m - A.start];
+					totE2 += L_enb[m - A.start];
+				}
+				for (m = A.start; m <= A.end; m++)
+					A.ade[m - A.start] = (totE1 < totE2) ? L_enf[m - A.start]
+									     : L_enb[m - A.start];
+			}
+		});
+	});
+}
+
+/* 1 when the whole call ran on the device.  Guards come before any draw: a
+   draw followed by a fallback would move the engine's random stream. */
+int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
+			  Chain *chain, Chaint *chaint, void *mpv, int mod)
+{
+	model_params *mod_params = (model_params *)mpv;
+	const int NAA = chain->NAA;
+	const int nm = end - start + 1;
+	const int numRand = (mod == 1) ? 3 : 1;
+	const int numDir = (mod == 1) ? 2 : 1;
+	const int use_side = ((int)mod_params->external_r0[0] == 1);
+	int direction = 1, ndraw = 0, np_max = 1, nr_max = 1;
+	int i, m, j, k;
+
+	if (!chain_on() || !g_dev.maps_ready || NAA < 2)
+		return 0;
+	if (start < 1 || end > NAA - 1 || nm <= 0)
+		return 0;
+	if (numDir * nm * 6 > 65536)		/* draw buffer, absurd chains */
+		return 0;
+
+	{
+		sycl::queue &q = dev_queue();
+
+		if (!g_dev.lib_ready)
+			libs_init(q);
+
+		/* local memory is sized for the largest library this chain can meet */
+		for (i = 1; i <= NAA - 1; i++) {
+			const AA *cand[2];
+			int n = 0;
+
+			cand[n++] = &chain->aa[i];
+			if (chaint != NULL)
+				cand[n++] = &chaint->aat[i];
+			for (k = 0; k < n; k++) {
+				const int li = ADCP_LIB_IDX(cand[k]->id);
+
+				if (cand[k]->id != 'C' && li >= 0 && li < ADCP_LIB_N &&
+				    g_lib_sz[li][0] > 0) {
+					if (g_lib_sz[li][0] * g_lib_sz[li][1] > np_max)
+						np_max = g_lib_sz[li][0] * g_lib_sz[li][1];
+					if (g_lib_sz[li][0] > nr_max)
+						nr_max = g_lib_sz[li][0];
+				}
+			}
+		}
+
+		/* the draws, in the order the host loop would make them */
+		{
+			static double *rnd = NULL;
+			static size_t rnd_cap = 0;
+			const size_t need = (size_t)numDir * nm * 6 + 8;
+
+			if (rnd_cap < need) {
+				free(rnd);
+				rnd = (double *)malloc(need * sizeof(double));
+				rnd_cap = need;
+			}
+			if (mod == 0)
+				direction = rand() % 100 < 50 ? 1 : 0;
+			if (use_side && numRand > 1) {
+				for (m = 0; m < numDir; m++) {
+					for (j = start; j <= end; j++) {
+						const int ii = ((mod == 1 && m == 0) || direction == 0)
+								       ? j : end - j + start;
+						const int ai = 1 + (ii - 1) % (NAA - 1);
+						const AA *a = (chaint != NULL) ? &chaint->aat[ai]
+									       : &chain->aa[ai];
+						const int li = ADCP_LIB_IDX(a->id);
+
+						if (li < 0 || li >= ADCP_LIB_N || a->id == 'C' ||
+						    a->id == 'P' || g_lib_sz[li][0] <= 0)
+							continue;
+						for (k = 0; k < 3 * (numRand - 1); k++)
+							rnd[ndraw++] = 0.5 * rand() / (double)RAND_MAX;
+					}
+				}
+			}
+
+			ensure(g_dev.d_aa_base, g_dev.cap_aa_base, (size_t)NAA, "aa_base");
+			if (chaint != NULL)
+				ensure(g_dev.d_aa_temp, g_dev.cap_aa_temp, (size_t)NAA, "aa_temp");
+			ensure(g_dev.d_ade, g_dev.cap_ade, (size_t)nm, "ade");
+			ensure(g_dev.d_rnd_c, g_dev.cap_rnd_c, (size_t)(ndraw > 0 ? ndraw : 1), "rnd_c");
+
+			q.memcpy(g_dev.d_aa_base, chain->aa, (size_t)NAA * sizeof(AA));
+			if (chaint != NULL)
+				q.memcpy(g_dev.d_aa_temp, chaint->aat, (size_t)NAA * sizeof(AA));
+			if (ndraw > 0)
+				q.memcpy(g_dev.d_rnd_c, rnd, (size_t)ndraw * sizeof(double));
+
+			ChainArgs A;
+			A.abase = g_dev.d_aa_base;
+			A.atemp = (chaint != NULL) ? g_dev.d_aa_temp : NULL;
+			A.lib = g_dev.lib_tbl;
+			A.rnd = g_dev.d_rnd_c;
+			A.ade = g_dev.d_ade;
+			A.NAA = NAA;
+			A.start = start;
+			A.end = end;
+			A.mod = mod;
+			A.numRand = numRand;
+			A.numDir = numDir;
+			A.direction = direction;
+			A.use_side = use_side;
+			A.clash_f32 = clash_f32_on();
+
+			struct map_state grid = g_dev.grid;
+
+			if (getenv("ADCP_CHAIN_TRACE"))
+				fprintf(stderr, "SYCL chain: abase=%p atemp=%p lib=%p ade=%p rnd=%p NAA=%d nm=%d np_max=%d nr_max=%d WI=%d\n",
+					(void *)A.abase, (void *)A.atemp, (const void *)A.lib,
+					(void *)A.ade, (const void *)A.rnd,
+					NAA, nm, np_max, nr_max, coop_wg());
+
+			chain_kernel(q, A, grid, coop_wg(), np_max, nr_max, nm, 30 * NAA);
+			q.wait();
+
+			q.memcpy(ADEnergies, g_dev.d_ade, (size_t)nm * sizeof(double));
+			if (chaint != NULL)
+				q.memcpy(chaint->aat, g_dev.d_aa_temp, (size_t)NAA * sizeof(AA));
+			else
+				q.memcpy(chain->aa, g_dev.d_aa_base, (size_t)NAA * sizeof(AA));
+			q.wait();
+
+			if (getenv("ADCP_CHAIN_FP")) {
+				AA *act = (chaint != NULL) ? chaint->aat : chain->aa;
+				int q2;
+
+				fprintf(stderr, "FP mod=%d start=%d end=%d ad=", mod, start, end);
+				for (q2 = 0; q2 < nm; q2++)
+					fprintf(stderr, "%.17g,", ADEnergies[q2]);
+				fprintf(stderr, " scr=");
+				for (q2 = 0; q2 < NAA; q2++)
+					fprintf(stderr, "%d:%g:%g,", act[q2].SCRot, act[q2].g[0], act[q2].g2[0]);
+				fprintf(stderr, "\n");
+			}
+		}
+		g_dev.chain_calls++;
+	}
+	return 1;
+}
+
 void sycl_report(void)
 {
 	if (!g_dev.q)
@@ -903,6 +1490,8 @@ void sycl_report(void)
 	fprintf(stderr, "SYCL report: %ld calls, kernel %.1f s, data movement %.1f s, %ld cooperative launches (%ld pairs)\n",
 		g_dev.calls, g_dev.ms_kernel / 1000.0, g_dev.ms_copy / 1000.0,
 		g_dev.coop_calls, g_dev.coop_pairs);
+	if (g_dev.chain_calls)
+		fprintf(stderr, "SYCL report: %ld chain launches\n", g_dev.chain_calls);
 }
 
 #endif /* USE_SYCL */

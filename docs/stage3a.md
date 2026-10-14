@@ -490,3 +490,54 @@ chosen per card.  The switch is the honest form of that until something
 measures the device's fp64:fp32 ratio at startup and picks — which is the
 obvious next step, and the one place where a default is still being assumed
 rather than measured.
+
+## 10. The fp32 clash is a device technique: on a CPU it costs 1.63x
+
+Section 9's fast path exists because an AD102 SM runs fp64 at 2 ops/cycle
+against 128 for fp32.  A CPU does not: it issues fp64 and fp32 at the same rate
+and only the vector width differs (4 doubles against 8 floats in AVX2).  The
+bound that makes the fast path exact costs about ten extra vector instructions
+per batch, so on a CPU the width cannot pay for it.  Measured, 50,000 steps,
+node17, interleaved A/B on the same node:
+
+| native build | wall | note |
+|---|---:|---|
+| before, fp64 scan | 15.29 s | |
+| after, fp64 scan, fp32 path present but off | 15.16 s | the default is unchanged |
+| `-DCLASH_F32_CPU`, fp32 scan | **24.70 s** | **1.63x slower** |
+
+All three produce the same PDB, byte for byte, and `make check` passes either
+way -- it is exact, it is just not faster.  The instruction count predicts it:
+about 2.5 vector instructions per point for the fp64 scan against ~3.9 for the
+fp32 one (three double-to-float conversions, six absolute values and the
+bound's multiply-adds per batch of eight).  3.9/2.5 = 1.55, measured 1.63.
+
+So `clash_query_f32()` stays in the header, is covered by
+`scripts/sycl/test_clash_f32.c` (2.6M cases, adversarial on-cutoff included),
+and is off unless `-DCLASH_F32_CPU` is defined.  `clash_scan_f32()` -- the
+interleaved, device-side one -- is what the cooperative and chain kernels use,
+and it is worth 32% there.
+
+The general rule, and the reason the port cannot reuse CPU intuition: **the
+same construction is a win where fp64 is starved and a loss where it is not.**
+It is the same lesson the two cards taught in section 7, one level down.
+
+### What the CPU profile says now, and why it is the narrowing priority list
+
+Advisor survey of the native build, 30,000 steps, 10.66 s total (node17):
+
+| where | time | share |
+|---|---:|---:|
+| grid interpolation in `gridenergy` (inferred: the rotamer loop's total less its self time less the clash loop) | ~4.69 s | ~44% |
+| the AVX2 SoA clash loop | 2.89 s | 27% |
+| the rotamer loop's own scalar work: transform, bound test, `tc` stores | 2.07 s | 19% |
+| everything else (MC step, transopt, `coordsSet`, setup) | ~1.0 s | 9% |
+
+The three top items are the same three that meet the fp64 roof on the device,
+so this profile doubles as the priority order for narrowing: interpolation
+first, then the clash (already done there), then the transform.  It also says
+what is left on the CPU: **nothing that does not change the numbers.**  The
+clash was the last exact candidate, and it lost.  The interpolation's remaining
+win is to store the maps as float -- half the bytes, no conversions, and 8-wide
+arithmetic -- which is level 1 of docs/fp-precision-survey.md and needs the
+ensemble calibration before it can be used.
