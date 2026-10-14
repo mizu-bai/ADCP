@@ -365,3 +365,62 @@ bad sizes were caught rather than measured as "slower".
   kernel is fp64 bound there and loses.  If a chain has to be resident on such
   a card, the clash test has to come off the fp64 pipe first (section 3), and
   the many-chain case does not need the chain resident in one group anyway.
+
+## 8. What an fp32 clash test would cost in precision, and why it need not cost anything
+
+Section 7 ends with "keep the flat path on a 1/64-fp64 card", which raises the
+question the fp64 roof makes obvious: how much precision would testing the
+clash in fp32 actually cost?  Measured, with `-DCLASH_F32_STATS` (counters in
+`energy.c`, arithmetic in `clash_query()`), on the 50,000-step `make check`
+case:
+
+```
+CLASH_F32_STATS: 2290624280 point-tests, 30 fp32/fp64 decisions differ (1.31e-08)
+CLASH_F32_STATS: flipped decisions up to 5.86e-06 from the cutoff; 0 of them outside 1e-2
+CLASH_F32_STATS: within 1e-3 of the cutoff 8930 (3.9e-06), 1e-2 82664 (3.61e-05),
+                 1e-1 904292 (0.000395), 1.0 9261243 (0.00404)
+```
+
+Two things follow.
+
+**One: the naive change is Track B, and its cost is the ensemble, not the
+precision.**  30 decisions in 2.29 billion is 1.3e-8, and every one of them sits
+within 5.9e-6 of the cutoff — the fp32 error, with nothing amplifying it.  But
+a flipped decision moves that rotamer's score by 6.5 (11 kcal/mol, the clash
+penalty), which is enough to change the argmin, and the chain is chaotic: 30 of
+them in 50,000 steps is a different trajectory, `make check` fails, and the
+question "does it dock worse" can only be answered by 30-40 pools per arm.  That
+budget is currently reserved for the transopt candidate in
+`docs/device-chain.md`, so spending it here is a real decision, not a free one.
+
+**Two: it does not have to be spent.**  The fp32 error is bounded, the bound is
+measurable, and outside it the two tests *cannot* disagree — so the fast path
+can be exact by construction:
+
+```
+f2 = fp32 squared distance
+if      f2 < 4.84 - band   -> no clash, decided (fp64 would agree)
+else if f2 > 4.84 + band   -> clash,    decided (fp64 would agree)
+else                       -> recompute in fp64, exactly as today
+```
+
+With `band = 1e-2` — 1700x the largest flip distance actually observed, and
+still ~350x the fp64 rounding it has to cover even for 1000 A coordinates — the
+fallback rate is **3.6e-5**: 99.996% of the clash tests move to the fp32 pipe
+and the golden hash does not move, because every fallback computes what the
+current code computes.  A tighter 1e-3 band still covers the measured flips
+with 170x of margin and falls back 3.9e-6 of the time.
+
+That makes it **Track A**, verifiable by `make check` rather than by an
+ensemble, and it is the change section 7 asks for.  On the 4090 the clash is
+about 60% of the cooperative kernel's per-pair cost (the `ind` 0 -> 21 slope is
+0.077 -> 0.118 us per pair for 7 points; the engine runs 21 points), and
+measured at 2.4 of the SM's 2 fp64 ops/cycle it is exactly what the roof is
+made of.  Moving 99.996% of it to a pipe with 64x the rate should take that
+kernel from 14.2 s to roughly 6-7 s, which would put the cooperative path ahead
+of the flat path on the 4090 as well — **computed, not measured; it has not
+been built.**  The same trick applies to the host's AVX2 `clash_query`, where
+the clash is 21.4% of the CPU profile.
+
+Left in the tree as the instrument it is: `-DCLASH_F32_STATS` counts the flips
+and the distance band, and prints at exit.

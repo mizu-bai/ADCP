@@ -465,11 +465,44 @@ ADCP_DEV_INLINE int clash_query(const struct clash_state *cs,
 {
 	int i, hit = 0;
 
+#ifdef CLASH_F32_STATS
+	/* Diagnostic only (-DCLASH_F32_STATS): what it would cost to test in
+	   fp32, which is 64x the fp64 rate on an AD102 SM.  Counts the tests
+	   where the fp32 decision differs from the fp64 one, and the tests that
+	   land close enough to the cutoff that a bounded fp32 fast path would
+	   have to fall back to fp64.  Defines live in energy.c. */
+	extern unsigned long long g_cq_tests, g_cq_flip, g_cq_band[4], g_cq_flip_out;
+	extern double g_cq_flip_max;
+#endif
 	for (i = 0; i < cs->n4; i++) {
 		double dx = x - cs->sx[i];
 		double dy = y - cs->sy[i];
 		double dz = z - cs->sz[i];
-		hit |= (dx * dx + dy * dy + dz * dz) < CLASH_R2;
+		double d2 = dx * dx + dy * dy + dz * dz;
+
+		hit |= d2 < CLASH_R2;
+#ifdef CLASH_F32_STATS
+		{
+			float fx = (float)x - (float)cs->sx[i];
+			float fy = (float)y - (float)cs->sy[i];
+			float fz = (float)z - (float)cs->sz[i];
+			float f2 = fx * fx + fy * fy + fz * fz;
+			double ad = d2 > CLASH_R2 ? d2 - CLASH_R2 : CLASH_R2 - d2;
+
+			g_cq_tests++;
+			if ((f2 < (float)CLASH_R2) != (d2 < CLASH_R2)) {
+				g_cq_flip++;
+				if (ad > g_cq_flip_max)
+					g_cq_flip_max = ad;
+				if (ad >= 1e-2)
+					g_cq_flip_out++;
+			}
+			if (ad < 1e-3) g_cq_band[0]++;
+			if (ad < 1e-2) g_cq_band[1]++;
+			if (ad < 1e-1) g_cq_band[2]++;
+			if (ad < 1.0)  g_cq_band[3]++;
+		}
+#endif
 	}
 	return hit;
 }

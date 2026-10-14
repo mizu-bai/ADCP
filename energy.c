@@ -1677,6 +1677,23 @@ double gridenergy(double X, double Y, double Z, int i, double charge)
 //score side chain and also set gamma position
 
 
+#ifdef CLASH_F32_STATS
+unsigned long long g_cq_tests = 0, g_cq_flip = 0, g_cq_band[4] = {0, 0, 0, 0}, g_cq_flip_out = 0;
+double g_cq_flip_max = 0.0;
+__attribute__((destructor)) static void clash_f32_dump(void)
+{
+	fprintf(stderr, "CLASH_F32_STATS: %llu point-tests, %llu fp32/fp64 decisions differ (%.3g)\n",
+		g_cq_tests, g_cq_flip, g_cq_tests ? (double)g_cq_flip / g_cq_tests : 0.0);
+	fprintf(stderr, "CLASH_F32_STATS: flipped decisions up to %.3g from the cutoff; %llu of them outside 1e-2\n",
+		g_cq_flip_max, g_cq_flip_out);
+	fprintf(stderr, "CLASH_F32_STATS: within 1e-3 of the cutoff %llu (%.3g), 1e-2 %llu (%.3g), 1e-1 %llu (%.3g), 1.0 %llu (%.3g)\n",
+		g_cq_band[0], g_cq_tests ? (double)g_cq_band[0] / g_cq_tests : 0.0,
+		g_cq_band[1], g_cq_tests ? (double)g_cq_band[1] / g_cq_tests : 0.0,
+		g_cq_band[2], g_cq_tests ? (double)g_cq_band[2] / g_cq_tests : 0.0,
+		g_cq_band[3], g_cq_tests ? (double)g_cq_band[3] / g_cq_tests : 0.0);
+}
+#endif
+
 #ifdef CLASH_STATS
 unsigned long long g_clash_calls = 0, g_clash_iters = 0, g_clash_hits = 0;
 double g_clash_mindist = 1e30;
