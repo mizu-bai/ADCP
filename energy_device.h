@@ -4294,7 +4294,7 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	//fprintf(stderr,"MC move q = %g, loss = %g,",q,loss);
 	//double externalloss = (chain->Erg(0, 0) - q);
 
-	g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * (totenergy(chain) - loss) + (sim_params->protein_model.opt_extE_weight + sim_params->protein_model.opt_totE_weight) * (extenergy(chain) - externalloss);
+	(void)0; /* was: g_sim.currTargetEnergy = ...; the replica owns this state now */
 
 	double internalloss = loss;
 	double external_k   = 1.0;
