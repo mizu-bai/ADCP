@@ -15,6 +15,13 @@
 /* self-contained: map_state comes from energy.h */
 #include <ctype.h> /* isalpha/isupper, in charge()'s diagnostic */
 #include "energy.h"
+
+/* The machinery's trial-chain lookup.  NOT named Ergt on purpose: energy.c and
+   metropolis.c define Ergt differently -- energy.c by (I), metropolis.c by
+   (I - start) -- so a moved body compiled into energy.c's translation unit
+   would silently pick up the wrong indexing.  Unconditional: both the host
+   translation units and the device one have to see it. */
+#define ADCP_ERGT(I, J) ergt[(I - start) * chain->NAA + (J)]
 /* max(a, b) is defined as a macro by energy.c; bias() uses it.  The device TU
    has no definition of its own, so the header carries it, guarded so that
    energy.c's copy stays the one its own translation unit uses. */
@@ -55,6 +62,7 @@ static inline void stop(char *error_string) { (void)error_string; }
    and nothing in this header uses it yet. */
 #ifndef Erg
 #define Erg(I, J) erg[(I) * chain->NAA + (J)]
+
 #endif
 
 /* --- small helpers, shared with the device ------------------------- */
@@ -4066,3 +4074,196 @@ fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
 }
 
 #endif /* ADCP_ENERGY_DEVICE_H */
+
+/* allowed() is the Metropolis test the machinery turns on, 186 lines.  Its
+   trial-chain reads go through ADCP_ERGT, not the ambient Ergt: the two host
+   files define that name differently, and compiled into energy.c's unit the
+   ambient one would index the trial array by (I) instead of (I - start).
+   Placed at the end of the header: every function it calls is defined above. */
+ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int start, int end, double logLstar, double *currE, simulation_params *sim_params)
+{
+	int i, j;
+	double q, loss = 0.0;
+	int linked = 0;
+	//get the AD energy first as it will set position for gamma atoms
+	double externalloss = 0.0;
+	double ADEnergy_Chaint[end - start + 1];
+	//double* ADEnergy_Chaint;
+	if (sim_params->protein_model.external_potential_type == 5) { // AD potential enabled
+		ADenergyNoClash(ADEnergy_Chaint, start, end, chain, chaint, &(sim_params->protein_model), 0);
+		//ADEnergy_Chaint = ADenergyNoClash(start,end,chain,chaint,&(sim_params->protein_model), 0);
+		for (i = start; i <= end; i++) {
+			//ADEnergy_Chaint[i-start] = chaint->Ergt(0, i);
+			externalloss += chain->Erg(0, reModNum(i, chain->NAA - 1)) - ADEnergy_Chaint[i - start];
+		}
+	}
+	if (end > chain->NAA - 1)
+		linked = 1;
+	for (i = start; i <= end; i++) {
+		for (j = 1; j < chain->NAA; j++) {
+			if (j == reModNum(i, chain->NAA - 1)) {
+				q = energy1(chaint->aat + j, &(sim_params->protein_model));
+				if ((j == 1 || j == chain->NAA - 1)) {
+					if (sim_params->protein_model.external_potential_type2 != 4)
+						q += 0;
+					else if (j == 1 && indMoved(2, start, reModNum(end, chain->NAA - 1)) && linked)
+						q += ramabias(chaint->aat + chain->NAA - 1, chaint->aat + 1, chaint->aat + 2);
+					else if (j == 1 && linked)
+						q += ramabias(chaint->aat + chain->NAA - 1, chaint->aat + 1, chain->aa + 2);
+					else if (j == 1)
+						q += ramabias(chain->aa + chain->NAA - 1, chaint->aat + 1, chaint->aat + 2);
+					else if (j == chain->NAA - 1 && indMoved(chain->NAA - 1, start, reModNum(end, chain->NAA - 1)) && linked)
+						q += ramabias(chaint->aat + j - 1, chaint->aat + j, chaint->aat + 1);
+					else if (j == chain->NAA - 1 && linked)
+						q += ramabias(chain->aa + j - 1, chaint->aat + j, chaint->aat + 1);
+					else
+						q += ramabias(chaint->aat + j - 1, chaint->aat + j, chain->aa + 1);
+				} else if (i == start)
+					q += ramabias(chain->aa + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chaint->aat + reModNum(i + 1, chain->NAA - 1));
+				else if (i == end)
+					q += ramabias(chaint->aat + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chain->aa + reModNum(i + 1, chain->NAA - 1));
+				else
+					q += ramabias(chaint->aat + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chaint->aat + reModNum(i + 1, chain->NAA - 1));
+			} else if (indMoved(j, start, reModNum(end, chain->NAA - 1))) {
+				if ((reModNum(i, chain->NAA - 1) == 1 && j == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)) {
+					q					     = energy2cyclic(biasmap, chaint->aat + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model));
+					chaint->ADCP_ERGT(j, reModNum(i, chain->NAA - 1)) = q;
+				} else if (j > reModNum(i, chain->NAA - 1)) {
+					//fprintf(stderr,"MC move q = %d %d, loss = %d %d haha %d %d,",i,j,start,end,indMoved(j,start,reModNum(end,chain->NAA-1)),linked);
+					q = energy2(biasmap, (chaint->aat) + reModNum(i, chain->NAA - 1), (chaint->aat) + j, &(sim_params->protein_model));
+					if (j < start && linked) {
+						//fprintf(stderr,"aaa move q = %d %d, loss = %d %d haha %d %d,\n",i,j,start,end,indMoved(j,start,reModNum(end,chain->NAA-1)),linked);
+						chaint->ADCP_ERGT(j + chain->NAA - 1, reModNum(i, chain->NAA - 1)) = q;
+					} else {
+						//fprintf(stderr,"MC move q = %d %d, loss = %d %d haha %d %d,\n",i,j,start,end,indMoved(j,start,reModNum(end,chain->NAA-1)),linked);
+						chaint->ADCP_ERGT(j, reModNum(i, chain->NAA - 1)) = q;
+					}
+				} else {
+					//q = energy2(biasmap,(chaint->aat) + reModNum(i, chain->NAA-1), (chaint->aat) + j, &(sim_params->protein_model));
+					//chaint->Ergt(reModNum(i, chain->NAA-1), j) = chaint->Ergt(j, reModNum(i, chain->NAA-1));
+					continue;
+				}
+			} else {
+				if (j == 1 && i == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)
+					q = energy2cyclic(biasmap, chain->aa + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model));
+				else if (i == 1 && j == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)
+					q = energy2cyclic(biasmap, chaint->aat + 1, chain->aa + chain->NAA - 1, &(sim_params->protein_model));
+				else
+					q = energy2(biasmap, chaint->aat + reModNum(i, chain->NAA - 1), (chain->aa) + j, &(sim_params->protein_model));
+			}
+
+			chaint->ADCP_ERGT(i, j) = q;
+			loss += (chain->Erg(reModNum(i, chain->NAA - 1), j) - q);
+			//fprintf(stderr,"MC move i = %d, j = %d, %g\n",i,j,loss);
+		}
+	}
+	/*Also take into account the global_energy term */
+	double SSEnergy = global_energy(start, end, chain, chaint, biasmap, &(sim_params->protein_model));
+	double SSloss	= 0.0;
+	SSloss		= chain->Erg(chain->NAA - 1, 0) - SSEnergy;
+	//loss += (chain->Erg(0, 0) - q);
+	//fprintf(stderr,"MC move q = %g, loss = %g,",q,loss);
+	//double externalloss = (chain->Erg(0, 0) - q);
+
+	g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * (totenergy(chain) - loss) + (sim_params->protein_model.opt_extE_weight + sim_params->protein_model.opt_totE_weight) * (extenergy(chain) - externalloss);
+
+	double internalloss = loss;
+	double external_k   = 1.0;
+	if (sim_params->protein_model.external_potential_type == 5 || sim_params->protein_model.external_potential_type2 == 4)
+		external_k = sim_params->protein_model.external_k[0];
+	//if (chain->Erg(0, 0) > 5 || g_sim.currTargetEnergy - g_sim.targetBest > 15) external_k = 0.5;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
+	//if (chain->Erg(0, 0) < 1000 && rand()%100<10) external_k = 0.05 * external_k;
+	//if (externalloss < -10 || loss < -10) external_k = 0.15 * external_k;
+	//if (chain->Erg(0, 0) > 20 ||chain->Erg(0, 0) > 50) external_k = 0.2 * external_k;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25.) && (externalloss < -10 || loss < -10 )) external_k = 0.05 * external_k;
+
+	//loss is negative!! if loss is negative, it's worse, bad
+	/* Metropolis criteria */
+	//loss += q - chain->Erg(0, 0);
+	//loss = loss/sqrt(chain->NAA) + externalloss;
+	//external_k = 0.05 * external_k;
+	double cyclicBondEnergy = 0.0;
+	/*special cyclic*/ // needs attention !!! sign might be wrong...!!!GARY HACK
+	if (sim_params->protein_model.external_potential_type2 == 4) {
+		if (linked)
+			cyclicBondEnergy = cyclic_energy((chaint->aat) + 1, (chaint->aat) + chain->NAA - 1, 0);
+		else if (start == 1)
+			cyclicBondEnergy = cyclic_energy((chaint->aat) + 1, (chain->aa) + chain->NAA - 1, 0);
+		else if (end == chain->NAA - 1)
+			cyclicBondEnergy = cyclic_energy((chain->aa) + 1, (chaint->aat) + chain->NAA - 1, 0);
+		else
+			cyclicBondEnergy = cyclic_energy((chain->aa) + 1, (chain->aa) + chain->NAA - 1, 0);
+		externalloss += chain->Erg(1, 0) - cyclicBondEnergy;
+	}
+
+	loss = loss + SSloss + externalloss;
+	if (loss < -10)
+		external_k = 0.15 * external_k;
+
+	//loss = 0.25 * (loss + SSloss) + externalloss;
+	//if (externalloss > 0.) loss = loss + externalloss;
+
+	//if (loss < 0.0  && !sim_params->NS &&  loss * RAND_MAX * external_k < -rand()) {
+	//	return 0;	/* disregard rejected changes */
+	//}
+	//if (loss < 0.0 ) {
+	////	//fprintf(stderr," rejected\n");
+	//	return 0;	/* disregard rejected changes */
+	//}
+
+	//if (loss < 0.0  && !sim_params->NS &&  exp(sim_params->thermobeta * loss) * RAND_MAX < rand()) {
+	//	//fprintf(stderr," rejected\n", );
+	//	return 0;	/* disregard rejected changes */
+	//}
+	//
+	if (loss < 0.0 && !sim_params->NS && exp(sim_params->thermobeta * loss * external_k) * RAND_MAX < adcp_rand(chain)) {
+		//fprintf(stderr," rejected\n", );
+		//if (sim_params->protein_model.external_potential_type == 5)
+		//free(ADEnergy_Chaint);
+		return 0; /* disregard rejected changes */
+	}
+
+	//if ((g_sim.currTargetEnergy - g_sim.targetBest > 5.) ) external_k = sim_params->protein_model.external_k[0];
+	//if (sim_params->protein_model.external_potential_type == 5 && externalloss < -0.0 && !sim_params->NS &&   externalloss * RAND_MAX * external_k < -rand()) {
+	//	return 0;
+	//}
+
+	//if (sim_params->protein_model.external_potential_type == 5 && !sim_params->NS && externalloss < -0.0 &&   exp(sim_params->thermobeta * externalloss *external_k) * RAND_MAX < rand()) {
+	//	return 0;	/* disregard rejected changes */
+	//}
+
+	//fprintf(stderr," accepted\n");
+	/*Nested Sampling criteria -- important second possibility is for FLEX and is otherwise ignored */
+
+	if (sim_params->NS && ((-logLstar > *currE && -logLstar < *currE - loss) || (-logLstar < *currE && loss < 0))) {
+		//free(ADEnergy_Chaint);
+		//if (sim_params->protein_model.external_potential_type == 5)
+		//free(ADEnergy_Chaint);
+		return 0;
+	}
+
+	/* commit accepted changes */
+	for (i = start; i <= end; i++)
+		for (j = 1; j < chain->NAA; j++)
+			chain->Erg(reModNum(i, chain->NAA - 1), j) = chain->Erg(j, reModNum(i, chain->NAA - 1)) = chaint->ADCP_ERGT(i, j);
+	if (sim_params->protein_model.external_potential_type == 5) {
+		for (j = start; j <= end; j++)
+			chain->Erg(0, reModNum(j, chain->NAA - 1)) = ADEnergy_Chaint[j - start];
+		//free(ADEnergy_Chaint);
+	}
+	chain->Erg(0, 0) = 0.0;
+
+	for (j = 1; j < chain->NAA; j++) {
+		chain->Erg(0, 0) += chain->Erg(0, j);
+	}
+
+	if (sim_params->protein_model.external_potential_type2 == 4) {
+		chain->Erg(1, 0) = cyclicBondEnergy;
+	}
+	chain->Erg(chain->NAA - 1, 0) = SSEnergy;
+	*currE -= internalloss + externalloss;
+	//free(ADEnergy_Chaint);
+	return 1;
+}
+
