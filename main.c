@@ -28,7 +28,11 @@
 #define ADCP_PROBE(...) tests(__VA_ARGS__)
 #endif
 
-#ifdef ADCP_DEVICE
+/* ADCP_QUIET silences the diagnostics on the host as well.  It exists because
+   stderr is unbuffered, so every ADCP_LOG in the stepping loop is a write(2),
+   and the loop has thirty of them -- a cost the PDB hash cannot see either way
+   (the log does not go into the output file). */
+#if defined(ADCP_DEVICE) || defined(ADCP_QUIET)
 #define ADCP_LOG(...)          ((void)0)
 #define ADCP_LOGF(params, ...) ((void)0)
 #else
