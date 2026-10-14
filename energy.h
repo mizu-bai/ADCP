@@ -145,7 +145,9 @@ double energy1(AA *, model_params *mod_params);
 double energy2(Biasmap *, AA *, AA *, model_params *mod_params);
 double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params);
 /* the energy terms from terms that don't involve 1 or 2 residues */
+#ifndef ADCP_DEVICE
 double cyclic_energy(AA *, AA *, int);
+#endif
 #ifndef ADCP_DEVICE
 void ADenergyNoClash(double *, int, int, Chain *, Chaint *, model_params *, int);
 #endif

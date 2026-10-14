@@ -95,6 +95,40 @@ ADCP_DEV_INLINE double distance(vec3 a, vec3 b)
 	return x * x + y * y + z * z;
 }
 
+/* --- the energy graph, shared with the device ----------------------- */
+
+/* cyclic_energy() is the first of the graph the move machinery walks.  It is a
+   leaf of that graph: its only call is distance(), defined just above, and it
+   needs nothing the device cannot do.  The prototype stays in energy.h, guarded
+   there under ADCP_DEVICE for the reason the erg accessors' prototypes are. */
+ADCP_DEV_INLINE double cyclic_energy(AA *a, AA *b, int type)
+{
+	double ans = 0.;
+	if (type == 0) {
+		double CaDistance = 0.0;
+		double NCDistance = 0.0;
+		double HODistance = 0.0;
+		double NODistance = 0.0;
+		double HCDistance = 0.0;
+
+		NCDistance = distance(a->n, b->c);
+		CaDistance = distance(a->ca, b->ca);
+		HODistance = distance(a->h, b->o);
+		NODistance = distance(a->n, b->o);
+		HCDistance = distance(a->h, b->c);
+
+		if (1 || CaDistance > 4.819)
+			ans += 5 * (sqrt(CaDistance) - 3.819) * (sqrt(CaDistance) - 3.819);
+		//if (CaDistance < 5) ans += 50 * (sqrt(CaDistance) - 3.819)*(sqrt(CaDistance) - 3.819);
+		//if (1 || NCDistance > 1.5 || NCDistance < 1.2) ans += 50 * (sqrt(NCDistance) - 1.345)*(sqrt(NCDistance) - 1.345) / 0.59219;
+		//if (a->id != 'P') ans += 5 * (sqrt(HODistance) - 3.13)*(sqrt(HODistance) - 3.13);
+		//if (1 || NODistance > 3.5 || NODistance < 1.2) ans += 5 * (sqrt(NODistance) - 2.25)*(sqrt(NODistance) - 2.25);
+		//if (a->id != 'P') ans += 5 * (sqrt(HCDistance) - 2.02)*(sqrt(HCDistance) - 2.02);
+	}
+	return ans;
+	//return 0.;
+}
+
 ADCP_DEV_INLINE void vectorProduct(float *a, float *b, float *c)
 {
 	c[0] = a[1] * b[2] - a[2] * b[1];

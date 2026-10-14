@@ -2041,34 +2041,9 @@ double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 	return retval;
 }
 
-// Gary Hack cyclic peptides type 0: C-N bond, type 1: -S-S- bond to be added if needed
-double cyclic_energy(AA *a, AA *b, int type)
-{
-	double ans = 0.;
-	if (type == 0) {
-		double CaDistance = 0.0;
-		double NCDistance = 0.0;
-		double HODistance = 0.0;
-		double NODistance = 0.0;
-		double HCDistance = 0.0;
-
-		NCDistance = distance(a->n, b->c);
-		CaDistance = distance(a->ca, b->ca);
-		HODistance = distance(a->h, b->o);
-		NODistance = distance(a->n, b->o);
-		HCDistance = distance(a->h, b->c);
-
-		if (1 || CaDistance > 4.819)
-			ans += 5 * (sqrt(CaDistance) - 3.819) * (sqrt(CaDistance) - 3.819);
-		//if (CaDistance < 5) ans += 50 * (sqrt(CaDistance) - 3.819)*(sqrt(CaDistance) - 3.819);
-		//if (1 || NCDistance > 1.5 || NCDistance < 1.2) ans += 50 * (sqrt(NCDistance) - 1.345)*(sqrt(NCDistance) - 1.345) / 0.59219;
-		//if (a->id != 'P') ans += 5 * (sqrt(HODistance) - 3.13)*(sqrt(HODistance) - 3.13);
-		//if (1 || NODistance > 3.5 || NODistance < 1.2) ans += 5 * (sqrt(NODistance) - 2.25)*(sqrt(NODistance) - 2.25);
-		//if (a->id != 'P') ans += 5 * (sqrt(HCDistance) - 2.02)*(sqrt(HCDistance) - 2.02);
-	}
-	return ans;
-	//return 0.;
-}
+/* Gary Hack cyclic peptides type 0: C-N bond, type 1: -S-S- bond to be added if
+   needed.  The body lives in energy_device.h now, so the host and the device
+   pass share one definition (A1's pattern). */
 
 /*This calculates energy which depends on more than 2 residues, e.g. srgy 
  * residues i: start <= i <= end will be from aat all others from aa */
