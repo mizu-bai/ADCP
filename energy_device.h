@@ -330,6 +330,26 @@ ADCP_DEV_INLINE int hbond_donor(char id, int atom, sidechain_properties_ *sidech
 	return 0;
 }
 
+/* Whether the side-chain atom is an H-bond acceptor, keyed through
+   convert_to_index().  hbond() asks it.  Prototype guarded in aadict.h. */
+ADCP_DEV_INLINE int hbond_acceptor(char id, int atom, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		if (sidechain_properties[i].hydrogen_bond_acceptor_atoms & atom) {
+			return 1;
+		} else {
+			return 0;
+		}
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

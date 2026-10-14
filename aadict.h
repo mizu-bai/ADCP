@@ -67,6 +67,8 @@ unsigned int hydrophobic_atoms_list(char id, sidechain_properties_ *sidechain_pr
 #ifndef ADCP_DEVICE
 int hbond_donor(char id, int atom, sidechain_properties_ *sidechain_properties);
 #endif
+#ifndef ADCP_DEVICE
 int hbond_acceptor(char id, int atom, sidechain_properties_ *sidechain_properties);
+#endif
 double sidechain_hbond_donor_radius(char id, sidechain_properties_ *sidechain_properties);
 double sidechain_hbond_acceptor_radius(char id, sidechain_properties_ *sidechain_properties);
