@@ -15,6 +15,18 @@
 #endif
 
 #include <pthread.h>
+/* Diagnostics inside the sampling loop.  On the host they go where they always
+   did; compiled for the device they vanish, because a kernel has no console.
+   Step A0 of docs/device-resident-loop.md: separating what the loop computes
+   from what it prints, which has to happen before any of it runs in a kernel. */
+#ifdef ADCP_DEVICE
+#define ADCP_LOG(...)          ((void)0)
+#define ADCP_LOGF(params, ...) ((void)0)
+#else
+#define ADCP_LOG(...)          fprintf(stderr, __VA_ARGS__)
+#define ADCP_LOGF(params, ...) fprintf((params)->outfile, __VA_ARGS__)
+#endif
+
 #include "random16.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -288,11 +300,11 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		double external_k			= sim_params->protein_model.external_k[0];
 		sim_params->protein_model.external_k[0] = external_k * heatFactor;
 		if (initTransMutate == 1) {
-			fprintf(stderr, "initial transmutate %s \n", sim_params->sequence);
+			ADCP_LOG( "initial transmutate %s \n", sim_params->sequence);
 			transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 		}
 
-		fprintf(stderr, "begin run with pace %d stretch %d \n", sim_params->pace, sim_params->stretch);
+		ADCP_LOG( "begin run with pace %d stretch %d \n", sim_params->pace, sim_params->stretch);
 		for (i = 1; i < sim_params->stretch * sim_params->pace; i++) {
 			if (rep.stopSignal)
 				break;
@@ -329,9 +341,9 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 
 			if (sim_params->protein_model.external_k[0] < external_k && rep.currIndex % annealSteps == 0) {
 				sim_params->protein_model.external_k[0] = annealFactor * sim_params->protein_model.external_k[0];
-				//fprintf(stderr, "annealing %g \n", sim_params->protein_model.external_k[0]);
+				//ADCP_LOG( "annealing %g \n", sim_params->protein_model.external_k[0]);
 			} else if (sim_params->protein_model.external_k[0] > external_k) {
-				fprintf(stderr, "annealing complete \n");
+				ADCP_LOG( "annealing complete \n");
 				sim_params->protein_model.external_k[0] = external_k;
 			}
 
@@ -350,7 +362,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						swapInd = cand;
 					}
 					//swapInd = swapLength;
-					fprintf(stderr, "swap out stuck curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
+					ADCP_LOG( "swap out stuck curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
 					copybetween(chain, rep.swapChains[swapInd]);
 					lastTargetEnergy = rep.swapEnergy[swapInd];
 					rep.lastIndex	 = rep.currIndex;
@@ -365,7 +377,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 			if (g_sim.currTargetEnergy - g_sim.targetBest < -0.001) {
 				//reset temp;
 				if (sim_params->protein_model.external_k[0] != external_k && rep.currIndex > 100000) {
-					fprintf(stderr, "best energy found, reset temp\n");
+					ADCP_LOG( "best energy found, reset temp\n");
 					sim_params->protein_model.external_k[0] = external_k;
 				}
 
@@ -380,11 +392,11 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						swapInd = rep.ind;
 					if (calculateRMSD(rep.swapChains[rep.ind], chain) < rmsdCutoff) {
 						rep.inCache = 1;
-						//fprintf(stderr, "rep.inCache");
+						//ADCP_LOG( "rep.inCache");
 						if (g_sim.currTargetEnergy < rep.swapEnergy[rep.ind]) {
-							//fprintf(stderr, "rep.inCache %d \n",rep.ind);
+							//ADCP_LOG( "rep.inCache %d \n",rep.ind);
 							g_sim.targetBest = g_sim.currTargetEnergy;
-							fprintf(stderr, "swap between best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[rep.ind], g_sim.targetBest);
+							ADCP_LOG( "swap between best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[rep.ind], g_sim.targetBest);
 							copybetween(rep.swapChains[rep.ind], chain);
 							rep.swapEnergy[rep.ind] = g_sim.currTargetEnergy;
 							//sprintf(rep.swapname, "swap%d.pdb", rep.ind);
@@ -407,14 +419,14 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 					//fclose(rep.swapname);
 					//copybetween(chain, rep.swapChains[swapInd]);
 					if (rep.swapEnergy[swapInd] < 0) {
-						fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+						ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 						tests(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					}
 
-					fprintf(stderr, "swap in best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
+					ADCP_LOG( "swap in best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
 					copybetween(rep.swapChains[swapInd], rep.swapChains[swapLength]);
 					rep.swapEnergy[swapInd] = rep.swapEnergy[swapLength];
-					//fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+					//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 					//tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					//copybetween(rep.swapChains[rep.swapInd2], rep.swapChains[swapLength]);
 					//rep.swapEnergy[rep.swapInd2] = rep.swapEnergy[swapLength];
@@ -422,7 +434,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				g_sim.targetBest = g_sim.currTargetEnergy;
 				//write out best solutions to output pdb
 				if (g_sim.currTargetEnergy < 0) {
-					fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+					ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 					tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 				}
 
@@ -434,12 +446,12 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
 				//fclose(rep.swapname);
 			} else if ((rep.currIndex - rep.bestIndex) > noImprovStopSteps) {
-				fprintf(stderr, "No improvement after %d runs last best %d, stops here.\n", i, rep.bestIndex);
+				ADCP_LOG( "No improvement after %d runs last best %d, stops here.\n", i, rep.bestIndex);
 				rep.stopSignal = 1;
 				break;
 			} else if ((rep.currIndex - rep.resetIndex) > noImprovHeatSteps && rep.currIndex - rep.mutateIndex > swapMutateSteps && sim_params->protein_model.external_k[0] == external_k) {
 				sim_params->protein_model.external_k[0] = external_k * heatFactor;
-				fprintf(stderr, "No improvement after %d, Heat up system\n", noImprovHeatSteps);
+				ADCP_LOG( "No improvement after %d, Heat up system\n", noImprovHeatSteps);
 				swapInd = adcp_rand(chain) % (swapLength + 1);
 				{
 					int cand = swapInd;
@@ -451,27 +463,27 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 					}
 					swapInd = cand;
 				}
-				//fprintf(stderr, "swap in best %d \n", swapInd);
+				//ADCP_LOG( "swap in best %d \n", swapInd);
 				//swapInd = swapLength;
 
 				copybetween(chain, rep.swapChains[swapInd]);
 
 				if (swapTransMutate == 1 && adcp_rand(chain) % 10000 > swapBadProb) {
-					fprintf(stderr, "heat and transmutate curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
+					ADCP_LOG( "heat and transmutate curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
 					transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 					rep.mutateIndex = rep.currIndex;
 				} else if (adcp_rand(chain) % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
-					fprintf(stderr, "before flip %g \n", extenergy(chain));
+					ADCP_LOG( "before flip %g \n", extenergy(chain));
 					rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-					fprintf(stderr, "after flip %g \n", extenergy(chain));
+					ADCP_LOG( "after flip %g \n", extenergy(chain));
 					rep.mutateIndex = rep.currIndex;
 				}
 				rep.lastGoodIndex = rep.currIndex;
 				rep.resetIndex    = rep.currIndex;
 				rep.lastIndex     = rep.currIndex;
-				fprintf(stderr, "swap out no improv curr %g swap %g best %g \n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
+				ADCP_LOG( "swap out no improv curr %g swap %g best %g \n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
 			}
 			// good energy found
 			else if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {
@@ -485,9 +497,9 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						// update the energy and swap in if curr has better energy
 						if (g_sim.currTargetEnergy < rep.swapEnergy[rep.ind]) {
 							copybetween(rep.swapChains[rep.ind], chain);
-							fprintf(stderr, "swap between good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[rep.ind], g_sim.targetBest);
+							ADCP_LOG( "swap between good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[rep.ind], g_sim.targetBest);
 							rep.swapEnergy[rep.ind] = g_sim.currTargetEnergy;
-							//fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+							//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 							//tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 							//sprintf(rep.swapname, "swap%d.pdb", rep.ind);
 							//swapFile = fopen(rep.swapname, "w+");
@@ -506,18 +518,18 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 					}
 					if (rep.swapEnergy[swapInd] > g_sim.currTargetEnergy) {
 						//copybetween(chain, rep.swapChains[swapInd]);
-						fprintf(stderr, "swap in good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
+						ADCP_LOG( "swap in good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
 						//sprintf(rep.swapname, "swap%d.pdb", swapInd);
 						//swapFile = fopen(rep.swapname, "w+");
 						//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
 						//fclose(rep.swapname);
 						if (rep.swapEnergy[swapInd] < 0) {
-							fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+							ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 							tests(rep.swapChains[swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 						}
 						copybetween(rep.swapChains[swapInd], chain);
 						rep.swapEnergy[swapInd] = g_sim.currTargetEnergy;
-						//fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+						//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 						//tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 						rep.lastGoodIndex = rep.currIndex;
 					}
@@ -537,13 +549,13 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 							swapInd = cand;
 						}
 						//swapInd = swapLength;
-						fprintf(stderr, "swap out good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
+						ADCP_LOG( "swap out good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest);
 						copybetween(chain, rep.swapChains[swapInd]);
 						if (adcp_rand(chain) % 100 < 10 && g_sim.targetBest < 0 && swapFlipChain) {
-							fprintf(stderr, "before flip %g \n", extenergy(chain));
+							ADCP_LOG( "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-							fprintf(stderr, "after flip %g \n", extenergy(chain));
+							ADCP_LOG( "after flip %g \n", extenergy(chain));
 							rep.mutateIndex = rep.currIndex;
 						}
 						rep.lastGoodIndex = rep.currIndex;
@@ -567,13 +579,13 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 							swapInd = cand;
 						}
 						//swapInd = swapLength;
-						fprintf(stderr, "swap out bad curr %g swap %g best %g curriter %d \n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest, i);
+						ADCP_LOG( "swap out bad curr %g swap %g best %g curriter %d \n", g_sim.currTargetEnergy, rep.swapEnergy[swapInd], g_sim.targetBest, i);
 						copybetween(chain, rep.swapChains[swapInd]);
 						if (adcp_rand(chain) % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
-							fprintf(stderr, "before flip %g \n", extenergy(chain));
+							ADCP_LOG( "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
-							fprintf(stderr, "after flip %g \n", extenergy(chain));
+							ADCP_LOG( "after flip %g \n", extenergy(chain));
 							rep.mutateIndex = rep.currIndex;
 						}
 
@@ -594,7 +606,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 						swapInd = cand;
 					}
 					//swapInd = swapLength;
-					fprintf(stderr, "transmutate bad curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
+					ADCP_LOG( "transmutate bad curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
 					copybetween(chain, rep.swapChains[swapInd]);
 					transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
@@ -607,7 +619,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		}
 		//clean up
 		for (i = 0; i < swapLength + 1; i++) {
-			fprintf(sim_params->outfile, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength + 1, i);
+			ADCP_LOGF(sim_params, "-+- %5d CLUSTERS BLOCK %5d -+-\n", swapLength + 1, i);
 			tests(rep.swapChains[i], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 			freemem_chain(rep.swapChains[i]);
 			free(rep.swapChains[i]);
@@ -641,14 +653,14 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 				currTE = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 				//currTE = targetenergy(chain);
 				if (currTE - g_sim.targetBest < 0.0) {
-					fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+					ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 					tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					//lastTargetEnergy = currTE;
 					g_sim.targetBest = currTE;
 					//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), "Gary_Hack.pdb", totenergy(chain));
 				}
 			}
-			fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+			ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 			//lastTargetEnergy = currTE;
 			/* annealing or tempering swap */
@@ -709,7 +721,7 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 			if (sim_params->thermobeta != sim_params->beta1)
 				continue;
 #endif
-			fprintf(sim_params->outfile, "-+- TEST BLOCK %5d -+-\n", i);
+			ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 			tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 		}
 	}
@@ -761,7 +773,7 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 		case 'a':
 			sscanf(argv[i], "%lf", &acceptance_rate);
 			if (acceptance_rate > 1.0 || acceptance_rate <= 0.0) {
-				fprintf(stderr, "Acceptance rate must be between 0.0 and 1.0, setting it to 0.5\n");
+				ADCP_LOG( "Acceptance rate must be between 0.0 and 1.0, setting it to 0.5\n");
 				acceptance_rate = 0.5;
 			}
 			sim_params->acceptance_rate = acceptance_rate;
@@ -770,7 +782,7 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 		case 'A': //amplitude
 			sscanf(argv[i], "%lf,%d", &amplitude, &keep_amplitude_fixed);
 			if (amplitude > 0.0 || amplitude <= -M_PI) {
-				fprintf(stderr, "Amplitude must be between -PI and 0.0, setting it to -0.25\n");
+				ADCP_LOG( "Amplitude must be between -PI and 0.0, setting it to -0.25\n");
 				amplitude = -0.25;
 			}
 			sim_params->amplitude		 = amplitude;
@@ -872,7 +884,7 @@ char *read_options(int argc, char *argv[], simulation_params *sim_params)
 			sim_params->tmask = tmask;
 			break;
 		default:
-			fprintf(stderr, VER USE PARAM_USE, argv[0]);
+			ADCP_LOG( VER USE PARAM_USE, argv[0]);
 			helps();
 			exit(EXIT_FAILURE);
 		}
@@ -892,17 +904,17 @@ void graceful_exit(int sig)
 
 void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params, unsigned int i)
 {
-	//fprintf(stderr,"SINGLE POINT\n");
-	//fprintf(stderr,"XAA\n");
+	//ADCP_LOG("SINGLE POINT\n");
+	//ADCP_LOG("XAA\n");
 	//for (int i = 1; i < chain->NAA; i++) {
 	//	for (int j=0; j<3; j++) {
 	//		for (int k=0; k<3; k++) {
-	//			fprintf(stderr,"%g ",chain->xaa[i][j][k]);
+	//			ADCP_LOG("%g ",chain->xaa[i][j][k]);
 	//		}
 	//	}
-	//	fprintf(stderr,"\n");
+	//	ADCP_LOG("\n");
 	//}
-	//fprintf(stderr,"END XAA\n");
+	//ADCP_LOG("END XAA\n");
 
 	/* correct peptide if needed */
 	if (sim_params->protein_model.fixit)
@@ -914,17 +926,17 @@ void single_point_test(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulatio
 	energy_matrix_calculate(chain, biasmap, &(sim_params->protein_model));
 
 	/* tests before projecting the peptide onto the CRANKITE model */
-	fprintf(sim_params->outfile, "-+- PLAY BLOCK %5d -+-\n", i);
-	//	fprintf(sim_params->outfile,"-+- before init %5d -+-\n", i);
+	ADCP_LOGF(sim_params, "-+- PLAY BLOCK %5d -+-\n", i);
+	//	ADCP_LOGF(sim_params,"-+- before init %5d -+-\n", i);
 	tests(chain, biasmap, sim_params->tmask, sim_params, 0x1, NULL);
-	//	fprintf(sim_params->outfile,"-+- end before init %5d -+-\n", i);
+	//	ADCP_LOGF(sim_params,"-+- end before init %5d -+-\n", i);
 
 	initialize(chain, chaint, sim_params); // PEPTIDE MODIFICATION!!
 	/* tests before projecting the peptide onto the CRANKITE model */
 	energy_matrix_calculate(chain, biasmap, &(sim_params->protein_model));
-	//	fprintf(sim_params->outfile,"-+- after init %5d -+-\n", i);
+	//	ADCP_LOGF(sim_params,"-+- after init %5d -+-\n", i);
 	tests(chain, biasmap, sim_params->tmask, sim_params, 0x10, NULL);
-	//	fprintf(sim_params->outfile,"-+- end after init %5d -+-\n", i);
+	//	ADCP_LOGF(sim_params,"-+- end after init %5d -+-\n", i);
 }
 
 void set_random_seed(simulation_params *sim_params)
@@ -988,7 +1000,7 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 				 g_map.centerX, g_map.centerY, g_map.centerZ, g_map.spacing);
 #endif
 		//printf("transpoints box initialise succuss %i %g %g %g \n", g_map.transPtsCount, g_map.Xpts[0], g_map.Ypts[g_map.transPtsCount - 1], g_map.Zpts[g_map.transPtsCount - 1]);
-		fprintf(stderr, "AD Grid maps initialisation finished \n");
+		ADCP_LOG( "AD Grid maps initialisation finished \n");
 	}
 }
 
