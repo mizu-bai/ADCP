@@ -5916,7 +5916,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 		for (i = 1; i < sim_params->stretch * sim_params->pace; i++) {
 			if (rep->stopSignal)
 				break;
-			//rep->targetBestTemp = g_sim.targetBest;
+			//rep->targetBestTemp = rep->targetBest;
 			if (!sim_params->keep_amplitude_fixed) { // potentially alter amplitude
 				if ((i % 1000000 == 1 && i < 10000000) || (i % 10000000 == 1)) {
 					energy_matrix_print(rep->swapChains[swapLength], biasmap, &(sim_params->protein_model));
@@ -5937,14 +5937,14 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 
 			rep->inCache		       = 0;
 			rep->currIndex	       = i;
-			g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
+			rep->currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 
 			//do a hard minimization if energy is good
-			if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {
+			if (rep->currTargetEnergy - rep->targetBest <= goodEnergyDiff) {
 				// also do a hard minimization
 				transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 				// update the energy
-				g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
+				rep->currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
 			}
 
 			if (sim_params->protein_model.external_k[0] < rep->external_k && rep->currIndex % annealSteps == 0) {
@@ -5955,7 +5955,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				sim_params->protein_model.external_k[0] = rep->external_k;
 			}
 
-			if (g_sim.currTargetEnergy - rep->lastTargetEnergy < 0.001 && g_sim.currTargetEnergy - rep->lastTargetEnergy > -0.001) {
+			if (rep->currTargetEnergy - rep->lastTargetEnergy < 0.001 && rep->currTargetEnergy - rep->lastTargetEnergy > -0.001) {
 				rep->stuckcount++;
 				if (rep->stuckcount >= 1000) {
 					rep->swapInd = adcp_rand(chain) % (swapLength + 1);
@@ -5963,14 +5963,14 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 						int cand = rep->swapInd;
 						int swapTries = 1000;
 						while (swapTries-- > 0) {
-							if (rep->swapEnergy[cand] <  g_sim.currTargetEnergy)
+							if (rep->swapEnergy[cand] <  rep->currTargetEnergy)
 								break;
 							cand = adcp_rand(chain) % (swapLength + 1);
 						}
 						rep->swapInd = cand;
 					}
 					//rep->swapInd = swapLength;
-					ADCP_LOG( "swap out stuck curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest);
+					ADCP_LOG( "swap out stuck curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest);
 					copybetween(chain, rep->swapChains[rep->swapInd]);
 					rep->lastTargetEnergy = rep->swapEnergy[rep->swapInd];
 					rep->lastIndex	 = rep->currIndex;
@@ -5979,10 +5979,10 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				continue;
 			} else {
 				rep->stuckcount	 = 0;
-				rep->lastTargetEnergy = g_sim.currTargetEnergy;
+				rep->lastTargetEnergy = rep->currTargetEnergy;
 			}
 			//best energy found
-			if (g_sim.currTargetEnergy - g_sim.targetBest < -0.001) {
+			if (rep->currTargetEnergy - rep->targetBest < -0.001) {
 				//reset temp;
 				if (sim_params->protein_model.external_k[0] != rep->external_k && rep->currIndex > 100000) {
 					ADCP_LOG( "best energy found, reset temp\n");
@@ -6001,15 +6001,15 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 					if (calculateRMSD(rep->swapChains[rep->ind], chain) < rmsdCutoff) {
 						rep->inCache = 1;
 						//ADCP_LOG( "rep->inCache");
-						if (g_sim.currTargetEnergy < rep->swapEnergy[rep->ind]) {
+						if (rep->currTargetEnergy < rep->swapEnergy[rep->ind]) {
 							//ADCP_LOG( "rep->inCache %d \n",rep->ind);
-							g_sim.targetBest = g_sim.currTargetEnergy;
-							ADCP_LOG( "swap between best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->ind], g_sim.targetBest);
+							rep->targetBest = rep->currTargetEnergy;
+							ADCP_LOG( "swap between best curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->ind], rep->targetBest);
 							copybetween(rep->swapChains[rep->ind], chain);
-							rep->swapEnergy[rep->ind] = g_sim.currTargetEnergy;
+							rep->swapEnergy[rep->ind] = rep->currTargetEnergy;
 							//sprintf(rep->swapname, "swap%d.pdb", rep->ind);
 							//swapFile = fopen(rep->swapname, "w+");
-							//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
+							//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &rep->currTargetEnergy);
 						}
 						break;
 					}
@@ -6023,7 +6023,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 
 					//sprintf(rep->swapname, "swap%d.pdb", rep->swapInd);
 					//swapFile = fopen(rep->swapname, "w+");
-					//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
+					//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &rep->currTargetEnergy);
 					//fclose(rep->swapname);
 					//copybetween(chain, rep->swapChains[rep->swapInd]);
 					if (rep->swapEnergy[rep->swapInd] < 0) {
@@ -6031,7 +6031,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 						ADCP_PROBE(rep->swapChains[rep->swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 					}
 
-					ADCP_LOG( "swap in best curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest);
+					ADCP_LOG( "swap in best curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest);
 					copybetween(rep->swapChains[rep->swapInd], rep->swapChains[swapLength]);
 					rep->swapEnergy[rep->swapInd] = rep->swapEnergy[swapLength];
 					//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
@@ -6039,19 +6039,19 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 					//copybetween(rep->swapChains[rep->swapInd2], rep->swapChains[swapLength]);
 					//rep->swapEnergy[rep->swapInd2] = rep->swapEnergy[swapLength];
 				}
-				g_sim.targetBest = g_sim.currTargetEnergy;
+				rep->targetBest = rep->currTargetEnergy;
 				//write out best solutions to output pdb
-				if (g_sim.currTargetEnergy < 0) {
+				if (rep->currTargetEnergy < 0) {
 					ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 					ADCP_PROBE(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 				}
 
 				//write to last element of swap pool;
 				copybetween(rep->swapChains[swapLength], chain);
-				rep->swapEnergy[swapLength] = g_sim.currTargetEnergy;
+				rep->swapEnergy[swapLength] = rep->currTargetEnergy;
 				//sprintf(rep->swapname, "swap%d.pdb", swapLength);
 				//swapFile = fopen(rep->swapname, "w+");
-				//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
+				//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &rep->currTargetEnergy);
 				//fclose(rep->swapname);
 			} else if ((rep->currIndex - rep->bestIndex) > noImprovStopSteps) {
 				ADCP_LOG( "No improvement after %d runs last best %d, stops here.\n", i, rep->bestIndex);
@@ -6065,7 +6065,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 					int cand = rep->swapInd;
 					int swapTries = 1000;
 					while (swapTries-- > 0) {
-						if (rep->swapEnergy[cand] <= g_sim.targetBest + goodEnergyDiff)
+						if (rep->swapEnergy[cand] <= rep->targetBest + goodEnergyDiff)
 							break;
 						cand = adcp_rand(chain) % (swapLength + 1);
 					}
@@ -6077,11 +6077,11 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				copybetween(chain, rep->swapChains[rep->swapInd]);
 
 				if (swapTransMutate == 1 && adcp_rand(chain) % 10000 > swapBadProb) {
-					ADCP_LOG( "heat and transmutate curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
+					ADCP_LOG( "heat and transmutate curr %g best %g curriter %d \n", rep->currTargetEnergy, rep->targetBest, i);
 					transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 					rep->mutateIndex = rep->currIndex;
-				} else if (adcp_rand(chain) % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
+				} else if (adcp_rand(chain) % 100 < 0 && rep->targetBest < 0 && swapFlipChain) {
 					ADCP_LOG( "before flip %g \n", extenergy(chain));
 					rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
@@ -6091,10 +6091,10 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				rep->lastGoodIndex = rep->currIndex;
 				rep->resetIndex    = rep->currIndex;
 				rep->lastIndex     = rep->currIndex;
-				ADCP_LOG( "swap out no improv curr %g swap %g best %g \n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest);
+				ADCP_LOG( "swap out no improv curr %g swap %g best %g \n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest);
 			}
 			// good energy found
-			else if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {
+			else if (rep->currTargetEnergy - rep->targetBest <= goodEnergyDiff) {
 				// check RMSD with the swapping pool
 				for (rep->ind = 0; rep->ind < swapLength; rep->ind++) {
 					if (rep->swapEnergy[rep->ind] == 9999.)
@@ -6103,15 +6103,15 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 					if (calculateRMSD(rep->swapChains[rep->ind], chain) < rmsdCutoff) {
 						rep->inCache = 1;
 						// update the energy and swap in if curr has better energy
-						if (g_sim.currTargetEnergy < rep->swapEnergy[rep->ind]) {
+						if (rep->currTargetEnergy < rep->swapEnergy[rep->ind]) {
 							copybetween(rep->swapChains[rep->ind], chain);
-							ADCP_LOG( "swap between good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->ind], g_sim.targetBest);
-							rep->swapEnergy[rep->ind] = g_sim.currTargetEnergy;
+							ADCP_LOG( "swap between good curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->ind], rep->targetBest);
+							rep->swapEnergy[rep->ind] = rep->currTargetEnergy;
 							//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 							//tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 							//sprintf(rep->swapname, "swap%d.pdb", rep->ind);
 							//swapFile = fopen(rep->swapname, "w+");
-							//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
+							//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &rep->currTargetEnergy);
 							rep->lastGoodIndex = rep->currIndex;
 						}
 						break;
@@ -6124,19 +6124,19 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 						rep->swapInd2 = adcp_rand(chain) % swapLength;
 						rep->swapInd	 = rep->swapEnergy[rep->swapInd] > rep->swapEnergy[rep->swapInd2] ? rep->swapInd : rep->swapInd2;
 					}
-					if (rep->swapEnergy[rep->swapInd] > g_sim.currTargetEnergy) {
+					if (rep->swapEnergy[rep->swapInd] > rep->currTargetEnergy) {
 						//copybetween(chain, rep->swapChains[rep->swapInd]);
-						ADCP_LOG( "swap in good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest);
+						ADCP_LOG( "swap in good curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest);
 						//sprintf(rep->swapname, "swap%d.pdb", rep->swapInd);
 						//swapFile = fopen(rep->swapname, "w+");
-						//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &g_sim.currTargetEnergy);
+						//pdbprint(chain->aa, chain->NAA, &(sim_params->protein_model), swapFile, &rep->currTargetEnergy);
 						//fclose(rep->swapname);
 						if (rep->swapEnergy[rep->swapInd] < 0) {
 							ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 							ADCP_PROBE(rep->swapChains[rep->swapInd], biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 						}
 						copybetween(rep->swapChains[rep->swapInd], chain);
-						rep->swapEnergy[rep->swapInd] = g_sim.currTargetEnergy;
+						rep->swapEnergy[rep->swapInd] = rep->currTargetEnergy;
 						//ADCP_LOGF(sim_params, "-+- TEST BLOCK %5d -+-\n", i);
 						//tests(chain, biasmap, sim_params->tmask, sim_params, 0x11, NULL);
 						rep->lastGoodIndex = rep->currIndex;
@@ -6150,16 +6150,16 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 							int cand = rep->swapInd;
 							int swapTries = 1000;
 							while (swapTries-- > 0) {
-								if (rep->swapEnergy[cand] <= g_sim.currTargetEnergy)
+								if (rep->swapEnergy[cand] <= rep->currTargetEnergy)
 									break;
 								cand = adcp_rand(chain) % (swapLength + 1);
 							}
 							rep->swapInd = cand;
 						}
 						//rep->swapInd = swapLength;
-						ADCP_LOG( "swap out good curr %g swap %g best %g\n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest);
+						ADCP_LOG( "swap out good curr %g swap %g best %g\n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest);
 						copybetween(chain, rep->swapChains[rep->swapInd]);
-						if (adcp_rand(chain) % 100 < 10 && g_sim.targetBest < 0 && swapFlipChain) {
+						if (adcp_rand(chain) % 100 < 10 && rep->targetBest < 0 && swapFlipChain) {
 							ADCP_LOG( "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
@@ -6180,16 +6180,16 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 							int cand = rep->swapInd;
 							int swapTries = 1000;
 							while (swapTries-- > 0) {
-								if (rep->swapEnergy[cand] - g_sim.targetBest <= goodEnergyDiff)
+								if (rep->swapEnergy[cand] - rep->targetBest <= goodEnergyDiff)
 									break;
 								cand = adcp_rand(chain) % (swapLength + 1);
 							}
 							rep->swapInd = cand;
 						}
 						//rep->swapInd = swapLength;
-						ADCP_LOG( "swap out bad curr %g swap %g best %g curriter %d \n", g_sim.currTargetEnergy, rep->swapEnergy[rep->swapInd], g_sim.targetBest, i);
+						ADCP_LOG( "swap out bad curr %g swap %g best %g curriter %d \n", rep->currTargetEnergy, rep->swapEnergy[rep->swapInd], rep->targetBest, i);
 						copybetween(chain, rep->swapChains[rep->swapInd]);
-						if (adcp_rand(chain) % 100 < 0 && g_sim.targetBest < 0 && swapFlipChain) {
+						if (adcp_rand(chain) % 100 < 0 && rep->targetBest < 0 && swapFlipChain) {
 							ADCP_LOG( "before flip %g \n", extenergy(chain));
 							rotate_cyclic(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 							transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
@@ -6207,14 +6207,14 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 						int cand = rep->swapInd;
 						int swapTries = 1000;
 						while (swapTries-- > 0) {
-							if (rep->swapEnergy[cand] <= g_sim.currTargetEnergy)
+							if (rep->swapEnergy[cand] <= rep->currTargetEnergy)
 								break;
 							cand = adcp_rand(chain) % (swapLength + 1);
 						}
 						rep->swapInd = cand;
 					}
 					//rep->swapInd = swapLength;
-					ADCP_LOG( "transmutate bad curr %g best %g curriter %d \n", g_sim.currTargetEnergy, g_sim.targetBest, i);
+					ADCP_LOG( "transmutate bad curr %g best %g curriter %d \n", rep->currTargetEnergy, rep->targetBest, i);
 					copybetween(chain, rep->swapChains[rep->swapInd]);
 					transmutate(chain, chaint, biasmap, 0, 0, &temp, sim_params);
 					transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
