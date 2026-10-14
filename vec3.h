@@ -132,7 +132,9 @@ double tangent(vec3, vec3);
 double costri(vec3, vec3);
 
 double sqcosdihedral(vec3, vec3, vec3);
+#ifndef ADCP_DEVICE
 double cosdihedral(vec3, vec3, vec3);
+#endif
 double sindihedral(vec3, vec3, vec3);
 double phasindihedral(vec3, vec3, vec3, double, double);
 double tandihedral(vec3, vec3, vec3);

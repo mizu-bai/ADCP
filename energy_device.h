@@ -152,6 +152,18 @@ ADCP_DEV_INLINE double *crossprod(vec3 ab, vec3 a, vec3 b)
 	return ab;
 }
 
+/* Leaf of crossprod(), moved after it. */
+ADCP_DEV_INLINE double cosdihedral(vec3 a, vec3 b, vec3 c)
+{
+	vec3 ab, bc;
+
+	crossprod(ab, a, b);
+	crossprod(bc, b, c);
+
+	return cosine(ab, bc);
+}
+
+
 /* The angle between two vectors -- stress() is written in terms of it.  It is
    the first of the derived geometry that could move, because crossprod(),
    square() and dotprod() are already here.  Prototype stays in vec3.h, guarded

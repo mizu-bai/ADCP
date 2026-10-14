@@ -393,15 +393,7 @@ double sqcosdihedral(vec3 a, vec3 b, vec3 c)
 }
 
 /* Cosine of dihedral angle. */
-double cosdihedral(vec3 a, vec3 b, vec3 c)
-{
-	vec3 ab, bc;
-
-	crossprod(ab, a, b);
-	crossprod(bc, b, c);
-
-	return cosine(ab, bc);
-}
+/* cosdihedral: the body lives in energy_device.h now (A1's pattern). */
 
 /* Sine of dihedral angle. */
 double sindihedral(vec3 a, vec3 b, vec3 c)
