@@ -274,13 +274,38 @@ make check's golden hash, scripts/sycl/devcheck.sh, and scripts/sycl/devgate.sh.
   41dd3a3  step 5   reModNum, moved out of metropolis.c rather than copied
   4243796  4,14-16  cyclic_energy, stress, ramabias, proline
 
-Still to move, in the order the dependencies allow: the rest of energy2's terms
-(bias, hydrophobic, electrostatic, sidechain_hbond, exclude_neighbor, hbond,
-exclude), global_energy's two (sbond_energy, secondary_radius_of_gyration),
-add/scale, then energy1 -- blocked on clash() in vdw.c, which dispatches through a
-function pointer, has two fprintf's and reads a global const, so it is a rewrite
-rather than a text move -- then allowed (the VLA, the thread-local g_sim, and the
-context-dependent Ergt macro), then the machinery itself.
+Steps 17 to 35 are in too (through 2026-10-15 late): subtract, dotprod, square,
+crossprod, angle, dihedral, dihedral_4, dihedral_rama (the geometry chain),
+reModNum, add, scale, cosangle, cosine (vec3), convert_to_index, charge,
+hbond_donor, hbond_acceptor, sidechain_vdw_radius, sidechain_vdw_depth_sqrt (the
+aadict family), contact, hydrophobic_low, hydrophobic_contact_radius,
+hydrophobic_interaction_intensity (hydrophobic's leaves), linear_decay,
+cyclic_energy, stress, ramabias, proline, electrostatic, hbond,
+sidechain_hbond (163 lines), hydrophobic, calculateRMSD.  The move tool is
+scripts/analysis/move_to_header.py with the six disciplines in code.
+
+Still to move, in the order the dependencies allow (verified by the tool's
+--check mode, 2026-10-15):
+
+  * hydrophobic() is DONE (step 34).  What remains of energy2's terms is bias()
+    only, which calls rand() -- it waits on the phase-A RNG buffer design.
+  * global_energy() waits on sbond_energy() and
+    secondary_radius_of_gyration(); sbond_energy() calls lowlevel_sbond() and
+    needs malloc/free replaced with fixed buffers; secondary_radius_of_gyration()
+    calls castvec/fling/malloc.
+  * energy1() waits on the vdw_fn dispatch rewrite: clash(), exclude() and
+    exclude_neighbor() (vdw.c) select vdw_hard_cutoff/vdw_lj through a function
+    pointer at ~150 call sites across five functions.  The rewrite is NOT
+    per-call-site: the potential is fixed for the whole run, so energy_device.h
+    gains one ADCP_DEV_INLINE vdw_dispatch(pot, ...) that branches once, and the
+    five functions keep their call sites by defining vdw_fn as a macro over
+    vdw_dispatch with the potential as the first argument.  Zero call-site
+    edits; five dispatch blocks removed.
+  * the loop's two live host-only calls: calculateRMSD() is moved (step 35);
+    energy_matrix_print() still needs the macro treatment (it writes a file and
+    recurses, so it is a no-op candidate, not a move).
+  * then allowed() -- the VLA, the thread-local g_sim, and the context-dependent
+    Ergt macro -- and the machinery itself.
 
 In the loop the only live host-only calls left are energy_matrix_print (main.c:238)
 and calculateRMSD (main.c:192, pure); every sprintf/fopen/pdbprint/fclose/tests
