@@ -1,0 +1,48 @@
+Precision vs decisions: the sites where a narrowing can move the sampling
+
+The question is not which doubles can be float.  A narrowing is only visible to
+the science if it flips a discrete decision, and the ensemble cannot see a
+smooth 1e-5 shift (a 30-pool mean of the reported score resolves 0.1-0.2, four
+to six orders coarser than beta*dE for the map and geometry levels).  So the
+licence comes from a bound, and what an ensemble *can* detect is a change in
+how often a structural event fires.
+
+Three findings from reading the code against the measured record:
+
+1. The engine is already mixed precision, inside the hash-locked path.
+   energy_device.h is compiled into both builds, and its scorer narrows the
+   PDB-derived backbone to float and rotates the rotamer coordinates through a
+   float matrix; the proline scorer is fp32 end to end including its argmin
+   (energy_device.h:867).  "Geometry in float" is not a proposal, it is what
+   the hot path already does.
+
+2. The maps are log-compressed at load by default (lower_gridenergy, guarded by
+   #ifndef GRID_NO_LOG_COMPRESSION, defined nowhere).  Its own comment records
+   the effect: 45-53% of values move, and top-1 DockQ goes 3NJG 0.158 -> 0.831
+   and 1ELW 0.284 -> 0.609 when it is off.  Every baseline in this project was
+   made with it on, so a precision experiment must keep it on; and relative to
+   a 1e0 transform that moves half the values, float storage is 1e-7.
+
+3. The dangerous sites are not the sums.  They are the comparisons with no
+   margin that decide a one-sided structural event: the nested-sampling
+   constrained-likelihood test (metropolis.c:222, the only acceptance test in
+   NS mode, with -logLstar == currE a live case), the "stuck" detector and the
+   "new global best" gate (+/-1e-3 bands on differences of O(1e2)), the two
+   transopt gates (metropolis.c:631 compares the same geometry through two code
+   paths; :673 carries a 1e-5 epsilon against 1e-2 noise), the goodEnergyDiff
+   window whose own comment records DockQ 0.23 -> 0.905 when it is moved, the
+   pool comparisons (gaps to 0.037), nested.c:402 convergence, and contact()'s
+   discontinuous 0.1-0.4 kT gate.  A perturbation of 1e-6 shifts an event rate
+   by ~1e-3; a perturbation of 1e-2 (an fp32 accumulator on totals of 1e2-1e3)
+   makes the event fire essentially always.
+
+So: levels 1 and 2 (maps, geometry) perturb every value by 1e-6 and the gates
+see a 1e-3-relative change in event rate; level 3 (accumulators) perturbs the
+compared differences by 10-1000x their bands.  Level 3 is also the level with
+almost no payoff, which makes the decision easy.  And the measurement that
+matters is event counts per replica, not DockQ.
+
+Also recorded, not about precision: there is no isnan/isinf anywhere, so a NaN
+silently passes every gate; distance() returns a squared distance, so
+rmsdCutoff = 4 is really 2 A; the map and transpoint loaders never validate the
+count against the file.
