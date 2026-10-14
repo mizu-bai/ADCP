@@ -166,6 +166,20 @@ ADCP_DEV_INLINE double dihedral(vec3 a, vec3 b, vec3 c)
 	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
 }
 
+/* The dihedral over four points: proline() calls it, and proline() is one of the
+   terms energy2() sums.  subtract() (step 6) and dihedral() (step 11) are in the
+   header, so it moves as written.  Prototype stays in vec3.h, guarded. */
+ADCP_DEV_INLINE double dihedral_4(vec3 a0, vec3 a1, vec3 a2, vec3 a3)
+{
+	vec3 a, b, c;
+
+	subtract(a, a1, a0);
+	subtract(b, a2, a1);
+	subtract(c, a3, a2);
+
+	return dihedral(a, b, c);
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a

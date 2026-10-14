@@ -287,16 +287,8 @@ double dihedral_1(vec3 a, vec3 b, vec3 c)
 	return atan2(dotprod(ab, c), dotprod(ab, bc));
 }
 
-double dihedral_4(vec3 a0, vec3 a1, vec3 a2, vec3 a3)
-{
-	vec3 a, b, c;
-
-	subtract(a, a1, a0);
-	subtract(b, a2, a1);
-	subtract(c, a3, a2);
-
-	return dihedral(a, b, c);
-}
+/* the dihedral over four points: the body lives in energy_device.h now (A1's
+   pattern). */
 
 double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double b1)
 {
