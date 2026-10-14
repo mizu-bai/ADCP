@@ -41,7 +41,12 @@ Options:\n\
  external               external potential\n"
 
 /* side chain properties of the protein model */
-typedef struct {
+typedef /* Upper bound for crankshaft()'s move table -- 4*(NAA-1+Nchains) ints when it
+   is filled, 4*(NAA+strlen(sequence)-strlen(seq)) when it is copied.  Fixed, not
+   malloc: the device build has no allocator. */
+#define MAX_MC_LOOKUP 4096
+
+struct {
 	char id;	     // 1 letter code
 	int number_of_gamma; // number of gamma atoms in the amino acid
 	/* geometry */
@@ -288,8 +293,9 @@ typedef struct {
 	double acceptance_rate_tolerance;
 	double amplitude_changing_factor;
 	int number_initial_MC;	//number of initial MC moves before NS starts
-	int *MC_lookup_table;	//lookup table for random moves
-	int *MC_lookup_table_n; //the number of valid elements for each loop length
+	int MC_lookup_table[MAX_MC_LOOKUP];	//lookup table for random moves
+	int MC_lookup_table_n[4]; //the number of valid elements for each loop length
+	int MC_lookup_table_filled; //non-zero once the table is filled (was the NULL test)
 
 	//  char *infile; //use stdin
 	/* peptide */

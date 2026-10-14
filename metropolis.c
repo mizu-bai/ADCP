@@ -129,7 +129,7 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 	// Calculate the look-up table of allowed MC moves on the 1st call.
 	// This will avoid moves involving residues on more than 1 chain
 	//            TODO:                     and fixed atoms.
-	if (sim_params->MC_lookup_table == NULL) {
+	if (!sim_params->MC_lookup_table_filled) {
 		fprintf(stderr, "creating MC move lookup table.\n");
 		// Use the sequence for this, where chain breaks are marked.
 		if (sim_params->seq == NULL || sim_params->sequence == NULL) {
@@ -140,10 +140,9 @@ static int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double amp
 		//allocate memory
 		//fprintf(stderr,"allocating memory: 4 * (%d-1+%d) integers.\n",sim_params->NAA,sim_params->Nchains);
 		int N			      = (sim_params->NAA - 1 + sim_params->Nchains);
-		sim_params->MC_lookup_table   = (int *)malloc(sizeof(int) * 4 * N);
-		sim_params->MC_lookup_table_n = (int *)malloc(sizeof(int) * 4);
-		if (!sim_params->MC_lookup_table || !sim_params->MC_lookup_table_n)
-			stop("Unable to allocate memory for sim_params->MC_lookup_table.");
+		if (4 * N > MAX_MC_LOOKUP)
+			stop("MC_lookup_table bound MAX_MC_LOOKUP exceeded.");
+		sim_params->MC_lookup_table_filled = 1;
 
 		fprintf(stderr, "Sequence:    ");
 		for (int i = 1; i < sim_params->NAA; i++) {

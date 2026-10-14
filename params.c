@@ -40,8 +40,7 @@ void param_initialise(simulation_params *obj)
 	obj->acceptance_rate_tolerance = 0.03;
 	obj->amplitude_changing_factor = 0.9;
 	obj->number_initial_MC		= 0;
-	obj->MC_lookup_table		= NULL; //lookup table for random moves
-	obj->MC_lookup_table_n		= NULL; //number of valid elements in the lookup table for random moves
+	obj->MC_lookup_table_filled = 0; //fixed storage now; this replaces the old NULL test
 	/* peptide */
 	obj->seq      = NULL;
 	obj->sequence = NULL;
@@ -132,10 +131,6 @@ void param_finalise(simulation_params *obj)
 	obj->acceptance_rate_tolerance = 0;
 	obj->amplitude_changing_factor = 0;
 	obj->number_initial_MC		= 0;
-	if (obj->MC_lookup_table)
-		free(obj->MC_lookup_table);
-	if (obj->MC_lookup_table_n)
-		free(obj->MC_lookup_table_n);
 
 	/* peptide */
 
@@ -816,22 +811,14 @@ void sim_params_copy(simulation_params *to, simulation_params *from)
 	to->energy_probe_1_calc = temp2;
 	memcpy(to->energy_probe_1_calc, from->energy_probe_1_calc, sizeof(int) * 36);
 
-	if (from->seq != NULL && from->sequence != NULL && from->MC_lookup_table != NULL && from->MC_lookup_table_n != NULL) {
+	if (from->seq != NULL && from->sequence != NULL && from->MC_lookup_table_filled) {
 		int N = 4 * (from->NAA + strlen(from->sequence) - strlen(from->seq));
-		temp2 = (int *)malloc(sizeof(int) * N);
-		if (!temp2)
-			stop("Unable to allocate temp memory2 in sim_params_copy.");
-		to->MC_lookup_table = temp2;
 		memcpy(to->MC_lookup_table, from->MC_lookup_table, sizeof(int) * N);
 		//MC lookup table length
-		temp2 = (int *)malloc(sizeof(int) * 4);
-		if (!temp2)
-			stop("Unable to allocate temp memory2 in sim_params_copy.");
-		to->MC_lookup_table_n = temp2;
 		memcpy(to->MC_lookup_table_n, from->MC_lookup_table_n, sizeof(int) * 4);
+		to->MC_lookup_table_filled = from->MC_lookup_table_filled;
 	} else {
-		to->MC_lookup_table   = NULL;
-		to->MC_lookup_table_n = NULL;
+		to->MC_lookup_table_filled = 0;
 	}
 
 	//to->protein_model = malloc(sizeof(model_params));
@@ -1716,7 +1703,7 @@ void param_print(simulation_params obj, FILE *outfile)
 	fprintf(outfile, "reject_counter %d\n", obj.reject_counter);
 	fprintf(outfile, "acceptance_rate_tolerance %g\n", obj.acceptance_rate_tolerance);
 	fprintf(outfile, "amplitude_changing_factor %g\n", obj.amplitude_changing_factor);
-	if (obj.MC_lookup_table != NULL && obj.MC_lookup_table_n != NULL && obj.Nchains > 0) {
+	if (obj.MC_lookup_table_filled && obj.Nchains > 0) {
 		for (int i = 0; i < 4; i++) {
 			for (int j = 0; j < (obj.NAA - 1 + obj.Nchains); j++) {
 				fprintf(outfile, "%d ", obj.MC_lookup_table[i * (obj.NAA + obj.Nchains) + j]);
