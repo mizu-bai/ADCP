@@ -177,7 +177,7 @@ void ensure(T *&p, size_t &cap, size_t need, const char *what)
 
 } /* namespace */
 
-void sycl_maps_upload(double **maps, int NX, int NY, int NZ,
+void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
 		      double centerX, double centerY, double centerZ, double spacing)
 {
 	sycl::queue &q = dev_queue();

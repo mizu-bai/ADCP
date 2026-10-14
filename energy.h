@@ -40,16 +40,7 @@ void biasmap_finalise(Biasmap *biasmap);
    --------------------------------------------------------------------- */
 
 /* grid box, receptor maps and the tabulated probabilities */
-/* Level 1a of the precision work: the grid maps are *stored* and *read* as
-   float while every interpolation weight and accumulator stays double.  The
-   file data is 3-decimal ASCII, float carries 1e-7 relative, and the traffic
-   per atom halves (24 reads x 8 -> 4 bytes, 192 -> 96 bytes).  Off by default;
-   -DADCP_F32_MAPS turns it on.  docs/fp-decisions.md is the reasoning. */
-#ifdef ADCP_F32_MAPS
-typedef float adcp_map_t;
-#else
-typedef double adcp_map_t;
-#endif
+#include "adcp_map.h"
 
 struct map_state {
 	double centerX, centerY, centerZ, spacing;

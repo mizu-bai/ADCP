@@ -258,3 +258,71 @@ decisions and a handful of flips is therefore expected: those are what the paire
 pool comparison against the stored baseline is for, and the baseline's own
 resolution (`docs/baseline-distributions.md`) says a systematic DockQ shift of
 0.05 is detectable at 20 x 1M and 0.01 at 80 x 1M.
+
+## 8. Level 1a, measured at pool scale: no shift, and no speed either
+
+Thirty seed bases, twenty replicas of 1M steps each, three arms -- the stored
+baseline, an fp64 control built with the counters, and the float-map arm -- all
+from the same sources and the same seeds.  The control reproduces the stored
+baseline **30 of 30 pools byte for byte**, so the pairing is sound.
+
+### The observables do not move
+
+| observable | paired difference over 30 pools |
+|---|---|
+| reported score | **+0.0000, SD 0.0000** |
+| ref. rmsd of the reported pose | **+0.0000, SD 0.0000** |
+| DockQ of the reported pose | **+0.0000, SD 0.0000** |
+
+### The decisions barely move, and not systematically
+
+| counter | paired mean | SD | SE | verdict |
+|---|---:|---:|---:|---|
+| acceptance rate | -0.000253 | 0.001123 | 0.000205 | 1.2 sigma, not significant |
+| transopt calls | -8335 | 51003 | 9312 | 0.45 sigma |
+| transopt steps | -35535 | 228372 | 41695 | 0.45 sigma |
+| transopt commits | -904 | 11751 | 2145 | 0.42 sigma |
+
+Ten of the thirty pools have a **completely zero** difference in every counter:
+twenty million decisions with not one flip.  The rest differ with mixed signs.
+
+### The candidate distributions are indistinguishable
+
+Every MODEL of every replica, ~101,000 poses per arm, CA-RMSD to the native
+peptide:
+
+| arm | candidates | median | p10 | p90 | under 2 A | pools with a pose under 2 A |
+|---|---:|---:|---:|---:|---:|---:|
+| baseline | 100,960 | 12.38 | 4.82 | 15.99 | 2.0% | 27/30 |
+| fp64 control | 100,960 | 12.38 | 4.82 | 15.99 | 2.0% | 27/30 |
+| float maps | 100,930 | 12.38 | 4.81 | 16.01 | 1.8% | 27/30 |
+
+The good-pose *count* per pool, paired by seed: 65.8 against 61.8, difference
+-3.97 +- 2.49 (SE) = **1.59 sigma**, and only 3 of the 30 pools moved at all --
+those are the three whose trajectories diverged.  (Read unpaired, that same
+number looks like 3.3 sigma: pairing is what makes it interpretable.)
+
+### And it costs speed on both sides
+
+| where | fp64 | float maps | ratio |
+|---|---:|---:|---:|
+| CPU, 30 paired pools, engine seconds | 107,373 s | 111,875 s | **1.042 (slower)** |
+| RTX 4090, device asserted, kernel time | 3.7 s | 3.8 s | no change |
+
+The GPU numbers here are the *real* ones -- `ADCP_SYCL_DEVICE=gpu` set and the
+device line asserted (docs/throughput.md 2.4); an earlier pass of this same
+comparison ran on the OpenMP host device and reported CPU numbers as GPU ones.
+
+### Verdict
+
+**Do not take level 1a.** It changes nothing measurable in the science, and it
+costs 4% on the CPU and nothing on the GPU, because the maps are not what limits
+either: per docs/throughput.md 8 the device kernel's cost is the linear clash
+scan, and the wall clock is 55% kernel and **41% data movement**.  The code stays
+behind `-DADCP_F32_MAPS`, off by default, as a measured dead end.
+
+What the exercise did produce: the GPU-usage documentation and its smoke test
+(throughput.md 2.4), the real single-process GPU baseline (2,960 steps/s, 57-60%
+utilisation, kernel 3.7 s + transfer 2.8 s), and a paired baseline validated to
+the byte across 30 pools -- which is the instrument the remaining precision
+questions would need.

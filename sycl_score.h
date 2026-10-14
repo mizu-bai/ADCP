@@ -1,3 +1,4 @@
+#include "adcp_map.h"
 /* sycl_score.h -- SYCL offload of the rotamer scoring inner loop.
  *
  * Enabled by building with -DUSE_SYCL and linking sycl_score.cpp.
@@ -13,7 +14,7 @@
 /* Upload the nine AD grid maps once; they stay resident on the device.
    maps[t] holds NX*NY*NZ doubles, t = 0..8:
    0:C 1:N 2:O 3:H 4:S 5:CA 6:NA 7:elec 8:desolv */
-void sycl_maps_upload(double **maps, int NX, int NY, int NZ,
+void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
                       double centerX, double centerY, double centerZ, double spacing);
 
 /* One work-item per rotamer.  tc_out / score_out / center_out are host

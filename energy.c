@@ -487,7 +487,7 @@ static uint32_t gm_hash(const char *s)
 	return h;
 }
 
-static double *gm_slot(int atype)
+static adcp_map_t *gm_slot(int atype)
 {
 	return (adcp_map_t *)((char *)g_gm_base + sizeof(gridmap_shm_hdr)) +
 	       (size_t)atype * g_gm_permap;

@@ -174,6 +174,82 @@ Use `--exclusive`. That also turns the "detects all cores" behaviour from a bug
 into the correct thing to do.
 
 
+## 2.4 Running on the GPU: three things must be true, and they fail silently
+
+Every one of these failed on 2026-10-14 in the same afternoon, and none of them
+produced an error -- the runs simply executed the kernels somewhere else and
+reported plausible numbers.
+
+### (a) `ADCP_SYCL_DEVICE=gpu` must be set
+
+`pick_device()` in `sycl_score.cpp` returns `cpu_selector_v` **by default**, so
+the SYCL build can be run anywhere; `ADCP_SYCL_DEVICE=gpu` (or `default`) is what
+selects the card.  Without it the kernels run through AdaptiveCpp's OpenMP host
+device -- **sequentially, on one core** -- and the engine's own accounting still
+looks like work: `SYCL report: 220386 calls, kernel 3.7 s, data movement 2.8 s`
+was *host* time.  Every GPU script in the tree sets the variable
+(`scripts/sycl/s3a_*.sh`, `test_coop.sh`, and the cluster's `gpu_*.sh`); a new
+script that forgets it is the failure mode.
+
+### (b) The build must target the architecture, and the object must be fresh
+
+`scripts/sycl/acpp_build.sh <target> <label>` with `cuda:sm_89` for the 4090 and
+4080 SUPER, `cuda:sm_70` for the Titan V.  Check the compile did what you meant:
+
+```sh
+acpp ... --acpp-targets=cuda:sm_89 -c sycl_score.cpp -o probe.o 2>&1 | head
+#   ptxas warning : Unresolved extern variable 'g_map_dev' ...   <- ptxas ran
+strings probe.o | grep -c cuda_queue                               # > 0
+```
+
+**Do not** check the *binary* this way: it legitimately contains both backends
+(57 `cuda_queue` and 48 `omp` symbols), which is exactly why a binary that
+carries CUDA kernels can still run on the host.
+
+### (c) The device must be asserted at run time
+
+The engine prints the device it selected, so every GPU job should check it and
+abort if it is not the card:
+
+```sh
+DEV=$("$BIN" -t 3NJG.trg "$SEQ" -r 1x1 -p "$P" -s 1 -o /dev/null 2>&1 | grep -m1 "SYCL device")
+case "$DEV" in
+*"RTX 4090"*|*"TITAN V"*|*"4080"*) : ;;
+*) echo "NOT a GPU: $DEV"; exit 1 ;;
+esac
+```
+
+`scripts/analysis/gpu_real.sh` does exactly this.
+
+### The cluster's own gotchas
+
+* `libcuda.so.1` exists **only on the compute nodes** (`/usr/lib64/libcuda.so.1`,
+  the 570.x driver).  The login node has none, so `acpp-info` there reports only
+  `AdaptiveCpp OpenMP host device` -- expected, not a bug.  On a GPU node it
+  reports `Loaded backend 0: CUDA / Found device: NVIDIA GeForce RTX 4090`.
+* The job needs the toolkit on `LD_LIBRARY_PATH`; the cluster's
+  `/opt/hpc4you/scripts/enable_cuda_*.sh` set `CUDA_HOME` and `lib64`.
+* A working prologue:
+
+```sh
+export PATH=$HOME/.conda/envs/acpp-env/bin:$PATH
+export LD_LIBRARY_PATH=$HOME/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64:${LD_LIBRARY_PATH:-}
+export ADCP_SYCL_DEVICE=gpu
+```
+
+### The smoke test: one number tells you where you ran
+
+Measured on the 4090, single process, 20,000 steps, same seed:
+
+| where | wall | kernel | transfer | steps/s | GPU util |
+|---|---:|---:|---:|---:|---:|
+| **RTX 4090** (`ADCP_SYCL_DEVICE=gpu`) | 6.76 s | 3.7 s | 2.8 s | **~2,960** | **57-60%** |
+| OpenMP host device (the default) | 4.0 s | -- | -- | **~5,000** | 0% |
+
+If you see ~5,000 steps/s you are on the host, not on the card.  Note that the
+host device is *faster* for a single process: that is the whole reason the port
+needs many processes in flight (MPS), not one.
+
 ## 3. Rotamer pruning: 1.23x, bit-identical
 
 `scoreSideChainNoClash` scored every rotamer of a residue in full — 891

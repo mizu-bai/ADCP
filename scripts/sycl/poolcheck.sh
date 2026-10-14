@@ -9,26 +9,40 @@
 # directories mean separate segments, as in production).
 set -u
 TAG=$1; shift
-SUITE=$HOME/MetaNovas/suites/fp64
-CUR=$HOME/MetaNovas/ADCP-vibe/adcp_native
+SUITE=${ADCP_SUITE:-$HOME/MetaNovas/suites/fp64}
+CUR=${ADCP_ENGINE:-$HOME/MetaNovas/ADCP-vibe/adcp_native}
 STORE=$HOME/MetaNovas/adcp-stat3
 R=$HOME/MetaNovas/poolcheck
 L=$HOME/MetaNovas/poolcheck_$TAG.txt
 mkdir -p "$R"
 exec > "$L" 2>&1
 
-# install atomically: several of these run at once, and a plain cp into a shared
-# suite path lets one job execute a half-written binary (seen today: two jobs
-# reported different md5 for the same installed engine)
-cp -f "$CUR" "$SUITE/bin/.adcp_installing.$$"
-mv -f "$SUITE/bin/.adcp_installing.$$" "$SUITE/bin/adcp_Linux-x86_64"
-FP=$("$SUITE/bin/adcp_Linux-x86_64" -t 2 x -r 1x1 2>&1 | grep -m1 'ADCP build')
-echo "[$TAG] $(hostname) nproc=$(nproc) engine=$(md5sum "$SUITE/bin/adcp_Linux-x86_64" | cut -c1-10)"
-echo "[$TAG] $FP"
-case "$FP" in *9ea31bc5*) ;; *) echo "[$TAG] NOT the fixed build; abort"; exit 1 ;; esac
+# Install only when asked.  The suite already holds the engine for its arm, and
+# an unconditional cp here destroyed a whole batch: both arms were silently
+# overwritten with the default fp64 binary, and "20/20 identical" came out for
+# both.  ADCP_ENGINE=... installs; ADCP_EXPECT_MD5=... asserts which engine this
+# job is supposed to be running, which is the check that would have caught it.
+if [ -n "${ADCP_ENGINE:-}" ]; then
+	cp -f "${ADCP_ENGINE}" "$SUITE/bin/.adcp_installing.$$"
+	mv -f "$SUITE/bin/.adcp_installing.$$" "$SUITE/bin/adcp_Linux-x86_64"
+fi
+ENG=$(md5sum "$SUITE/bin/adcp_Linux-x86_64" | cut -c1-10)
+echo "[$TAG] $(hostname) nproc=$(nproc) engine=$ENG suite=$(basename "$SUITE")"
+if [ -n "${ADCP_EXPECT_MD5:-}" ] && [ "$ENG" != "$ADCP_EXPECT_MD5" ]; then
+	echo "[$TAG] ABORT: engine $ENG, expected $ADCP_EXPECT_MD5 -- this job would"
+	echo "[$TAG]        otherwise run the wrong arm and look like a clean result"
+	exit 1
+fi
+
+# The pool directory carries the arm's name.  Without it two arms of the same
+# seed -- which the scheduler will happily run at the same time on different
+# nodes -- write into one directory and compare each other's files: a batch of
+# sixty pools was lost that way, reporting "20/20 identical" in its log while
+# the directory on disk held the other arm's output.
+ARM=$(basename "$SUITE")
 
 runpool() {  # $1 = seed base
-	local SB=$1 D=$R/$SB t0
+	local SB=$1 D=$R/${ARM}_$SB t0
 	mkdir -p "$D"; cd "$D" || return 1
 	cp -a "$STORE/20x1000000_$SB"/. "$D"/ 2>/dev/null
 	rm -f "$D"/pl*.pdb "$D"/pl*.out "$D"/pl.log
@@ -45,7 +59,18 @@ runpool() {  # $1 = seed base
 			diff=$((diff+1)); [ -z "$first" ] && first=pl_$i.pdb
 		fi
 	done
-	echo "[$TAG] pool $SB rc=$rc wall=${wall}s  $same/20 identical${first:+  (first: $first)}"
+	# the decision counters, summed over the pool: the low-variance observable
+	local ct=""
+	if grep -q "ADCP stats" "$D"/pl_1.out 2>/dev/null; then
+		ct=$(grep -h "ADCP stats" "$D"/pl_*.out | awk '
+			{ moves += $4; acc += $6; ta += $8; rej += $10;
+			  tc += $15; ts += $17; cm += $19 }
+			END { if (moves > 0)
+				printf "  counters: moves %d acc %.4f transopt_calls %d transopt_steps %d commits %d",
+				       moves, (acc + ta) / moves, tc, ts, cm }')
+	fi
+	echo "[$TAG] pool $SB rc=$rc wall=${wall}s  $same/20 identical${first:+  (first: $first)}$ct"
+	echo "[$TAG] build: $(grep -m1 'ADCP build' "$D/pl_1.out" 2>/dev/null || echo '(none)')"
 }
 
 n=0

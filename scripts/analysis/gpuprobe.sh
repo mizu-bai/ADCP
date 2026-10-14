@@ -10,6 +10,9 @@ STEPS=${1:-50000}; shift || true
 SEEDS=${*:-"700000 710000 720000"}
 export PATH=$HOME/.conda/envs/acpp-env/bin:$PATH
 export LD_LIBRARY_PATH=$HOME/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64:${LD_LIBRARY_PATH:-}
+# Without this the kernels run sequentially on the OpenMP host device and every
+# number below is a CPU number: docs/throughput.md 2.4.
+export ADCP_SYCL_DEVICE=gpu
 G0=$HOME/MetaNovas/bench_aot/g0/adcp_g0
 G1=$HOME/MetaNovas/bench_aot/g1/adcp_g1
 for b in "$G0" "$G1"; do [ -x "$b" ] || { echo "missing $b"; exit 1; }; done
@@ -30,6 +33,16 @@ with open("transpoints", "w") as fh:
         fh.write(" %.3f  %.3f  %.3f\n" % (p[0], p[1], p[2]))
 PY
 [ -s transpoints ] && [ -s rigidReceptor.C.map ] || { echo "prep failed"; exit 1; }
+
+# the device assertion has to run where the engine can start at all:
+# in an unprepared directory it fails for lack of inputs and prints no device
+DEV=$("$G0" -t 2 x -r 1x1 2>&1 | grep -m1 "SYCL device" || true)
+echo "  device: $DEV"
+case "$DEV" in
+*"RTX 4090"*|*"TITAN V"*|*"4080"*) : ;;
+*) echo "  ABORT: not a GPU -- these would be CPU numbers"; exit 1 ;;
+esac
+
 
 P='Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0'
 SEQ=$(cat seq.txt)

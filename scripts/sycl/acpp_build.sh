@@ -30,7 +30,15 @@ SERIAL="nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c probe.c 
 EXTRA=${ADCP_EXTRA:-}
 COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing $EXTRA"
 
-FP=$(md5sum $SERIAL sycl_score.cpp *.h | md5sum | cut -d' ' -f1)$EXTRA
+# The fingerprint must carry the arm's defines (so two arms cannot claim the
+# same identity) and must contain NO SPACES: it is passed as
+# -DADCP_BUILD_FP='"..."' and a space splits that argument, leaving the macro
+# empty and main.c failing to compile with "expected primary-expression".
+# tag by *label*, which is short and readable: stripping the dashes out of the
+# defines produced "DADCP_STATSDADCP_F32_MAP" and truncated away the very string
+# the build assertion greps for
+{ [ -n "$EXTRA" ] && [ "$LABEL" != "sm89" ]; } && EXTRA_TAG="-$LABEL" || EXTRA_TAG=""
+FP=$(md5sum $SERIAL sycl_score.cpp *.h | md5sum | cut -d' ' -f1)$EXTRA_TAG
 STAMP="$D/source.md5"
 REUSE=0
 [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$FP" ] && [ -f "$D/adcp_$LABEL" ] && REUSE=1
@@ -46,9 +54,15 @@ if [ "$REUSE" = 1 ]; then
 fi
 
 rm -f *.aot_$LABEL.o
+# Compile each engine source separately and REPORT the error: an earlier
+# version sent stderr to /dev/null and printed only "FAIL energy.c", which cost
+# two five-minute build cycles to diagnose by hand.
 for f in $SERIAL; do
-	g++ $COMMON -nostdinc++ -DUSE_SYCL -DADCP_BUILD_FP='"'"'"$FP"'"'"' -I. -c "$f" -o "${f%.c}.aot_$LABEL.o" 2>/dev/null \
-		|| { echo "FAIL $f"; exit 1; }
+	if ! g++ $COMMON -nostdinc++ -DUSE_SYCL -DADCP_BUILD_FP='"'"'"$FP"'"'"' -I. -c "$f" -o "${f%.c}.aot_$LABEL.o" 2>"$D/cc_$f.log"; then
+		echo "FAIL $f -- first errors:"
+		grep -E "error:" "$D/cc_$f.log" | head -4 | sed 's/^/    /'
+		exit 1
+	fi
 done
 echo "  引擎对象 ok"
 
