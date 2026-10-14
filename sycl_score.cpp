@@ -31,6 +31,15 @@
 #include "canonicalAA.h"
 #include "energy_device.h"
 
+/* Phase A1's RNG buffer.  energy_device.h declares these two under ADCP_DEVICE
+   and ADCP_RAND's device branch reads them; the host fills the buffer with the
+   rand() sequence the host engine would take, in order, and the kernel consumes
+   it (docs/device-resident-loop.md, "The RNG buffer, concretely").  The kernel
+   and the host-side fill do not exist yet -- this is where their storage lives,
+   and until then the definitions only make the device translation unit link. */
+unsigned *g_randbuf = nullptr;
+unsigned  g_randidx = 0;
+
 #ifdef ADCP_DEVICE
 /* Defined here rather than in energy.c: this is the translation unit the device
    pass compiles, and a kernel cannot reach another unit's globals on this
