@@ -27,7 +27,13 @@ extern const char *unu[];
 
 /* amino acid code conversion */
 char aa321(char *cod);
+/* Its body is in energy_device.h, where it is static inline under ADCP_DEVICE;
+   a static definition after a non-static declaration is ill-formed, so the
+   device translation unit does not get the declaration -- it gets the
+   definition, from the same header. */
+#ifndef ADCP_DEVICE
 int convert_to_index(char id);
+#endif
 
 /* sidechain property library initialisation */
 void initialize_one_sidechain_properties(sidechain_properties_ *sidechain_properties,

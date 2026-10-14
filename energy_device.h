@@ -224,6 +224,20 @@ ADCP_DEV_INLINE double *scale(vec3 qa, scalar q, vec3 a)
 	return qa;
 }
 
+/* --- the aadict lookups, shared with the device --------------------- */
+
+/* 1..26 for 'A'..'Z', -1 otherwise.  It was an inline helper inside aadict.c,
+   and the whole side-chain property family (charge, hbond_donor, hbond_acceptor,
+   sidechain_vdw_radius, sidechain_vdw_depth_sqrt) is keyed through it -- so it is
+   the leaf that unblocks those.  aadict.h declares it, guarded. */
+ADCP_DEV_INLINE int convert_to_index(char id)
+{
+	int ans = id - 'A' + 1;
+	if (ans < 1 || ans > 26)
+		return -1;
+	return ans;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

@@ -67,13 +67,8 @@ char aa321(char *cod)
 }
 
 /* Function converts id -> index */
-inline int convert_to_index(char id)
-{
-	int ans = id - 'A' + 1;
-	if (ans < 1 || ans > 26)
-		return -1;
-	return ans;
-}
+/* 1..26 for 'A'..'Z', -1 otherwise.  The body lives in energy_device.h now, so
+   the device pass shares it; aadict.h declares it for this translation unit. */
 
 /***********************************************************/
 /****         AMINO ACID  SIDE CHAIN PROPERTIES         ****/
