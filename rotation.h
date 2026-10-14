@@ -37,7 +37,10 @@ void matrixvector(vec3, matrix, vec3);
 #ifndef ADCP_DEVICE
 void vectortriplet(vec3, vec3, triplet);
 #endif
+#ifndef ADCP_DEVICE
 void rotation(triplet, matrix, triplet);
+#endif
+
 void fixtriplet(triplet);
 void printout(triplet);
 #ifndef ADCP_DEVICE

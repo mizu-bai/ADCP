@@ -5213,3 +5213,12 @@ ADCP_DEV_INLINE double sidechain_dihedral(char id, sidechain_properties_ *sidech
 	return 1;
 }
 
+
+/* rotation(), shared with the device (A1's move). */
+ADCP_DEV_INLINE void rotation(triplet x, matrix t, triplet x0)
+{
+	matrixvector(x[2], t, x0[2]);
+	matrixvector(x[1], t, x0[1]);
+	crossprod(x[0], x[1], x[2]);
+}
+

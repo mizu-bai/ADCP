@@ -38,12 +38,7 @@ void transset(matrix t, triplet x)
 
 /* vectortriplet: the body lives in energy_device.h now (A1's pattern). */
 
-void rotation(triplet x, matrix t, triplet x0)
-{
-	matrixvector(x[2], t, x0[2]);
-	matrixvector(x[1], t, x0[1]);
-	crossprod(x[0], x[1], x[2]);
-}
+/* rotation(): the body lives in energy_device.h now (A1's pattern). */
 
 void fixtriplet(triplet x)
 {
