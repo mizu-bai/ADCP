@@ -147,3 +147,15 @@ double phasindihedral(vec3, vec3, vec3, double, double);
 #endif
 double tandihedral(vec3, vec3, vec3);
 double costridihedral(vec3, vec3, vec3);
+
+/* Phase A1's RNG for the graph and machinery code that draws numbers.  The host
+   definition is rand(), identical to what it replaces; the device one reads the
+   buffer the host fills (docs/device-resident-loop.md).  It lives here because
+   rotation.c and aadict.c need it and this is the header they all include. */
+#ifdef ADCP_DEVICE
+extern unsigned *g_randbuf;
+extern unsigned g_randidx;
+#define ADCP_RAND()	   ((int)(g_randbuf[g_randidx++]))
+#else
+#define ADCP_RAND()	   rand()
+#endif

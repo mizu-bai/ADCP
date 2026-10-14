@@ -307,7 +307,7 @@ double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties)
 	if ((i = convert_to_index(id)) != -1) {
 		p_plus60  = sidechain_properties[i].sidechain_dihedral_gauche_plus_prob;
 		p_minus60 = sidechain_properties[i].sidechain_dihedral_gauche_minus_prob;
-		double u  = rand() / (double)RAND_MAX;
+		double u  = ADCP_RAND() / (double)RAND_MAX;
 		if (u < p_plus60)
 			ans = 60 * M_PI_180;
 		else if (u < p_plus60 + p_minus60)

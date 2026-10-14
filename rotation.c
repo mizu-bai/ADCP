@@ -78,8 +78,8 @@ void randvector(vec3 z)
 	const double discrete = 2.0 / RAND_MAX;
 
 	do {
-		x1 = discrete * rand() - 1.0;
-		x2 = discrete * rand() - 1.0;
+		x1 = discrete * ADCP_RAND() - 1.0;
+		x2 = discrete * ADCP_RAND() - 1.0;
 		ll = x1 * x1 + x2 * x2;
 	} while (ll > 1.0);
 
