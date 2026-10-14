@@ -4418,3 +4418,194 @@ ADCP_DEV_INLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap,
 	//free(ADEnergy_Chaint);
 }
 
+
+/* transopt() is the trial-rotation optimiser, 186 lines, and it keeps its
+   #ifdef NO_TRANSOPT block exactly as written -- a compile switch, not a
+   dependency.  Placed at the end of the header, like allowed(). */
+ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod)
+{
+#ifdef NO_TRANSOPT
+	/* Ablation switch: transopt() is 72% of the runtime at the paper's
+	   goodEnergyDiff and the paper never describes it.  Returning here
+	   leaves the chain untouched, which is what the function does anyway
+	   when it finds no improvement. */
+	(void)chain; (void)chaint; (void)biasmap; (void)ampl; (void)logLstar;
+	(void)currE; (void)sim_params; (void)mod;
+	return 0;
+#endif
+	for (int i = 1; i < sim_params->NAA; i++) {
+		if (chain->aa[i].etc & FIXED)
+			return 0;
+	}
+
+	if (sim_params->protein_model.external_potential_type != 5) {
+		return 0;
+	}
+	/*translational optimization*/
+	//
+	//double transvec[3][chain->NAA - 1];
+	double transvec[3];
+
+	//copy chain to chiant
+	int i, j;
+	for (j = 1; j < chain->NAA; j++) {
+		chaint->aat[j].etc     = chain->aa[j].etc;
+		chaint->aat[j].num     = chain->aa[j].num;
+		chaint->aat[j].id      = chain->aa[j].id;
+		chaint->aat[j].chainid = chain->aa[j].chainid;
+		chaint->aat[j].SCRot   = chain->aa[j].SCRot;
+		for (i = 0; i < 3; i++) {
+			chaint->aat[j].h[i]   = chain->aa[j].h[i];
+			chaint->aat[j].n[i]   = chain->aa[j].n[i];
+			chaint->aat[j].ca[i]  = chain->aa[j].ca[i];
+			chaint->aat[j].c[i]   = chain->aa[j].c[i];
+			chaint->aat[j].o[i]   = chain->aa[j].o[i];
+			chaint->aat[j].cb[i]  = chain->aa[j].cb[i];
+			chaint->aat[j].g[i]   = chain->aa[j].g[i];
+			chaint->aat[j].g2[i]  = chain->aa[j].g2[i];
+			chaint->xaat[j][i][0] = chain->xaa[j][i][0];
+			chaint->xaat[j][i][1] = chain->xaa[j][i][1];
+			chaint->xaat[j][i][2] = chain->xaa[j][i][2];
+		}
+		//chaint->aat[j] = chain->aa[j];
+	}
+	for (i = 0; i < 3; i++) {
+		chaint->xaat_prev[0][i][0] = chain->xaa_prev[0][i][0];
+		chaint->xaat_prev[0][i][1] = chain->xaa_prev[0][i][1];
+		chaint->xaat_prev[0][i][2] = chain->xaa_prev[0][i][2];
+	}
+
+	double movement[3];
+	int noImprovStep = 0;
+	double currExtE	 = 0.0;
+	double currADEnergy[chain->NAA - 1], ADEnergy_Chaint[chain->NAA - 1];
+	double extE	    = chain->Erg(0, 0); //This is the current best E and will be updated
+	int step	    = 0;
+	/* The mod == 1 branch here used to re-declare maxStep and
+	   maxNoImprovStep instead of assigning them, so its 30/5 never took
+	   effect and every call site ran with 10/3.  The two are left at 10/3
+	   deliberately: the six call sites that pass mod == 1 are the ones
+	   goodEnergyDiff gates, and honouring the 30 would triple the cost of
+	   transopt(), which is already 72% of the runtime.  Raising it is a
+	   behaviour change to be measured, not a typo to be corrected. */
+	int maxStep	    = 10;
+	int maxNoImprovStep = 3;
+#ifdef TRANSOPT_MOD1_FULL
+	/* What the shadowed declarations above were meant to do. */
+	if (mod == 1) {
+		maxStep		= 30;
+		maxNoImprovStep = 5;
+	}
+#endif
+
+#ifdef ADCP_STATS
+	adcp_stat_transopt_calls++;
+#endif
+	for (step = 0; step < maxStep; step++) {
+#ifdef ADCP_STATS
+		adcp_stat_transopt_steps++;
+#endif
+		if (noImprovStep >= maxNoImprovStep)
+			break;
+		for (i = 0; i < 3; i++) {
+			if (step == 0)
+				movement[i] = 0.0;
+			if (step == 1)
+				movement[i] = 0.2 * adcp_rand(chain) / RAND_MAX - 0.1;
+			for (j = 1; j < chain->NAA; j++) {
+				if (chaint->aat[j].etc & G__) {
+					chaint->aat[j].g[i] += movement[i];
+				}
+				if (chaint->aat[j].etc & G2_) {
+					chaint->aat[j].g2[i] += movement[i];
+				}
+				if (chaint->aat[j].id != 'P') {
+					chaint->aat[j].h[i] += movement[i];
+				}
+				chaint->aat[j].n[i] += movement[i];
+				chaint->aat[j].ca[i] += movement[i];
+				chaint->aat[j].c[i] += movement[i];
+				chaint->aat[j].o[i] += movement[i];
+				if (chaint->aat[j].id != 'G') {
+					chaint->aat[j].cb[i] += movement[i];
+				}
+			}
+		}
+		ADenergyNoClash(currADEnergy, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 1);
+		currExtE = 0.0;
+		for (i = 1; i <= chain->NAA - 1; i++) {
+			currExtE += currADEnergy[i - 1];
+			//fprintf(stderr,"%g !!!", currADEnergy[i-1]);
+		}
+		//fprintf(stderr,"transopt %g \n!!!", currExtE);
+		if (currExtE < extE) {
+			//find better energy
+			extE = currExtE;
+			//free(ADEnergy_Chaint);
+			for (i = 1; i <= chain->NAA - 1; i++) {
+				ADEnergy_Chaint[i - 1] = currADEnergy[i - 1];
+			}
+			noImprovStep = 0;
+			for (i = 0; i < 3; i++)
+				movement[i] = 0.2 * adcp_rand(chain) / RAND_MAX - 0.1;
+		} else {
+			//redo the change and make the step smaller
+			for (i = 0; i < 3; i++) {
+				for (j = 1; j < chain->NAA; j++) {
+					if (chaint->aat[j].etc & G__) {
+						chaint->aat[j].g[i] -= movement[i];
+					}
+					if (chaint->aat[j].etc & G2_) {
+						chaint->aat[j].g2[i] -= movement[i];
+					}
+					if (chaint->aat[j].id != 'P') {
+						chaint->aat[j].h[i] -= movement[i];
+					}
+					chaint->aat[j].n[i] -= movement[i];
+					chaint->aat[j].ca[i] -= movement[i];
+					chaint->aat[j].c[i] -= movement[i];
+					chaint->aat[j].o[i] -= movement[i];
+					if (chaint->aat[j].id != 'G') {
+						chaint->aat[j].cb[i] -= movement[i];
+					}
+				}
+				if (adcp_rand(chain) % 100 > 20)
+					movement[i] = -movement[i] / 2;
+			}
+			noImprovStep += 1;
+		}
+
+		//for (int i = 1; i <= chain->NAA -1; i++) {
+		//	fprintf(stderr, " %d", (chaint->aat + i)->SCRot);
+		//}
+		//fprintf(stderr," transopt %g %g %g %g %g %d!!!\n", currExtE, extE ,movement[0] ,movement[1], movement[2], noImprovStep);
+	}
+	if (extE - chain->Erg(0, 0) > -0.00001)
+		return 0;
+#ifdef ADCP_STATS
+	adcp_stat_transopt_commit++;
+#endif
+	//casttriplet(chain->xaa_prev[chain->aa[1].chainid], chaint->xaat_prev[chain->aa[1].chainid]);
+	//
+	//for (int i = 0; i <= chain->NAA - 1; i++) {
+	//	casttriplet(chain->xaa[i], chaint->xaat[i]);
+	//}
+
+	//fprintf(stderr," transopt %g %g %g %g %g %d!!!\n", chain->Erg(0, 0), extE ,chaint->aat[1].c[0] - chain->aa[1].c[0], chaint->aat[1].c[1] - chain->aa[1].c[1], chaint->aat[1].c[2] - chain->aa[1].c[2], step);
+	chain->Erg(0, 0) = 0.0;
+
+	for (j = 1; j < chain->NAA; j++) {
+		chain->Erg(0, j) = ADEnergy_Chaint[j - 1];
+		chain->Erg(0, 0) += chain->Erg(0, j);
+	}
+
+	//free(ADEnergy_Chaint);
+	//free(currADEnergy);
+
+	for (i = 1; i <= chain->NAA - 1; i++) {
+		chain->aa[i] = chaint->aat[i];
+	}
+	//copybetween(chain, chaint);
+	return step;
+}
+
