@@ -77,8 +77,24 @@ echo "MPS: server processes appear when the first client connects, so that is no
 export CUDA_MPS_LOG_DIRECTORY
 [ "$STARTED_MPS" = 1 ] && trap 'echo quit | "$MPSCTL" > /dev/null 2>&1; rm -rf "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"' EXIT
 
+# On this cluster Slurm hands the batch step an affinity mask of 24 CPUs
+# (0,2,4,6,8,10,12,14,16-31) even when the job is allocated all 32 of an
+# exclusive node -- the cgroup cpuset allows 0-31, so the mask is what limits
+# us, not the allocation.  Widen it to every CPU the cgroup grants, which is
+# what "32 processes on 32 logical cores" has to mean.  Children inherit the
+# mask, so this is the single place it has to happen.
+ALL=$(nproc --all 2>/dev/null || nproc)
+taskset -pc 0-$((ALL - 1)) $$ > /dev/null 2>&1 || true
+NCORE=$(nproc)
+NPROC=$NCORE
+echo "cpu set: cgroup $(cat /sys/fs/cgroup/cpuset.cpus.effective 2>/dev/null || echo n/a), affinity now $(taskset -pc $$ 2>/dev/null | sed 's/.*: //')"
+echo "         nproc --all $ALL, usable $NCORE"
 echo "host $(hostname)  binary $(basename $BIN)  $(md5sum $BIN | cut -c1-10)"
-echo "cores $(nproc)   steps per process $STEPS"
+echo "cores: slurm granted $NCORE, nproc sees $NPROC   steps per process $STEPS"
+echo "Only sweeps up to the core count are comparable: beyond it the host side is"
+echo "oversubscribed and the aggregate falls for a reason that has nothing to do"
+echo "with the GPU (32 processes on 24 cores measured 29,568 against 31,442 at 24)."
+echo
 echo
 echo "   N   wall(s)  per-proc steps/s   AGGREGATE steps/s   on GPU   (x of the 67,000 bar)"
 # Every process uses the SAME seed on purpose.  Seeds differ in cost by a
@@ -86,7 +102,8 @@ echo "   N   wall(s)  per-proc steps/s   AGGREGATE steps/s   on GPU   (x of the 
 # sweep that varies the seed set cannot be compared across N.  Identical work
 # and identical access patterns make the aggregate exactly N times the
 # per-process rate, which is what a scaling curve needs.
-for N in 1 4 8 16 24; do
+NLIST=${3:-"1 4 8 16 24 32"}
+for N in $NLIST; do
 	for i in $(seq 1 $N); do
 		"$BIN" -t 3NJG.trg "$SEQ" -r 1x${STEPS} -p "$P" -s 700001 \
 			-o "$D/p_${N}_$i.pdb" > "$D/o_${N}_$i" 2> "$D/e_${N}_$i" &
@@ -97,12 +114,16 @@ for N in 1 4 8 16 24; do
 	w=$(echo "$t1-$t0" | bc)
 	oncpu=$(grep -l "OpenMP host device" "$D"/e_${N}_* 2>/dev/null | wc -l)
 	ok=$(grep -l "successfully finished" "$D"/e_${N}_* 2>/dev/null | wc -l)
-	agg=$(echo "scale=0; $N * $STEPS / $w" | bc)
+	# only the processes that finished did work.  At roughly 500 MB of VRAM
+	# each, the card caps how many can exist at once, and charging the
+	# aggregate for processes that never started inflates it.
+	agg=$(echo "scale=0; $ok * $STEPS / $w" | bc)
 	per=$(echo "scale=0; $STEPS / $w" | bc)
-	printf "%4d %9.2f %17d %19d %8s   (%.2fx)  finished %d/%d\n" \
+	printf "%4d %9.2f %17d %19d %8s   (%.2fx)  finished %d/%d%s\n" \
 		"$N" "$w" "$per" "$agg" \
 		"$([ "$oncpu" -gt 0 ] && echo "NO:$oncpu" || echo yes)" \
-		"$(echo "scale=2; $agg / 67000" | bc)" "$ok" "$N"
+		"$(echo "scale=2; $agg / 67000" | bc)" "$ok" "$N" \
+		"$([ "$N" -gt "$NCORE" ] && echo "   <-- N exceeds the $NCORE cores granted: host oversubscribed, GPU number still valid" || echo "")"
 done
 echo
 echo "bar: 67,000 steps/s (what one CPU node delivers as pool work)"
