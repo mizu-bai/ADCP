@@ -1,88 +1,71 @@
 #!/bin/bash
-# Does a stored pool reproduce byte for byte?
+# Does a stored pool reproduce byte for byte, with the corpus engine and with
+# the current build?
 #
-# Runs the same pool twice -- once with the binary the corpus was made with
-# (adcp-cluster/_bin/w025), once with the current build -- and compares every
-# replica pdb with the stored pool.
+# Each arm runs the ADFRsuite it names, and the engine comes from that suite's
+# bin/.  It has to be that way: the suite's bin/adcp wrapper hardcodes
+# ADS_ROOT to its own root as a *literal path* at install time and exports it,
+# so (a) setting ADS_ROOT from outside has no effect, and (b) copying a suite --
+# or hard-linking one, which is worse -- leaves a wrapper that still points at
+# the original.  A run on 2026-10-14 spent 25 minutes reporting "the current
+# build reproduces the corpus" when the driver had in fact loaded the old
+# binary from ADFRsuite_w025, and only the build fingerprint caught it.  So:
+# install a real suite per arm (scripts/sycl/install_suite.sh) and name it here.
 #
-# The pool directory holds two runs: pl_* came from -o pl -S <dir name> and
-# matches the directory, cl_* came from a differently seeded invocation
-# (seeds 100000+).  So the run to reproduce is the pl one.  If the current binary reproduces it, the
-# whole existing corpus is a valid paired baseline for the precision
-# calibration rather than just a reference distribution.
-#
-# The ADFRsuite tree is hard-linked so that swapping one binary cannot touch the
-# original; PYTHONHOME points at it because that suite ships its own Python.
-#
-# usage: repro_pool.sh [seed base]   (default 700000)
+# usage: repro_pool.sh [seedbase] [old|new|both]
 set -u
 T=3NJG
 SB=${1:-700000}
+ARMS=${2:-both}
 W=$HOME/MetaNovas/repro_$SB
 STORE=$HOME/MetaNovas/adcp-stat3/20x1000000_$SB
-rm -rf "$W"; mkdir -p "$W"
 
-prep_suite() {   # $1 = orig|cur
-	local A=$HOME/MetaNovas/ADFRsuite_repro_$1
+SUITE_OLD=$HOME/MetaNovas/ADFRsuite_w025		# what the corpus was made with
+SUITE_NEW=$HOME/MetaNovas/suites/fp64			# the current build, installed
 
-	rm -rf "$A"
-	cp -al "$HOME/MetaNovas/ADFRsuite_w025" "$A"
-	rm -f "$A/bin/adcp_Linux-x86_64"
-	if [ "$1" = orig ]; then
-		cp "$HOME/MetaNovas/adcp-cluster/_bin/w025" "$A/bin/adcp_Linux-x86_64"
-	else
-		cp "$HOME/MetaNovas/ADCP-vibe/adcp_native" "$A/bin/adcp_Linux-x86_64"
-	fi
-	echo "  suite $1: engine md5 $(md5sum "$A/bin/adcp_Linux-x86_64" | cut -c1-10)"
-}
-echo "=== pool 20x1000000 seed $SB ==="
-echo "  stored: $(ls "$STORE"/pl_*.pdb 2>/dev/null | wc -l) pl replicas, seeds $(grep -h 'random seed' "$STORE"/pl_1.pdb 2>/dev/null | head -1 | awk '{print $3}').."
-prep_suite orig
-prep_suite cur
+NC=$(nproc)
+echo "=== pool 20x1000000 seed $SB, arms: $ARMS ==="
+echo "  nproc=$NC (needs >= 20: srun needs --exclusive AND -c<cores>)"
+[ "$NC" -ge 20 ] || { echo "ABORT: only $NC cores visible; resubmit with -c40"; exit 1; }
+echo "  stored: $(ls "$STORE"/pl_*.pdb 2>/dev/null | wc -l) pl replicas"
 
-run() {
-	local suite=$1 tag=$2
-	local A=$HOME/MetaNovas/ADFRsuite_repro_$suite
+run_arm() {   # $1 = tag, $2 = suite
+	local tag=$1 suite=$2
 	local D=$W/$tag
+	local engine=$suite/bin/adcp_Linux-x86_64
 	local t0
 
+	[ -x "$suite/bin/adcp" ] || { echo "  $tag: no $suite/bin/adcp"; return 1; }
 	mkdir -p "$D"; cd "$D" || return 1
 	cp -a "$STORE"/. "$D"/ 2>/dev/null
 	rm -f pl*.pdb pl*.out pl.log
-	export ADS_ROOT="$A"
-	export PATH="$A/bin:$PATH"
-	export LD_LIBRARY_PATH="$A/lib"
-	export BABEL_LIBDIR="$A/lib/openbabel/2.4.1"
-	export BABEL_DATADIR="$A/share/openbabel/2.4.1"
-	export PYTHONHOME="$A"
-	export PYTHONPATH="$A/CCSBpckgs"
+	# the suite's wrapper sets ADS_ROOT itself; nothing to export here
 	t0=$(date +%s)
-	adcp -t $T.trg -s "$(cat seq.txt)" -N 20 -n 1000000 -S "$SB" -o pl -ref pepH.pdb > pl.log 2>&1
+	"$suite/bin/adcp" -t $T.trg -s "$(cat seq.txt)" -N 20 -n 1000000 -S "$SB" \
+		-o pl -ref pepH.pdb > pl.log 2>&1
 	echo "  $tag rc=$? wall=$(( $(date +%s) - t0 ))s  $(grep -o 'Docking performed in [0-9.]* seconds' pl.log | head -1)"
-	# what did it actually run?  the engine prints its build fingerprint to stderr
-	echo "     build: $(grep -m1 'ADCP build' pl_1.out 2>/dev/null)"
+	echo "     engine md5 $(md5sum "$engine" | cut -c1-10)   wrapper: $(grep -m1 '^ADS_ROOT' "$suite/bin/adcp" | tr -d ' ')"
+	echo "     build      $(grep -m1 'ADCP build' pl_1.out 2>/dev/null || echo '(none: this engine predates the fingerprint)')"
 }
-run orig old
-run cur  new
+
+case "$ARMS" in
+old)  run_arm old "$SUITE_OLD" ;;
+new)  run_arm new "$SUITE_NEW" ;;
+*)    run_arm old "$SUITE_OLD"; run_arm new "$SUITE_NEW" ;;
+esac
 
 echo "--- replicas against the stored pool ---"
 for tag in old new; do
-	n=0; same=0; first=
-	for f in "$W/$tag"/pl_*.pdb "$W/$tag"/pl.pdb; do
-		[ -e "$f" ] || continue
-		b=$(basename "$f")
+	[ -d "$W/$tag" ] || continue
+	n=0; same=0; first=""
+	for i in $(seq 1 20); do
 		n=$((n + 1))
-		[ -s "$STORE/$b" ] || continue
-		if cmp -s "$f" "$STORE/$b"; then
+		if cmp -s "$W/$tag/pl_$i.pdb" "$STORE/pl_$i.pdb"; then
 			same=$((same + 1))
-		elif [ -z "$first" ]; then
-			first=$b
+		else
+			[ -z "$first" ] && first=pl_$i.pdb
 		fi
 	done
-	echo "  $tag: $same of $n identical to the stored pool${first:+  (first different: $first)}"
-done
-echo "--- ranked pool table: top 3 rows of each pl.log ---"
-for tag in old new; do
-	echo "  [$tag]"; grep -A3 "^mode" "$W/$tag/pl.log" 2>/dev/null | sed 's/^/    /' | head -4
+	echo "  $tag: $same of $n identical${first:+  (first different: $first)}"
 done
 exit 0

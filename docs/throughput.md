@@ -66,6 +66,42 @@ remainder wave (say 80 replicas on 64 cores) leaves most of the node idle while
 the last 16 run. Dynamic scheduling keeps the machine busy; it cannot conjure
 work that does not exist.
 
+### 2.2b Testing a different engine means installing a different ADFRsuite
+
+`bin/adcp` is a shell wrapper that **writes its own install path into itself at
+install time and exports it**:
+
+```sh
+ADS_ROOT="/home/jhli/MetaNovas/ADFRsuite_w025"
+export ADS_ROOT
+...
+exec $python $pyflags $ADS_ROOT/CCSBpckgs/ADCP/runADCP.py $@
+```
+
+so the engine is always `$ADS_ROOT/bin/adcp_Linux-x86_64` and anything the caller
+sets is overwritten.  Copying a suite does not help -- the copy's wrapper still
+names the original path -- and hard-linking one (`cp -al`, to save 400 MB) makes
+it worse, because then the copy *is* the same file.
+
+A run on 2026-10-14 did exactly that and spent 25 minutes reporting "the current
+build reproduces the corpus, 20 of 20 replicas identical" when the driver had in
+fact loaded the old binary from `ADFRsuite_w025`; the only thing that caught it
+was the build fingerprint being absent from the run's stdout.
+
+To test a different engine, install a suite for it:
+
+```sh
+tar xzf ADFRsuite_x86_64Linux_1.0.tar.gz -C ~/MetaNovas/suite-src
+cd ~/MetaNovas/suite-src && ./install.sh -d ~/MetaNovas/suites/<name> -c 1
+cp <engine> ~/MetaNovas/suites/<name>/bin/adcp_Linux-x86_64
+```
+
+400 MB per suite, which is the right thing to spend.
+`scripts/sycl/install_suite.sh` does it and verifies that the wrapper points at
+itself and that the installed engine identifies itself.  `ADFRsuite_w015` and
+`ADFRsuite_w025` both point at themselves, so those two comparisons used the
+engines they claim (their binaries differ: 843293ef and f49432b6).
+
 ### 2.2 The driver ignores the Slurm allocation
 
 `runADCP.py` detects cores itself (`Detected 64 cores, using 64 cores`) and does
