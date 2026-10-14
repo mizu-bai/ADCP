@@ -59,7 +59,9 @@ double *subtract(vec3, vec3, vec3);
 double *scale(vec3, scalar, vec3);
 double *fling(vec3, vec3, scalar, vec3);
 double *lincomb(vec3, scalar, vec3, scalar, vec3);
+#ifndef ADCP_DEVICE
 double dotprod(vec3, vec3);
+#endif
 double square(vec3);
 double invsquare(vec3);
 double *crossprod(vec3, vec3, vec3);

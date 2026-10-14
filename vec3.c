@@ -64,11 +64,7 @@ double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)
 	return apb;
 }
 
-/* dot product */
-double dotprod(vec3 a, vec3 b)
-{
-	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
+/* dot product: the body lives in energy_device.h now (A1's pattern). */
 
 /* square length of a vec3 */
 double square(vec3 a)

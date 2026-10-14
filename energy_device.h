@@ -108,6 +108,14 @@ ADCP_DEV_INLINE double *subtract(vec3 amb, vec3 a, vec3 b)
 	return amb;
 }
 
+/* Dot product: angle(), dihedral() and dihedral_rama() are written in terms of
+   it, and those are what stress(), proline() and ramabias() call.  The
+   prototype stays in vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double dotprod(vec3 a, vec3 b)
+{
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
