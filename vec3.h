@@ -106,7 +106,9 @@ double dihedral_1(vec3, vec3, vec3);
 #ifndef ADCP_DEVICE
 double dihedral_4(vec3, vec3, vec3, vec3);
 #endif
+#ifndef ADCP_DEVICE
 double dihedral_rama(vec3, vec3, vec3, vec3, double);
+#endif
 double excess(vec3, vec3, vec3);
 
 /*

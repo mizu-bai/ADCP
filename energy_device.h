@@ -180,6 +180,26 @@ ADCP_DEV_INLINE double dihedral_4(vec3 a0, vec3 a1, vec3 a2, vec3 a3)
 	return dihedral(a, b, c);
 }
 
+/* The dihedral that ramabias() reads its phi and psi from.  It differs from
+   dihedral_4() only in taking |b| as an argument instead of computing it -- the
+   caller already has it -- which is what keeps the rama angles identical.
+   Prototype stays in vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double b1)
+{
+	vec3 a, b, c;
+
+	subtract(a, a1, a0);
+	subtract(b, a2, a1);
+	subtract(c, a3, a2);
+
+	vec3 ab, bc;
+
+	crossprod(ab, a, b);
+	crossprod(bc, b, c);
+
+	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a

@@ -290,21 +290,8 @@ double dihedral_1(vec3 a, vec3 b, vec3 c)
 /* the dihedral over four points: the body lives in energy_device.h now (A1's
    pattern). */
 
-double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double b1)
-{
-	vec3 a, b, c;
-
-	subtract(a, a1, a0);
-	subtract(b, a2, a1);
-	subtract(c, a3, a2);
-
-	vec3 ab, bc;
-
-	crossprod(ab, a, b);
-	crossprod(bc, b, c);
-
-	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
-}
+/* the dihedral ramabias() reads phi/psi from: the body lives in energy_device.h
+   now (A1's pattern). */
 
 /* solid angle between three vectors according to Oosterom and Strackee (1983).
 Total: 33 multiplications, 20 additions, 3 sqrt's, and 1 atan2  */
