@@ -31,7 +31,10 @@ double exclude_neighbor(AA *a, AA *b, model_params *mod_params);
 #ifndef ADCP_DEVICE
 double HHvDW(AA *a, AA *b);
 #endif
+#ifndef ADCP_DEVICE
 double exclude(AA *a, AA *b, double d2, model_params *mod_params);
+#endif
+
 
 /* custom tests that depend on the energy implementation */
 //void exclude_energy_contributions_in_energy_c(Chain * chain,Biasmap *biasmap, double tote, model_params *mod_params, FILE *outfile);
