@@ -152,6 +152,13 @@ double cyclic_energy(AA *, AA *, int);
 void ADenergyNoClash(double *, int, int, Chain *, Chaint *, model_params *, int);
 #endif
 
+/* Modulo to the range 1..mod, which the move machinery calls on nearly every
+   line.  The body is in energy_device.h, so the device translation unit does
+   not get the declaration -- it gets the definition, from the same header. */
+#ifndef ADCP_DEVICE
+int reModNum(int a, int mod);
+#endif
+
 double global_energy(int, int, Chain *, Chaint *, Biasmap *, model_params *mod_params);
 double all_vdw(Biasmap *biasmap, Chain *chain, model_params *mod_params);
 

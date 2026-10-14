@@ -33,16 +33,9 @@
 /****           MOVES AND METROPOLIS CRITERIA           ****/
 /***********************************************************/
 
-/* Modulo a number to range(1..mod)
-reModNum(6,6)=6;
-reModNum(1,6)=1
-reModNum(7,6)=6;
-reModNum(0,6)=6
-*/
-static int reModNum(int a, int mod)
-{
-	return ((a - 1) % mod) + 1;
-}
+/* Modulo a number to range(1..mod), used throughout the moves below: the body
+   is in energy_device.h now, so the host and the device pass share one
+   definition, and energy.h declares it for this translation unit. */
 
 static int indMoved(int ind, int start, int end)
 {

@@ -170,6 +170,16 @@ ADCP_DEV_INLINE double gridenergy_lower_bound(int atype, double charge)
 
 /* --- the per-atom energy, the hot path ---------------------------- */
 
+/* Modulo a number to range(1..mod): reModNum(6,6)=6, reModNum(1,6)=1,
+   reModNum(7,6)=6, reModNum(0,6)=6.  It was static in metropolis.c and the move
+   machinery calls it on nearly every line, so the body moves here and the
+   declaration goes to energy.h -- which both translation units include --
+   guarded, for the same reason as the erg accessors. */
+ADCP_DEV_INLINE int reModNum(int a, int mod)
+{
+	return ((a - 1) % mod) + 1;
+}
+
 static int indMoved(int ind, int start, int end)
 {
 	if (start >= end) {
