@@ -5233,3 +5233,133 @@ ADCP_DEV_INLINE void rotation(triplet x, matrix t, triplet x0)
 	crossprod(x[0], x[1], x[2]);
 }
 
+
+/* crankshaftcyclic() is the cyclic-chain crankshaft, 126 lines; its diagnostics are
+   compiled out under ADCP_DEVICE. */
+ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+{
+	int start, end, len, toss;
+	double alpha;
+	vec3 a;
+	matrix t;
+	const double discrete = 2.0 / RAND_MAX;
+
+	//if(sim_params->NS){
+	for (int j = 1; j < chain->NAA; j++) {
+		chaint->aat[j].etc     = chain->aa[j].etc;
+		chaint->aat[j].num     = chain->aa[j].num;
+		chaint->aat[j].id      = chain->aa[j].id;
+		chaint->aat[j].chainid = chain->aa[j].chainid;
+		chaint->aat[j].SCRot   = chain->aa[j].SCRot;
+		for (int i = 0; i < 3; i++) {
+			chaint->aat[j].h[i]   = chain->aa[j].h[i];
+			chaint->aat[j].n[i]   = chain->aa[j].n[i];
+			chaint->aat[j].ca[i]  = chain->aa[j].ca[i];
+			chaint->aat[j].c[i]   = chain->aa[j].c[i];
+			chaint->aat[j].o[i]   = chain->aa[j].o[i];
+			chaint->aat[j].cb[i]  = chain->aa[j].cb[i];
+			chaint->aat[j].g[i]   = chain->aa[j].g[i];
+			chaint->aat[j].g2[i]  = chain->aa[j].g2[i];
+			chaint->xaat[j][i][0] = chain->xaa[j][i][0];
+			chaint->xaat[j][i][1] = chain->xaa[j][i][1];
+			chaint->xaat[j][i][2] = chain->xaa[j][i][2];
+		}
+		//chaint->aat[j] = chain->aa[j];
+	}
+	//}
+
+	/* setup sidechain dihedral angles */
+	/* They change with P = 1/4 (unless fixed) */
+	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
+		if (!(sim_params->protein_model).fix_chi_angles && adcp_rand(chain) / (double)RAND_MAX < 0.25) { /* change chi angles */
+			for (int i = 1; i < chain->NAA; i++) {
+				//fprintf(stderr,"chi angles of amino acid %d",i);
+				//fprintf(stderr," %c",chain->aa[i].id);
+				//fprintf(stderr," %g",chain->aa[i].chi1); //would fail for G,A
+				//fprintf(stderr," %g\n",chain->aa[i].chi2); //would fail for all but V,I,T
+				if (chain->aa[i].id != 'G' && chain->aa[i].id != 'A' && chain->aa[i].chi1 != DBL_MAX) {
+					chaint->aat[i].chi1 = sidechain_dihedral(chain->aa[i].id, sim_params->protein_model.sidechain_properties); //aa[i].chi1;
+				}
+				if ((chain->aa[i].id == 'V' || chain->aa[i].id == 'I' || chain->aa[i].id == 'T') && chain->aa[i].chi2 != DBL_MAX) {
+					chaint->aat[i].chi2 = sidechain_dihedral2(chain->aa[i].id, chaint->aat[i].chi1, sim_params->protein_model.sidechain_properties); //aa[i].chi2;
+				}
+			}
+		} else {
+			for (int i = 1; i < chain->NAA; i++) {
+				//TODO: we might need this here: if(chain->aa[i].id != 'G' && chain->aa[i].id != 'A') {
+				chaint->aat[i].chi1 = chain->aa[i].chi1;
+				chaint->aat[i].chi2 = chain->aa[i].chi2;
+				//}
+			}
+		}
+	}
+
+	toss = adcp_rand(chain);
+	/* segment length */
+	len = toss & 0x3; /* segment length minus one */
+	if (len > chain->NAA - 2)
+		len = chain->NAA - 2;
+
+	/* segment start */
+	start = reModNum(adcp_rand(chain), chain->NAA - 1);
+	/* segment end */
+	end = (start + len + 1);
+
+	//fprintf(stderr,"committing amino acid xaa %d - %d %d\n",start,end,len);
+
+	/* setup fixed ends for crankshaft or pivot */
+	castvec(chaint->aat[start].ca, chain->aa[start].ca);
+	casttriplet(chaint->xaat[reModNum(start - 1, chain->NAA - 1)], chain->xaa[reModNum(start - 1, chain->NAA - 1)]);
+	castvec(chaint->aat[reModNum(end, chain->NAA - 1)].ca, chain->aa[reModNum(end, chain->NAA - 1)].ca);
+	casttriplet(chaint->xaat[reModNum(end, chain->NAA - 1)], chain->xaa[reModNum(end, chain->NAA - 1)]);
+
+	/* magnitude of rotation */
+	/* rotate triplets, alpha in [-ampl; +ampl] */
+	//ampl = ampl/5;
+	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
+
+	/* axis of rotation */
+	/* CA_start->CA_end vec3 for internal crankshaft */
+	subtract(a, chain->aa[reModNum(end, chain->NAA - 1)].ca, chain->aa[start].ca);
+	normalize(a);
+
+	/* rotation matrix */
+	rotmatrix(t, a, alpha);
+
+	/* rotating the CA_i->CA_i+1 vectors */
+	for (int i = start; i < end; i++) {
+		rotation(chaint->xaat[reModNum(i, chain->NAA - 1)], t, chain->xaa[reModNum(i, chain->NAA - 1)]);
+	}
+
+	/* build trial amino acid CAs using the CA-CA vectors */
+
+	for (int i = start; i < end - 1; i++) { //moving residues start+1 to end-1
+		carbonate_f(chaint->aat + reModNum(i + 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chaint->xaat[reModNum(i, chain->NAA - 1)]);
+	}
+
+	//building the peptide bonds of the amino acids
+	//by now start and end have been adjusted if pivoting
+	for (int i = start; i <= end; i++) {
+		acidate(chaint->aat + reModNum(i, chain->NAA - 1), chaint->xaat[reModNum(i - 1, chain->NAA - 1)], chaint->xaat[reModNum(i, chain->NAA - 1)], sim_params);
+	}
+
+	/* testing if move is allowed */
+	if (!allowed(chain, chaint, biasmap, start, end, logLstar, currE, sim_params))
+		return 0; /* disregard rejected changes */
+	//if (swappp == 1) fprintf(stderr, "s %d e %d \n", start, end);
+
+	/* commit accepted changes */
+
+	//fprintf(stderr,"committing amino acid xaa %d - %d\n",start-1,end);
+
+	casttriplet(chain->xaa[reModNum(start - 1, chain->NAA - 1)], chaint->xaat[reModNum(start - 1, chain->NAA - 1)]);
+	for (int i = start; i <= end; i++) {
+		casttriplet(chain->xaa[reModNum(i, chain->NAA - 1)], chaint->xaat[reModNum(i, chain->NAA - 1)]);
+	}
+	//fprintf(stderr,"committing amino acid aa %d - %d\n",start,end);
+	for (int i = start; i <= end; i++) {
+		chain->aa[reModNum(i, chain->NAA - 1)] = chaint->aat[reModNum(i, chain->NAA - 1)];
+	}
+	return 1;
+}
+
