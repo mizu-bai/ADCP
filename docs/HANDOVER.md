@@ -135,62 +135,110 @@ charged once per chain instead of once per energy call.
 | The reduction kernel's work-group size | 0% |
 | **Why ADCP resists the GPU where Vina does not** | Vina reads a few hundred grid values per MC step; ADCP reads about a million. Four orders of magnitude |
 
-## 4. The servers
+## 4. The servers: the operating manual
 
 ```
-mac ──ssh──> wsl2 (154.44.25.21:6000) ──ssh──> master (10.236.56.49) ──> nodes
-              user jh-li                         user jhli
+mac ──ssh──> wsl2 (154.44.25.21:6000, DESKTOP-1D9QDE1) ──ssh──> master (10.236.56.49) ──sbatch──> nodes
+              user jh-li, the repo of record                    user jhli, /home is 30T at 90%
 ```
 
-`ssh wsl2` then `ssh master` from there.  Both hops need
-`-o ControlMaster=no -o ControlPath=none` from the mac, because the shared
-socket in `~/.ssh/config` gets confused.  Slurm is at `/usr/local/slurm/bin`,
-which is not on the default PATH.
+**Getting there.**  `ssh wsl2`, then from wsl2 `ssh -i $HOME/.ssh/jhli-private.key
+master`.  Plain `ssh master` answers "Permission denied (publickey)" even though
+the server accepts the key -- use the `-i` form.  Both hops want
+`-o ControlMaster=no -o ControlPath=none` from the mac.  **The compute nodes are
+not reachable from an agent session at all** (no key, no agent): only a human can
+ssh to a node, so any job has to go through Slurm, and anything that needs a
+login shell on a node has to be asked of the user.
 
-**Partitions**: `workq` (node01-10 64-core, node13-16 96-core and ~3x slower per
-core, **node17-24 40-core — prefer these**), `gworkq` (GPU, needs
-`--gres=gpu:N` or the device is invisible), `vip` (in use by others, leave it).
-
-**GPU node**: `node-ada89x1-02`, RTX 4090, 24 GB.  `node-volta70x3-01` has Titan
-Vs (sm_70, half-rate fp64) and `node-ada89x4-01` three 4080 SUPERs.
-
-**Working directory must be under `~/MetaNovas`.**  `/tmp` is node-local, and a
-script written there on the login node is invisible to a compute node — this has
-cost real time more than once.  Scripts meant for `srun`/`sbatch` go in
-`~/MetaNovas/scripts/`.
-
-**AdaptiveCpp** lives in `~/.conda/envs/acpp-env` on the cluster, installed from
-the conda-forge mirror because there is no direct internet.  Building needs
-`--gcc-toolchain=/usr` (the conda environment ships GCC 16 headers that clang 16
-cannot parse) and a CUDA toolkit it knows (11.8 at
-`/opt/hpc4you/apps/cuda-11.8.0`).
-
-**Build and bench**:
+**Do not edit on master.**  The repo of record is `wsl2:~/MetaNovas/ADCP-vibe`;
+master is a copy.  Use the sync:
 
 ```sh
-# on the cluster, from ~/MetaNovas/ADCP-vibe
-bash ~/MetaNovas/scripts/acpp_build.sh cuda:sm_89 mylabel   # -> bench_aot/mylabel/adcp_mylabel
-bash ~/MetaNovas/scripts/acpp_bench.sh <binary> 20000       # steps/s + SYCL report
-
-# GPU jobs
-srun -p gworkq -w node-ada89x1-02 --gres=gpu:1 -n1 -c8 --time=00:20:00 bash -c '...'
+./adcp_sync.sh full      # mac -> wsl2 -> master, then verifies every file on both
+./rsh.sh master <script> # one-shot script on master, output prefixed [host: master]
+./rsh.sh wsl2  <script>  # ... or on wsl2
 ```
 
-The repo also carries `scripts/sycl/build.sh` and `scripts/sycl/README.md`, which
-record the same toolchain quirks and, more importantly, **print the md5 of every
-source file before compiling**.
+`full` **refuses while Slurm has jobs in the queue**, because the jobs execute
+scripts out of that tree and overwriting them mid-run has cost a pool batch.  It
+also retries transient read errors (this link drops) and fails loudly if the
+trees differ.  Authoring a script on master directly is how stale copies happen.
 
-**Intel Advisor** is at
-`/opt/hpc4you/apps/intel/oneapi/advisor/2023.2.0/bin64/advisor`.  `perf` is not
-reliably present.  Traps: `--search-dir all:r` fails with "Cannot find search
-directory" (omit it), `--report-output=-` is unsupported (write a file), and
-Intel's `setvars.sh` aborts silently under `set -u` — bracket it with `set +u`
-and `set -u`.
+**Slurm.**  It is at `/usr/local/slurm/bin` and not on PATH
+(`sbatch`, `squeue`, `sacct`, `scontrol`, `sinfo`).  **Use `sbatch`, never
+`srun`**: an `srun` backgrounded inside an ssh session dies with the session.
+Request what a node actually has:
 
-**GPU telemetry**: `nvidia-smi dmon -s pucvmte -o T > nvdmon_job-$SLURM_JOB_ID.log &`
-at the top of the job, with an explicit `exit 0` at the end so it does not
-outlive the work.  It samples once per second, so it is only meaningful for jobs
-of tens of seconds; on short jobs it returns the idle values and says nothing.
+| where | recipe |
+|---|---|
+| node01-10 (32 cores, `--exclusive` refused) | `--nodes=1 --ntasks-per-node=32 --cpus-per-task=1` |
+| node13-16 (48 cores / 96 threads, ~3x slower per core) | `--ntasks-per-node=48` |
+| node17-24 (20 cores / 40 threads, fast) | `--ntasks-per-node=20` |
+| GPU, `gworkq` | `-w node-ada89x1-02 --gres=gpu:1 --exclusive --mem=0 --cpus-per-task=32` |
+
+**A 32-CPU exclusive node can still give the batch step 24 CPUs.**  `nproc` then
+reads 24 while the cgroup allows 0-31, so the mask is the limit, not the
+allocation; `taskset -pc 0-31 $$` inside the script widens it and the children
+inherit it.  The pools report `nproc=32`, which is the proof it works.
+
+**GPU jobs, the three things that fail silently.**  First, `ADCP_SYCL_DEVICE=gpu`
+is **mandatory**: `pick_device()` defaults to the CPU, and without it the kernels
+run sequentially on the host while the engine still reports plausible kernel
+times -- an afternoon of "GPU" numbers were CPU numbers before this was noticed.
+Assert the device line in every job.  Second, **MPS is not started by default**
+and must be started inside the job, with its pipe directory on a **local**
+filesystem:
+
+```sh
+export CUDA_MPS_PIPE_DIRECTORY=/tmp/nvidia-mps_${SLURM_JOB_ID}
+export CUDA_MPS_LOG_DIRECTORY=/tmp/nvidia-log_${SLURM_JOB_ID}
+mkdir -p $CUDA_MPS_PIPE_DIRECTORY $CUDA_MPS_LOG_DIRECTORY
+/usr/bin/nvidia-cuda-mps-control -d        # from the driver, GPU nodes only
+[ -S "$CUDA_MPS_PIPE_DIRECTORY/control" ] || exit 1   # readiness is the SOCKET
+```
+
+Readiness is the **control socket**, not `pgrep nvidia-cuda-mps-server`: the
+server starts lazily with the first client, so checking for it declares success a
+failure.  Under the NFS home MPS fails silently and everything afterwards is
+timesliced.  Third, **the build target**: `acpp --acpp-targets=cuda:sm_89` for the
+4090 and 4080 SUPER, `cuda:sm_70` for the Titan V, and check that the object was
+really rebuilt (`scripts/sycl/acpp_build.sh` stamps the source hash and reports
+reuse; a stale object looks exactly like a successful build).
+
+**Where things are, on master** unless said otherwise:
+
+| | |
+|---|---|
+| pool inputs | `~/MetaNovas/adcp-stat3/20x1000000_<seed>/` (pdb, maps, `constrains`, `transpoints` -- the last is generated from the `.trg`) |
+| the stored baseline | the same directory, 30 seed bases 700000-990000 in the docs |
+| per-arm suites | `~/MetaNovas/suites/<arm>/bin/adcp_Linux-x86_64` -- one suite per engine, because the wrapper hardcodes its own path |
+| device arms | `~/MetaNovas/bench_aot/<label>/adcp_<label>` |
+| measurements | `~/MetaNovas/scripts/*.slurm`, outputs `~/MetaNovas/*.out`, per-process logs beside them |
+| instruments | `~/MetaNovas/ADCP-vibe/scripts/analysis/` -- 40 scripts, in the repo, so they sync |
+
+**Costs, so nobody spends the user's machine time by accident.**  A pool is 20
+replicas x 1M steps: about 300 s of a CPU node, 67,000 steps/s of useful work.
+On the GPU a process costs **404 MB** of VRAM and a full CPU core at 99%
+busy-waiting, so a card holds about 48 of them and 32 of them reach 37,672
+steps/s -- 0.56x a CPU node (section 3).  Single-process probes cost seconds;
+pool runs cost node-hours.  **Prefer a probe over a pool**, and check the engine's
+fingerprint in the log head before trusting any pool result.
+
+**The contract with `runADCP.py`, which is never edited.**  One process writes one
+`pl_N.pdb` and prints exactly one line starting `best target energy` with the
+energy as the fourth token, then exits 0.  The engine's other output goes to the
+same file through `> job_N.out 2>&1`, so extra lines are harmless as long as they
+never start with those three words.  Anything that changes this -- K replicas in
+one process, for instance -- has to decide what a process reports (the best of
+its K) and what the pool's replica count becomes (processes x K).
+
+**Toolchain.**  `~/.conda/envs/acpp-env` (AdaptiveCpp), `~/.conda/envs/openmm-env`
+(python, numpy, DockQ), `nsys`/`ncu` in `/opt/hpc4you/apps/cuda-12.4.0/bin`, the
+site's `enable_*.sh` under `/opt/hpc4you/scripts`.  Building needs
+`--gcc-toolchain=/usr` (conda's GCC 16 headers defeat clang 16) and a CUDA toolkit
+it knows (11.8 at `/opt/hpc4you/apps/cuda-11.8.0`).  Intel Advisor is at
+`/opt/hpc4you/apps/intel/oneapi/advisor/2023.2.0/bin64/advisor`; `perf` is not
+reliably present; `setvars.sh` aborts under `set -u`.
 
 ## 5. Disciplines that were paid for
 
@@ -259,7 +307,8 @@ aggregate from 5,028 to 37,672 steps/s.
 
 ## 7. A one-page brief for a fresh session
 
-Read three things: this file, `docs/device-resident-loop.md`, and the last ten
+Read three things: this file (**section 4 is the operating manual**),
+`docs/device-resident-loop.md`, and the last ten
 commits.  Nothing else in the history is needed -- that is the point of the
 commit messages.
 
