@@ -169,7 +169,9 @@ double linear_decay(double, double, double);
 #ifndef ADCP_DEVICE
 double stress(AA *a, model_params *mod_params);
 #endif
+#ifndef ADCP_DEVICE
 double proline(AA *a, AA *b);
+#endif
 double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);

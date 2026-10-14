@@ -768,18 +768,8 @@ inline double linear_decay(double distance,	  /* distance of the 2 atoms */
 /* Energy contribution of proline phi dihedral angles
    E = 30.0 (RT) * (phi - phi_0)^2
    phi_0: equilibrium value, -PI/3 */
-/* proline B restraints its phi angle with preceding A */
-double proline(AA *a, AA *b)
-{
-	double phi;
-
-	if (b->id != 'P')
-		return 0.0;
-
-	phi = dihedral_4(a->c, b->n, b->ca, b->c) + M_PI_3;
-
-	return 30. * phi * phi; /* RMSD by Ho et al. (2004) */
-}
+/* proline B restraints its phi angle with preceding A.  The body lives in
+   energy_device.h now (A1's pattern). */
 
 /* Bending energy contribution (internal stress)
    E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2

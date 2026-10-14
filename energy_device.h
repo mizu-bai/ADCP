@@ -266,6 +266,21 @@ ADCP_DEV_INLINE double ramabias(AA *prevaa, AA *a, AA *nextaa)
 	return -energy; // RT * 0.59219 = kcal/mol
 }
 
+/* Proline's phi restraint: energy2() adds it in the seqdist == 1 and == -1
+   cases.  dihedral_4() (step 12) is in the header, so the body moves as written.
+   Prototype stays in energy.h, guarded. */
+ADCP_DEV_INLINE double proline(AA *a, AA *b)
+{
+	double phi;
+
+	if (b->id != 'P')
+		return 0.0;
+
+	phi = dihedral_4(a->c, b->n, b->ca, b->c) + M_PI_3;
+
+	return 30. * phi * phi; /* RMSD by Ho et al. (2004) */
+}
+
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
    leaf of that graph: its only call is distance(), defined just above, and it
    needs nothing the device cannot do.  The prototype stays in energy.h, guarded
