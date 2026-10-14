@@ -61,7 +61,9 @@ double *subtract(vec3, vec3, vec3);
 #ifndef ADCP_DEVICE
 double *scale(vec3, scalar, vec3);
 #endif
+#ifndef ADCP_DEVICE
 double *fling(vec3, vec3, scalar, vec3);
+#endif
 double *lincomb(vec3, scalar, vec3, scalar, vec3);
 #ifndef ADCP_DEVICE
 double dotprod(vec3, vec3);

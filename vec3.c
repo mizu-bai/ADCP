@@ -29,14 +29,8 @@ double *castvec(vec3 b, vec3 a)
 /* scale a vec3: the body lives in energy_device.h now (A1's pattern). */
 
 /* update a vec3 */
-double *fling(vec3 apb, vec3 a, double bb, vec3 b)
-{
-	apb[0] = a[0] + bb * b[0];
-	apb[1] = a[1] + bb * b[1];
-	apb[2] = a[2] + bb * b[2];
-
-	return apb;
-}
+/* vec3 update apb = a + bb*b: the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* linear combination */
 double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)

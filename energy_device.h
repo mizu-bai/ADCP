@@ -1076,6 +1076,17 @@ ADCP_DEV_INLINE double sbond_energy(int start, int end, Chain *chain, Chaint *ch
   return ans/2;*/
 }
 
+/* vec3 update apb = a + bb*b: secondary_radius_of_gyration() weights its
+   centres of mass with it.  Prototype guarded in vec3.h. */
+ADCP_DEV_INLINE double *fling(vec3 apb, vec3 a, double bb, vec3 b)
+{
+	apb[0] = a[0] + bb * b[0];
+	apb[1] = a[1] + bb * b[1];
+	apb[2] = a[2] + bb * b[2];
+
+	return apb;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
