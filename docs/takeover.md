@@ -50,3 +50,19 @@ of engagement.  Follow them literally; they exist because each was paid for.
     production; the resident kernel is the only route left, `Opt == 1` only.
 14. Anything that moves floating point is Track B and needs the ensemble licence
     in `precision-protocol.md`.  Anything else must be bit-identical.
+
+## A rule this project learned the hard way (2026-10-15)
+
+`make check` runs the existing `adcp_Linux-x86_64`; it only rebuilds if make
+believes the sources are newer.  A tree synced from another machine can carry
+mtimes that make it skip the build, and then the gate reports the hash of an
+OLD binary -- a false green.  Step 81 of A1 passed that way and was wrong: the
+gate said ok, and a forced rebuild said 2e509b05, deterministically.
+
+So: before trusting `make check`, force the rebuild --
+
+    rm -f adcp_Linux-x86_64 && make adcp_Linux-x86_64 && make check
+
+or at least confirm the binary's mtime is newer than every source file.  A
+mismatch should also be read twice: it can be a stale binary rather than a
+changed trajectory, and the two need different responses.
