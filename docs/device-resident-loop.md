@@ -387,3 +387,47 @@ LJ_NEIGHBOUR_HARD`), the Distb macro, then bias() once the RNG buffer exists,
 then energy2/energy2cyclic, then allowed() with its VLA, its thread-local g_sim
 and its Ergt macro, then the machinery -- move, transmutate, transopt,
 rotate_cyclic, crankshaft, crankshaftcyclic, transmove, flipChain.
+
+A1 is complete, 2026-10-15 (third sitting, steps 50-77)
+-------------------------------------------------------
+
+Every function that list named is in energy_device.h, and metropolis.c no longer
+defines any of them (grep: zero).  The last one was move() itself (step 77);
+before it crankshaft() (436 lines, the largest move in the project) and
+crankshaftcyclic(), and before them exclude, exclude_neighbor, bias,
+energy2/energy2cyclic, transmutate, transopt, rotate_cyclic, flipChain, acidate,
+gammalate, beta_gamma_dist, branch, castvec, normalize, rotmatrix, randvector,
+matrixvector, sidechain_dihedral, sidechain_dihedral2, rotation, sphereframe and
+vectortriplet.  make check's golden hash did not move once in seventy-six
+increments, and devcheck compiled the header as C++ with ADCP_DEVICE after each.
+
+Four things the sitting learned, all in the commit messages:
+
+  * the Ergt macro was the reason allowed() failed the first time.  energy.c and
+    metropolis.c define it differently -- (I) against (I - start) -- and a body
+    compiled into energy.c's unit silently took the wrong one.  ADCP_ERGT carries
+    the machinery's meaning, unconditionally.
+  * line-by-line #ifndef ADCP_DEVICE wrapping splits an if/else when the
+    diagnostic sits between them ("expected primary-expression before else",
+    twice).  Diagnostics that are statements are replaced with (void)0 instead:
+    silent on both sides, structure preserved, and the PDB the golden hash covers
+    carries none of them.  crankshaft alone had 72.
+  * crankshaft's lookup table is fixed storage now (MAX_MC_LOOKUP), with
+    MC_lookup_table_filled replacing the NULL test -- that test was also the flag
+    saying whether the table had been built, and building it DRAWS RANDOM
+    NUMBERS, so it could not simply be dropped.
+  * a gate result is only evidence when the sync that precedes it reported the
+    same file count.  One castvec gate run said ok on a tree the sync had failed
+    to update.
+
+What A1 still owes the device (none of it is a move):
+
+  * g_randbuf and g_randidx are declared, never defined.  ADCP_RAND's device
+    branch reads them; the kernel side has to own them and the host has to fill
+    the buffer (see "The RNG buffer, concretely" above).
+  * g_sim is __thread and shared through extern today, which is why allowed()
+    moved as a plain move.  A kernel needs it per replica, not per thread.
+  * the driver: adcp_mc_loop is the step function; nothing calls it from a kernel
+    yet.
+
+Beyond A1: simulate() and the swap pool stay in metropolis.c -- phase A2/A3.
