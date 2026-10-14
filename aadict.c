@@ -328,27 +328,7 @@ double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties)
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid
    only 1st gamma atom is needed, peptide works out where 2nd one should go */
-double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties)
-{
-	double chi2 = DBL_MAX;
-	if (id == 'T' || id == 'I') {
-		if (fabs(chi - M_PI_180 * 180) < 1e-5)
-			chi2 = 60 * M_PI_180;
-		if (fabs(chi - M_PI_180 * 60) < 1e-5)
-			chi2 = -60 * M_PI_180;
-		if (fabs(chi - M_PI_180 * -60) < 1e-5)
-			chi2 = 180 * M_PI_180;
-	} else if (id == 'V') {
-		if (fabs(chi - M_PI_180 * 180) < 1e-5)
-			chi2 = -60 * M_PI_180;
-		if (fabs(chi - M_PI_180 * 60) < 1e-5)
-			chi2 = 180 * M_PI_180;
-		if (fabs(chi - M_PI_180 * -60) < 1e-5)
-			chi2 = 60 * M_PI_180;
-	}
-	//if(chi2 == 0) fprintf(stderr,"Error: cannot calculate chi2 for id %c\n",id);
-	return chi2;
-}
+/* sidechain_dihedral2(): the body lives in energy_device.h now (A1's pattern). */
 
 /* Function to return the most common sidechain vdw radius for an amino acid
    that was stored in the sidechain_properties library.

@@ -5090,3 +5090,67 @@ ADCP_DEV_INLINE int rotate_cyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap
 	return 1;
 }
 
+
+/* rotmatrix(), shared with the device (A1's move). */
+ADCP_DEV_INLINE void rotmatrix(matrix t, vec3 x, double alpha)
+{
+	double si, co, q0, q1, q2, q3, p;
+
+	alpha *= 0.5;
+
+	sin_cos(si, co, alpha);
+
+	si *= M_SQRT2;
+	co *= M_SQRT2;
+
+	q0 = co;
+	q1 = x[0] * si;
+	q2 = x[1] * si;
+	q3 = x[2] * si;
+
+	p	= q0 * q0 - 1.0;
+	t[0][0] = p + q1 * q1;
+	t[1][1] = p + q2 * q2;
+	t[2][2] = p + q3 * q3;
+
+	t[0][1] = t[1][0] = q1 * q2;
+	t[1][2] = t[2][1] = q2 * q3;
+	t[2][0] = t[0][2] = q3 * q1;
+
+	p = q0 * q1;
+	t[2][1] += p;
+	t[1][2] -= p;
+
+	p = q0 * q2;
+	t[0][2] += p;
+	t[2][0] -= p;
+
+	p = q0 * q3;
+	t[1][0] += p;
+	t[0][1] -= p;
+}
+
+
+/* sidechain_dihedral2(), shared with the device (A1's move). */
+ADCP_DEV_INLINE double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties)
+{
+	double chi2 = DBL_MAX;
+	if (id == 'T' || id == 'I') {
+		if (fabs(chi - M_PI_180 * 180) < 1e-5)
+			chi2 = 60 * M_PI_180;
+		if (fabs(chi - M_PI_180 * 60) < 1e-5)
+			chi2 = -60 * M_PI_180;
+		if (fabs(chi - M_PI_180 * -60) < 1e-5)
+			chi2 = 180 * M_PI_180;
+	} else if (id == 'V') {
+		if (fabs(chi - M_PI_180 * 180) < 1e-5)
+			chi2 = -60 * M_PI_180;
+		if (fabs(chi - M_PI_180 * 60) < 1e-5)
+			chi2 = 180 * M_PI_180;
+		if (fabs(chi - M_PI_180 * -60) < 1e-5)
+			chi2 = 60 * M_PI_180;
+	}
+	//if(chi2 == 0) fprintf(stderr,"Error: cannot calculate chi2 for id %c\n",id);
+	return chi2;
+}
+

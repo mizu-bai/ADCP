@@ -95,43 +95,7 @@ void randvector(vec3 z)
 
 /* setting rotation matrix given the direction and the angle
 using the well-known quaternion-to-matrix transformation */
-void rotmatrix(matrix t, vec3 x, double alpha)
-{
-	double si, co, q0, q1, q2, q3, p;
-
-	alpha *= 0.5;
-
-	sin_cos(si, co, alpha);
-
-	si *= M_SQRT2;
-	co *= M_SQRT2;
-
-	q0 = co;
-	q1 = x[0] * si;
-	q2 = x[1] * si;
-	q3 = x[2] * si;
-
-	p	= q0 * q0 - 1.0;
-	t[0][0] = p + q1 * q1;
-	t[1][1] = p + q2 * q2;
-	t[2][2] = p + q3 * q3;
-
-	t[0][1] = t[1][0] = q1 * q2;
-	t[1][2] = t[2][1] = q2 * q3;
-	t[2][0] = t[0][2] = q3 * q1;
-
-	p = q0 * q1;
-	t[2][1] += p;
-	t[1][2] -= p;
-
-	p = q0 * q2;
-	t[0][2] += p;
-	t[2][0] -= p;
-
-	p = q0 * q3;
-	t[1][0] += p;
-	t[0][1] -= p;
-}
+/* rotmatrix(): the body lives in energy_device.h now (A1's pattern). */
 
 /* setting triplet given the three Euler angles (floating x-convention) */
 void eulerset(triplet x, double alpha, double beta, double gamma)

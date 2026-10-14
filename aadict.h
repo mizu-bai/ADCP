@@ -61,7 +61,10 @@ int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechai
 #endif
 
 double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties);
+#ifndef ADCP_DEVICE
 double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties);
+#endif
+
 #ifndef ADCP_DEVICE
 double sidechain_vdw_radius(char id, int which_gamma, sidechain_properties_ *sidechain_properties);
 #endif
