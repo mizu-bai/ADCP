@@ -2969,6 +2969,166 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 #endif
 }
 
+/* Leaf of ADenergyNoClash(), moved after it. */
+ADCP_DEV_INLINE int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+{
+	/*translational move*/
+	//
+	//double transvec[3][chain->NAA - 1];
+	for (int i = 1; i < sim_params->NAA; i++) {
+		if (chain->aa[i].etc & FIXED)
+			return 0;
+	}
+
+	if (sim_params->protein_model.external_potential_type != 5) {
+		return 0;
+	}
+	double transvec[3];
+	int i, j;
+	for (j = 1; j < chain->NAA; j++) {
+		chaint->aat[j].etc     = chain->aa[j].etc;
+		chaint->aat[j].num     = chain->aa[j].num;
+		chaint->aat[j].id      = chain->aa[j].id;
+		chaint->aat[j].chainid = chain->aa[j].chainid;
+		chaint->aat[j].SCRot   = chain->aa[j].SCRot;
+		for (i = 0; i < 3; i++) {
+			if (chaint->aat[j].id != 'P') {
+				chaint->aat[j].h[i] = chain->aa[j].h[i];
+			}
+			chaint->aat[j].n[i]  = chain->aa[j].n[i];
+			chaint->aat[j].ca[i] = chain->aa[j].ca[i];
+			chaint->aat[j].c[i]  = chain->aa[j].c[i];
+			chaint->aat[j].o[i]  = chain->aa[j].o[i];
+			if (chaint->aat[j].id != 'G') {
+				chaint->aat[j].cb[i] = chain->aa[j].cb[i];
+			}
+			if (chaint->aat[j].etc & G__) {
+				chaint->aat[j].g[i] = chain->aa[j].g[i];
+			}
+			if (chaint->aat[j].etc & G2_) {
+				chaint->aat[j].g2[i] = chain->aa[j].g2[i];
+			}
+			chaint->xaat[j][i][0] = chain->xaa[j][i][0];
+			chaint->xaat[j][i][1] = chain->xaa[j][i][1];
+			chaint->xaat[j][i][2] = chain->xaa[j][i][2];
+		}
+		//chaint->aat[j] = chain->aa[j];
+	}
+	for (i = 0; i < 3; i++) {
+		chaint->xaat_prev[0][i][0] = chain->xaa_prev[0][i][0];
+		chaint->xaat_prev[0][i][1] = chain->xaa_prev[0][i][1];
+		chaint->xaat_prev[0][i][2] = chain->xaa_prev[0][i][2];
+	}
+	//casttriplet(chaint->xaat[0], chain->xaa[0]);
+	//for (int i = 1; i <= chain->NAA - 1; i++) {
+	//	casttriplet(chaint->xaat[i], chain->xaa[i]);
+	//}
+	//casttriplet(chaint->xaat_prev[chain->aa[1].chainid], chain->xaa_prev[chain->aa[1].chainid]);
+
+	double movement[3];
+	int vecind1 = 0;
+	vecind1	    = adcp_rand(chain) % (chain->NAA - 1) + 1;
+	int vecind2 = vecind1;
+	while (vecind2 == vecind1) {
+		vecind2 = adcp_rand(chain) % (chain->NAA - 1) + 1;
+	}
+	transvec[0]   = chain->aa[vecind1].c[0] - chain->aa[vecind2].c[0];
+	transvec[1]   = chain->aa[vecind1].c[1] - chain->aa[vecind2].c[1];
+	transvec[2]   = chain->aa[vecind1].c[2] - chain->aa[vecind2].c[2];
+	double length = (double)adcp_rand(chain) / RAND_MAX;
+	//fprintf(stderr, "translational move %g %g %g %d \n", transvec[0][vecind], transvec[1][vecind], transvec[2][vecind],chain->NAA);
+	for (i = 0; i < 3; i++) {
+		movement[i] = 0.0;
+		if (chain->Erg(0, 0) > 0) {
+			if (length > 0.4) {
+				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
+			} else {
+				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
+			}
+		} else {
+			if (length > 0.4) {
+				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
+			} else {
+				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
+			}
+		}
+		for (j = 1; j < chain->NAA; j++) {
+			if (chaint->aat[j].etc & G__) {
+				chaint->aat[j].g[i] += movement[i];
+			}
+			if (chaint->aat[j].etc & G2_) {
+				chaint->aat[j].g2[i] += movement[i];
+			}
+			if (chaint->aat[j].id != 'P') {
+				chaint->aat[j].h[i] += movement[i];
+			}
+			chaint->aat[j].n[i] += movement[i];
+			chaint->aat[j].ca[i] += movement[i];
+			chaint->aat[j].c[i] += movement[i];
+			chaint->aat[j].o[i] += movement[i];
+
+			if (chaint->aat[j].id != 'G') {
+				chaint->aat[j].cb[i] += movement[i];
+			}
+		}
+	}
+
+	double ADEnergy_Chaint[chain->NAA - 1];
+	//double* ADEnergy_Chaint;
+
+	double externalloss = 0.0;
+	//double* ADEnergy_Chaint;
+	if (sim_params->protein_model.external_potential_type == 5) {
+		ADenergyNoClash(ADEnergy_Chaint, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 1);
+		//ADEnergy_Chaint = ADenergyNoClash(1, chain->NAA-1,chain,chaint,&(sim_params->protein_model), 0);
+		for (i = 1; i <= chain->NAA - 1; i++) {
+			externalloss += chain->Erg(0, i) - ADEnergy_Chaint[i - 1];
+		}
+	}
+	//if loss is negative, it's worse, bad
+
+	//g_sim.currTargetEnergy = (sim_params->protein_model.opt_extE_weight+sim_params->protein_model.opt_totE_weight)*(extenergy(chain)-externalloss);
+
+	double external_k = 1.0;
+	if (sim_params->protein_model.external_potential_type == 5 || sim_params->protein_model.external_potential_type2 == 4)
+		external_k = sim_params->protein_model.external_k[0];
+	//if (externalloss < -10) external_k = 0.09 * external_k;
+
+	if (externalloss < -10)
+		external_k = 0.05 * external_k;
+	//if ((g_sim.targetBest > 0 || g_sim.currTargetEnergy - g_sim.targetBest < 25) && externalloss < -10) external_k = 0.05 * external_k;
+	//if (chain->Erg(0, 0) > 50) external_k = 0.2 * external_k;
+
+	//if (moved && allowed(chain, chaint, biasmap, 1, chain->NAA - 1, logLstar, currE, sim_params)) {
+	if (externalloss < 0.0 && externalloss * RAND_MAX * external_k < -adcp_rand(chain)) {
+		//free(ADEnergy_Chaint);
+		return 0;
+	}
+
+	else {
+		//casttriplet(chain->xaa_prev[chain->aa[1].chainid], chaint->xaat_prev[chain->aa[1].chainid]);
+		//
+		//for (int i = 0; i <= chain->NAA - 1; i++) {
+		//	casttriplet(chain->xaa[i], chaint->xaat[i]);
+		//}
+
+		chain->Erg(0, 0) = 0.0;
+
+		for (j = 1; j < chain->NAA; j++) {
+			chain->Erg(0, j) = ADEnergy_Chaint[j - 1];
+			chain->Erg(0, 0) += chain->Erg(0, j);
+		}
+
+		for (i = 1; i <= chain->NAA - 1; i++) {
+			chain->aa[i] = chaint->aat[i];
+		}
+		//copybetween(chain, chaint);
+		//free(ADEnergy_Chaint);
+		return 1;
+	}
+}
+
+
 #define CLASH_PAD  1e30		/* far outside any box: never a hit */
 
 #ifndef CLASH_R2
