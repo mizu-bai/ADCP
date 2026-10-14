@@ -5363,3 +5363,391 @@ ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *bias
 	return 1;
 }
 
+
+/* crankshaft() rotates a bond-driven segment: 436 lines, the machinery's last
+   dependency besides move() itself.  Its 27 diagnostic statements become
+   (void)0 -- compiled out on the device and silent on the host, which is the
+   A0 treatment; the PDB the golden hash covers does not carry them. */
+ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+{
+	int start, end, len, toss;
+	double alpha;
+	vec3 a;
+	matrix t;
+	const double discrete = 2.0 / RAND_MAX;
+
+	//if(sim_params->NS){
+	for (int i = 1; i < chain->NAA; i++) {
+		chaint->aat[i].etc     = chain->aa[i].etc;
+		chaint->aat[i].num     = chain->aa[i].num;
+		chaint->aat[i].id      = chain->aa[i].id;
+		chaint->aat[i].chainid = chain->aa[i].chainid;
+		chaint->aat[i].SCRot   = chain->aa[i].SCRot;
+	}
+	//}
+
+	/* setup sidechain dihedral angles */
+	/* They change with P = 1/4 (unless fixed) */
+	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
+		if (!(sim_params->protein_model).fix_chi_angles && adcp_rand(chain) / (double)RAND_MAX < 0.25) { /* change chi angles */
+			for (int i = 1; i < chain->NAA; i++) {
+				//(void)0;
+				//(void)0;
+				//(void)0; //would fail for G,A
+				//(void)0; //would fail for all but V,I,T
+				if (chain->aa[i].id != 'G' && chain->aa[i].id != 'A' && chain->aa[i].chi1 != DBL_MAX) {
+					chaint->aat[i].chi1 = sidechain_dihedral(chain->aa[i].id, sim_params->protein_model.sidechain_properties); //aa[i].chi1;
+				}
+				if ((chain->aa[i].id == 'V' || chain->aa[i].id == 'I' || chain->aa[i].id == 'T') && chain->aa[i].chi2 != DBL_MAX) {
+					chaint->aat[i].chi2 = sidechain_dihedral2(chain->aa[i].id, chaint->aat[i].chi1, sim_params->protein_model.sidechain_properties); //aa[i].chi2;
+				}
+			}
+		} else {
+			for (int i = 1; i < chain->NAA; i++) {
+				//TODO: we might need this here: if(chain->aa[i].id != 'G' && chain->aa[i].id != 'A') {
+				chaint->aat[i].chi1 = chain->aa[i].chi1;
+				chaint->aat[i].chi2 = chain->aa[i].chi2;
+				//}
+			}
+		}
+	}
+
+	// Calculate the look-up table of allowed MC moves on the 1st call.
+	// This will avoid moves involving residues on more than 1 chain
+	//            TODO:                     and fixed atoms.
+	if (!sim_params->MC_lookup_table_filled) {
+		(void)0;
+		// Use the sequence for this, where chain breaks are marked.
+		if (sim_params->seq == NULL || sim_params->sequence == NULL) {
+			(void)0;
+			(void)0;
+			stop("sequence is not present in sim_params for MC lookup table calculation\n");
+		}
+		//allocate memory
+		//(void)0;
+		int N			      = (sim_params->NAA - 1 + sim_params->Nchains);
+		if (4 * N > MAX_MC_LOOKUP)
+			stop("MC_lookup_table bound MAX_MC_LOOKUP exceeded.");
+		sim_params->MC_lookup_table_filled = 1;
+
+		(void)0;
+		for (int i = 1; i < sim_params->NAA; i++) {
+			(void)0;
+		}
+		(void)0;
+		(void)0;
+		for (int i = 1; i < sim_params->NAA; i++) {
+			if (chain->aa[i].etc & FIXED)
+				(void)0;
+			else
+				(void)0;
+		}
+		(void)0;
+		(void)0;
+		for (int i = 1; i < sim_params->NAA; i++) {
+			if (chain->aa[i].etc & CONSTRAINED)
+				(void)0;
+			else
+				(void)0;
+		}
+		(void)0;
+		(void)0;
+		for (int i = 1; i < sim_params->NAA; i++) {
+			(void)0;
+		}
+		(void)0;
+
+		//(void)0;
+		//fill in lookup table
+		for (int i = 0; i < 4; i++) { // loop length can be 0-4
+			int next = 0;
+			(void)0;
+			int fixed_moves = 0;				  //counter for moves disallowed due to fixed atoms
+			for (int j = 1; j < (sim_params->NAA - i); j++) { //start of loop
+
+				//Check if any of the atoms would be fixed
+				int any_fixed = 0;
+				for (int k = j; k < j + i + 1; k++) {
+					if ((chain->aa[k].etc & FIXED) && (chain->aa[j].chainid == chain->aa[k].chainid))
+						any_fixed = 1;
+				}
+				if (any_fixed) {
+					if (chain->aa[j].chainid == chain->aa[j + i].chainid) {
+						(void)0;
+
+						fixed_moves++;
+					}
+					//also count the extra move at the beginning of the chain
+					if (j == 1) {
+						if (chain->aa[j].chainid == chain->aa[j + i].chainid)
+							fixed_moves++;
+					} else {
+						if (chain->aa[j].chainid != chain->aa[j - 1].chainid && chain->aa[j].chainid == chain->aa[j + i].chainid)
+							fixed_moves++;
+					}
+					//also count the extra move at the end of the mid-chain
+					if (chain->aa[j].chainid != chain->aa[j + 1].chainid && !chain->aa[j + 1].etc & FIXED)
+						fixed_moves++;
+					continue;
+				}
+
+				//no fixed atoms, add the move(s).
+
+				//if it's the beginning of the chain, and the chain is long enough, also add the previous amino acid
+				if (j == 1) { //first beginning
+					if (chain->aa[j].chainid == chain->aa[j + i].chainid) {
+						sim_params->MC_lookup_table[i * N + next] = j - 1;
+						(void)0;
+						next++;
+					}
+				} else { // j > 1, also check chainID differs from previous aa
+					if (chain->aa[j].chainid != chain->aa[j - 1].chainid && chain->aa[j].chainid == chain->aa[j + i].chainid && !chain->aa[j - i].etc & FIXED) {
+						sim_params->MC_lookup_table[i * N + next] = j - 1;
+						(void)0;
+						next++;
+					}
+				}
+				//if it's inside the chain or at the end
+				if (chain->aa[j].chainid == chain->aa[j + i].chainid) {
+					sim_params->MC_lookup_table[i * N + next] = j;
+					(void)0;
+					next++;
+				}
+			}
+			//(void)0;
+			(void)0;
+			int N_len = (sim_params->NAA - 1) + (1 - i) * sim_params->Nchains; //number of possibilities for this len
+			if ((next + fixed_moves) != N_len) {
+				//(void)0;
+				stop("Something has gone wrong.  Maybe too short chains?\n");
+				//} else {
+				//	(void)0;
+			}
+			sim_params->MC_lookup_table_n[i] = next; //the number of valid moves
+			for (int j = next; j < (sim_params->NAA - 1 + sim_params->Nchains); j++) {
+				sim_params->MC_lookup_table[i * N + next] = -1;
+				(void)0;
+				next++;
+			}
+			(void)0;
+		}
+	}
+
+	//stop("Everything is OK.");
+
+	//TODO multi-chain protein
+	int pivot_around_end   = 0;
+	int pivot_around_start = 0;
+
+	toss = adcp_rand(chain);
+	/* segment length */
+	len = toss & 0x3; /* segment length minus one */
+	if (len > chain->NAA - 2)
+		len = chain->NAA - 2;
+
+	//(void)0;
+	/* amino acids are numbered from 1 to NAA-1 */
+	/* segment could start 1 before the first amino acid and end 1 after the last amino acid (pivot moves) or within the chain (crankshaft moves) */
+
+	int N = (sim_params->NAA - 1 + sim_params->Nchains);
+	//int N_len = (chain->NAA - 1) + (1 - len) * sim_params->Nchains; //number of possibilities for this len (this has been checked when building the lookup table)
+	int N_len = sim_params->MC_lookup_table_n[len]; //the number of valid moves (taking into account fixed amino acids)
+	//(void)0;
+
+	/* segment start */
+	start = sim_params->MC_lookup_table[len * N + (toss >> 2) % N_len];
+	/* segment end */
+	if ((sim_params->protein_model).fix_CA_atoms) {
+		end = start + 1;
+	} else {
+		end = start + len + 1;
+	}
+	if (start < 0 || end < 0) { //hit a -1 in the table!
+		stop("Something has gone wrong when selecting amino acids for the MC move.\n");
+	}
+	//(void)0;
+	for (int ai = start; ai < end; ai++) {
+		if (chain->aa[ai].etc & FIXED) {
+			(void)0;
+			(void)0;
+			stop("crankshaft: tried to move fixed amino acid.\n");
+		}
+	}
+	int swappp = 0;
+	//for cyclic peptide Gary Hack
+	while (sim_params->protein_model.external_potential_type2 == 4 && (start == 0 || end == chain->NAA) && ((toss % 50) > chain->Erg(1, 0))) {
+		toss = adcp_rand(chain);
+		len  = toss & 0x3; /* segment length minus one */
+		if (len > chain->NAA - 2)
+			len = chain->NAA - 2;
+		N_len = sim_params->MC_lookup_table_n[len];
+		start = sim_params->MC_lookup_table[len * N + (toss >> 2) % N_len];
+		if ((sim_params->protein_model).fix_CA_atoms) {
+			end = start + 1;
+		} else {
+			end = start + len + 1;
+		}
+		swappp = 1;
+		//(void)0;
+	}
+	//if (swappp == 1) (void)0;
+	//(void)0;
+
+	if (chain->Erg(0, 0) > 1000)
+		ampl = 2 * ampl;
+
+	/* pivot or crankshaft */
+	if (start == 0) {
+		pivot_around_end = 1;
+		//(void)0;
+		ampl = 1.5 * ampl;
+	} else if (end == sim_params->NAA) {
+		pivot_around_start = 1;
+		ampl		   = 1.5 * ampl;
+		//(void)0;
+	} else if (chain->aa[start].chainid != chain->aa[end].chainid) {
+		//(void)0;
+		if (len == 0) {
+			/* special case for multi-chain protein at chain break for len=0 (2 amino acids) */
+			if (adcp_rand(chain) & 0x2) {
+				pivot_around_start = 1;
+				//(void)0;
+			} else {
+				pivot_around_end = 1;
+				//(void)0;
+			}
+		} else {
+			if (chain->aa[start].chainid == chain->aa[start + 1].chainid) {
+				pivot_around_start = 1;
+				//(void)0;
+			} else if (chain->aa[end].chainid == chain->aa[end - 1].chainid) {
+				pivot_around_end = 1;
+				//(void)0;
+			} else {
+				stop("something has gone wrong at the MC move selection\n");
+			}
+		}
+		//} else {// else crankshaft
+		//(void)0;
+		//(void)0;
+	}
+
+	/* setup fixed ends for crankshaft or pivot */
+	if (pivot_around_end != 1) {				     // there is a fixed start site
+		casttriplet(chaint->xaat[start], chain->xaa[start]); //TODO: use start - 1 ??
+		castvec(chaint->aat[start].ca, chain->aa[start].ca);
+		//TODO we will also need xaa[start-1]
+		if (start == 1) { //if chain start, use x_prev
+			casttriplet(chaint->xaat_prev[chain->aa[end].chainid], chain->xaa_prev[chain->aa[end].chainid]);
+			//(void)0;
+			//(void)0;
+		} else if (chain->aa[start].chainid != chain->aa[start - 1].chainid) {
+			casttriplet(chaint->xaat_prev[chain->aa[end].chainid], chain->xaa_prev[chain->aa[end].chainid]);
+			//(void)0;
+			//(void)0;
+		} else {
+			casttriplet(chaint->xaat[start - 1], chain->xaa[start - 1]);
+		}
+	} else {
+		//we will also need the xaa[start-1], stored in xaa_prev for chain beginnings
+		casttriplet(chaint->xaat_prev[chain->aa[end].chainid], chain->xaa_prev[chain->aa[end].chainid]);
+		//(void)0;
+		//(void)0;
+	}
+	if (pivot_around_start != 1) { // there is a fixed end site
+		casttriplet(chaint->xaat[end], chain->xaa[end]);
+		castvec(chaint->aat[end].ca, chain->aa[end].ca);
+	}
+
+	/* magnitude of rotation */
+	/* rotate triplets, alpha in [-ampl; +ampl] */
+	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
+
+	/* axis of rotation */
+	if (pivot_around_start != 1 && pivot_around_end != 1) {
+		/* CA_start->CA_end vec3 for internal crankshaft */
+		subtract(a, chain->aa[end].ca, chain->aa[start].ca);
+		normalize(a);
+	} else
+		/* random vec3 for pivot at chain end */
+		randvector(a);
+
+	/* rotation matrix */
+	rotmatrix(t, a, alpha);
+
+	/* rotating the CA_i->CA_i+1 vectors */
+	for (int i = start; i < end; i++) {
+		if (pivot_around_end == 1 && i == start) {
+			//do not change the xaa of the previous chain, use this chain's xaa_prev instead
+			rotation(chaint->xaat_prev[chain->aa[end].chainid], t, chain->xaa_prev[chain->aa[end].chainid]);
+		} else {
+			rotation(chaint->xaat[i], t, chain->xaa[i]);
+		}
+	}
+	/* build trial amino acid CAs using the CA-CA vectors */
+	if (pivot_around_end != 1) {			// start rotation from the start site
+		for (int i = start; i < end - 1; i++) { //moving residues start+1 to end-1
+			carbonate_f(chaint->aat + i + 1, chaint->aat + i, chaint->xaat[i]);
+		}
+		if (pivot_around_start == 1)
+			end--;
+	} else {					//pivot around end
+		for (int i = end - 1; i > start; i--) { //moving residues end-1 to start+1
+			carbonate_b(chaint->aat + i, chaint->aat + i + 1, chaint->xaat[i]);
+		}
+		start++;
+	}
+
+	//if (swappp == 1) (void)0;
+
+	//building the peptide bonds of the amino acids
+	//by now start and end have been adjusted if pivoting
+	for (int i = start; i <= end; i++) {
+		//if starting at the beginning of the chain with pivot or crankshaft
+		//(void)0;
+		//(void)0;
+		//(void)0;
+		//if (pivot_around_end == 1 && i == start){
+		//	(void)0;
+		//} else {
+		//	(void)0;
+		//	(void)0;
+		//}
+		if ((pivot_around_end == 1 && i == start) || (chain->aa[i].chainid != chain->aa[i - 1].chainid)) {
+			//use this chain's xaa_prev for the the direction of the N-terminal NH
+			//(void)0;
+			//(void)0;
+			acidate(chaint->aat + i, chaint->xaat_prev[chain->aa[i].chainid], chaint->xaat[i], sim_params);
+		} else {
+			//(void)0;
+			//(void)0;
+			acidate(chaint->aat + i, chaint->xaat[i - 1], chaint->xaat[i], sim_params);
+		}
+	}
+
+	/* testing if move is allowed */
+	if (!allowed(chain, chaint, biasmap, start, end, logLstar, currE, sim_params))
+		return 0; /* disregard rejected changes */
+	//if (swappp == 1) (void)0;
+
+	/* commit accepted changes */
+
+	//(void)0;
+	if ((pivot_around_end == 1) || (chain->aa[start].chainid != chain->aa[start - 1].chainid)) { //update this chain's xaa_prev
+		casttriplet(chain->xaa_prev[chain->aa[end].chainid], chaint->xaat_prev[chain->aa[end].chainid]);
+		//(void)0;
+	} else {
+		casttriplet(chain->xaa[start - 1], chaint->xaat[start - 1]);
+	}
+	for (int i = start; i <= end; i++) {
+		casttriplet(chain->xaa[i], chaint->xaat[i]);
+	}
+
+	//(void)0;
+	for (int i = start; i <= end; i++) {
+		chain->aa[i] = chaint->aat[i];
+	}
+
+	return 1;
+}
+
