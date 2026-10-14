@@ -15,6 +15,14 @@
 /* self-contained: map_state comes from energy.h */
 #include <ctype.h> /* isalpha/isupper, in charge()'s diagnostic */
 #include "energy.h"
+#ifdef ADCP_DEVICE
+/* A device call cannot service stop(): the callers sit behind parameter checks
+   that are validated at startup, so on the device this is unreachable in
+   production.  The host keeps the real stop() from error.h. */
+static inline void stop(char *error_string) { (void)error_string; }
+#endif
+
+
 
 #ifdef USE_SYCL
 /* the cooperative path's entry point; see scoreSideChainNoClash below */
@@ -1183,6 +1191,93 @@ ADCP_DEV_INLINE double secondary_radius_of_gyration(int start, int end, Chain *c
 	w = sqrt(d[0] + d[1] + d[2]);
 
 	return w;
+}
+
+ADCP_DEV_INLINE double external(AA *a, model_params *mod_params, vec3 molcom)
+{
+	/* only calculate for constrained amino acids */
+	/* TODO: add constraint type other than 1 */
+	if ((mod_params->external_potential_type != 1 && mod_params->external_potential_type != 3) || !(a->etc & CONSTRAINED))
+		return 0.0;
+	/* C-O-M or n, ca, c */
+	//gridmap_initialise();
+	vec3 com; /* N-Ca and Ca-C bonds */
+	double erg = 0.0;
+	double dr;
+
+	add(com, a->ca, a->n);
+	add(com, com, a->c);
+	scale(com, 1.0 / 3.0, com);
+
+	//fprintf(stderr, "calculating constraint on amino acid %d", a->num);
+	/* constraining to the z axis using a harmonic potential
+		E =	k * ( sqrt(x^2+y^2) - r0 )^2	if x^2+y^2 > r0^2,
+			0				otherwise.  */
+	if (mod_params->external_potential_type == 1) {
+		//fprintf(stderr,"calculating constraint on amino acid %d", a->num);
+		//fprintf(stderr, "calculating constraint on amino acid %g %g", com[0], com[1]);
+		//fprintf(stderr," (etc: %x), %x\n",a->etc,(a->etc & CONSTRAINED));
+		//Original CRANKITE
+		double dr2 = com[0] * com[0] + com[1] * com[1]; //distance^2 from (0,0) in the (x,y) plane
+		if (dr2 > mod_params->external_r0[0] * mod_params->external_r0[0]) {
+			dr = sqrt(dr2) - mod_params->external_r0[0];
+			erg += mod_params->external_k[0] * dr * dr;
+		}
+
+	} else if (mod_params->external_potential_type == 2) {
+		stop("unimplemented type 2");
+		if (mod_params->external_direction[0] == EXTERNAL_POSITIVE || mod_params->external_direction[0] == EXTERNAL_POSNEG) {
+			dr = com[0] - mod_params->external_r0[0];
+			if (dr > 0.0)
+				erg += mod_params->external_k[0] * dr * dr;
+		}
+		if (mod_params->external_direction[0] == EXTERNAL_NEGATIVE || mod_params->external_direction[0] == EXTERNAL_POSNEG) {
+			dr = com[0] + mod_params->external_r0[0];
+			if (dr < 0)
+				erg += mod_params->external_k[0] * dr * dr;
+		}
+		if (mod_params->external_direction[1] == EXTERNAL_POSITIVE || mod_params->external_direction[1] == EXTERNAL_POSNEG) {
+			dr = com[1] - mod_params->external_r0[1];
+			if (dr < 0)
+				erg += mod_params->external_k[1] * dr * dr;
+		}
+		if (mod_params->external_direction[1] == EXTERNAL_NEGATIVE || mod_params->external_direction[1] == EXTERNAL_POSNEG) {
+			dr = com[1] + mod_params->external_r0[1];
+			if (dr < 0)
+				erg += mod_params->external_k[1] * dr * dr;
+		}
+		if (mod_params->external_direction[2] == EXTERNAL_POSITIVE || mod_params->external_direction[2] == EXTERNAL_POSNEG) {
+			dr = com[2] - mod_params->external_r0[2];
+			if (dr < 0)
+				erg += mod_params->external_k[2] * dr * dr;
+		}
+		if (mod_params->external_direction[2] == EXTERNAL_NEGATIVE || mod_params->external_direction[2] == EXTERNAL_POSNEG) {
+			dr = com[2] + mod_params->external_r0[2];
+			if (dr < 0)
+				erg += mod_params->external_k[2] * dr * dr;
+		}
+		/* conical potential around the z axis.
+		E =	k * ( sqrt(x^2+y^2) - r0 * (1 - (z-COM)/z_tip) )^2	if z/z_tip in [0,1] and x^2+y^2 > r0^2,
+			0						otherwise.
+	COM is the system centre-of-mass.  */
+	} else if (mod_params->external_potential_type == 3) {
+		//stop("unimplemented type 3");
+		double zratio = (com[2] - molcom[2]) / mod_params->external_ztip;
+		if (zratio < 0)
+			zratio = 0; /* we are on the other side, cylindrical potential */
+		if (zratio > 1)
+			zratio = 1;
+		double dr2 = com[0] * com[0] + com[1] * com[1]; //distance^2 from (0,0) in the (x,y) plane
+		if (dr2 > (1.0 - zratio) * (1.0 - zratio) * mod_params->external_r0[0] * mod_params->external_r0[0]) {
+			dr = sqrt(dr2) - (1.0 - zratio) * mod_params->external_r0[0];
+			erg += mod_params->external_k[0] * dr * dr;
+			//fprintf(stderr,"%d com=(%g,%g,%g) molcom=(%g,%g,%g) zratio=%g Ee=%g*%g^2=%g\n",
+			//	a->num, com[0], com[1], com[2], molcom[0], molcom[1], molcom[2],
+			//	zratio, mod_params->external_k[0], dr, mod_params->external_k[0] * dr * dr);
+		}
+	}
+	//fprintf(stderr, "external energy2 %g \n", erg);
+	return erg;
 }
 
 /* --- the energy graph, shared with the device ----------------------- */

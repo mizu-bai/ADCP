@@ -224,6 +224,12 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 #endif
 #ifndef ADCP_DEVICE
 double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic);
+/* Device-shared: its body is in energy_device.h, where it is static inline
+   under ADCP_DEVICE, so that unit must not see the declaration. */
+#ifndef ADCP_DEVICE
+double external(AA *a, model_params *mod_params, vec3 molcom);
+#endif
+
 #endif
 
 /* custom tests that depend on the energy implementation */
