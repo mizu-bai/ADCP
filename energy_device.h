@@ -895,6 +895,20 @@ ADCP_DEV_INLINE double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params 
 	}
 }
 
+ADCP_DEV_INLINE double calculateRMSD(Chain *chain, Chain *chain2)
+{
+	//return 3.5;
+	double RMSD = 0;
+	double dist = 0;
+	for (int i = 1; i < chain->NAA; i++) {
+		dist = (chain->aa[i].ca[0] - chain2->aa[i].ca[0]) * (chain->aa[i].ca[0] - chain2->aa[i].ca[0]);
+		dist += (chain->aa[i].ca[1] - chain2->aa[i].ca[1]) * (chain->aa[i].ca[1] - chain2->aa[i].ca[1]);
+		dist += (chain->aa[i].ca[2] - chain2->aa[i].ca[2]) * (chain->aa[i].ca[2] - chain2->aa[i].ca[2]);
+		RMSD += dist;
+	}
+	return (RMSD / (chain->NAA - 1));
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

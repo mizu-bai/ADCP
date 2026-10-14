@@ -193,19 +193,7 @@ void thermoswap(Chain *chain, simulation_params *sim_params)
 }
 #endif
 
-static double calculateRMSD(Chain *chain, Chain *chain2)
-{
-	//return 3.5;
-	double RMSD = 0;
-	double dist = 0;
-	for (int i = 1; i < chain->NAA; i++) {
-		dist = (chain->aa[i].ca[0] - chain2->aa[i].ca[0]) * (chain->aa[i].ca[0] - chain2->aa[i].ca[0]);
-		dist += (chain->aa[i].ca[1] - chain2->aa[i].ca[1]) * (chain->aa[i].ca[1] - chain2->aa[i].ca[1]);
-		dist += (chain->aa[i].ca[2] - chain2->aa[i].ca[2]) * (chain->aa[i].ca[2] - chain2->aa[i].ca[2]);
-		RMSD += dist;
-	}
-	return (RMSD / (chain->NAA - 1));
-}
+/* calculateRMSD: the body lives in energy_device.h now (A1's pattern). */
 
 
 static void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
