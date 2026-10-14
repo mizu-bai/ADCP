@@ -13,6 +13,7 @@
 #define ADCP_ENERGY_DEVICE_H
 
 /* self-contained: map_state comes from energy.h */
+#include <ctype.h> /* isalpha/isupper, in charge()'s diagnostic */
 #include "energy.h"
 
 #ifdef USE_SYCL
@@ -236,6 +237,23 @@ ADCP_DEV_INLINE int convert_to_index(char id)
 	if (ans < 1 || ans > 26)
 		return -1;
 	return ans;
+}
+
+/* The charge of a residue's charged atom, keyed through convert_to_index().  The
+   diagnostic on the error path is compiled out under ADCP_DEVICE, which is this
+   header's convention for anything a device call cannot service. */
+ADCP_DEV_INLINE double charge(char id, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		return sidechain_properties[i].charged_atom_charge;
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
 }
 
 /* --- the energy graph, shared with the device ----------------------- */

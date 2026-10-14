@@ -473,17 +473,8 @@ double hydrophobic_contact_radius(char id, int atom, sidechain_properties_ *side
 /* Function to return the charge of the side chain bead
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid */
-double charge(char id, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-
-	if ((i = convert_to_index(id)) != -1) {
-		return sidechain_properties[i].charged_atom_charge;
-	}
-
-	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
-	return 0.0;
-}
+/* The charge of the residue's charged atom: the body lives in energy_device.h
+   now (A1's pattern). */
 
 /* Function to return whether a certain side chain atom is a H-bond donor
    that was stored in the sidechain_properties library.

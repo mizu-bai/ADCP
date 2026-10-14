@@ -50,7 +50,12 @@ void initialize_one_sidechain_properties(sidechain_properties_ *sidechain_proper
 void initialize_sidechain_properties(model_params *mod_params);
 
 /* sidechain property query functions */
+/* Its body is in energy_device.h, where it is static inline under ADCP_DEVICE;
+   a static definition after a non-static declaration is ill-formed, so the
+   device translation unit does not get the declaration. */
+#ifndef ADCP_DEVICE
 double charge(char id, sidechain_properties_ *sidechain_properties);
+#endif
 int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechain_properties_ *sidechain_properties);
 double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties);
 double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties);
