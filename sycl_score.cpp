@@ -61,6 +61,21 @@ struct AdcpLib {
 #define ADCP_LIB_N 26
 #define ADCP_LIB_IDX(c) ((c) - 'A')
 
+/* Host mirror of g_dev.lib_tbl.  It holds the *device* pointers, which is what
+   lets the flat path use the resident library without reading device memory. */
+static AdcpLib g_lib_host[ADCP_LIB_N];
+static int g_lib_host_n = 0;
+/* How often the flat path used a resident library, and how many bytes the
+   per-call transfers actually moved: the measured answer to "did it help". */
+static long g_lib_hits = 0, g_lib_misses = 0, g_bytes_in = 0, g_bytes_out = 0;
+
+/* The *host* addresses the table was built from, for recognising a call.
+   g_lib_host holds the device pointers and must not be compared against them:
+   doing exactly that is why the first attempt at this never took the branch. */
+static const double *g_lib_key_coords[ADCP_LIB_N];
+static const int *g_lib_key_atypes[ADCP_LIB_N];
+static const double *g_lib_key_charges[ADCP_LIB_N];
+
 /* Largest library in canonicalAA.h: ARG, 81 rotamers x 11 atoms.  Only used
    to size the compile-time fallbacks; the kernels size their local memory
    from the library they are actually given. */
@@ -214,12 +229,31 @@ void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
 void sycl_score_rotamers(int nbRot, int nbAtoms,
 			 const double *coords, const int *atypes, const double *charges,
 			 const float mat[3][4], const double *setCoords, int ind,
-			 float *tc_out, float *score_out, float *center_out)
+			 float *tc_out, float *score_out, float *center_out,
+			 int lib_idx)
 {
 	if (!g_dev.maps_ready)
 		return;
 
 	sycl::queue &q = dev_queue();
+
+	/* The library table is built lazily by whoever needs it first; the flat
+	   path needs it too now.  Without this the branch below never fires --
+	   which is exactly what the instrumentation reported the first time. */
+	if (!g_dev.lib_ready)
+		sycl_libs_init();
+
+	/* If the caller hands us a library the device already has, use the
+	   resident copy and send only what really changes per call: setCoords.
+	   Anything unrecognised falls back to the old upload path. */
+	if (lib_idx >= 0 && lib_idx < ADCP_LIB_N && g_dev.lib_ready &&
+	    g_lib_host[lib_idx].nbRot == nbRot && g_lib_host[lib_idx].nbAtoms == nbAtoms) {
+		coords	= g_lib_host[lib_idx].coords;
+		atypes	= g_lib_host[lib_idx].atypes;
+		charges = g_lib_host[lib_idx].charges;
+	} else {
+		lib_idx = -1;
+	}
 	using clk = std::chrono::steady_clock;
 	auto t0 = clk::now();
 
@@ -245,23 +279,44 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	const size_t off_set = n_dbl + n_at;
 	const size_t n_pk = n_dbl + n_at + n_set;
 
-	ensure(g_dev.pk_in, g_dev.cap_pk_in, n_pk, "pk_in");
-	ensure(g_dev.atypes, g_dev.cap_atypes, n_at, "atypes");
-	if (h_stage_in_cap < n_pk) {
-		free(h_stage_in);
-		h_stage_in = (double *)malloc(n_pk * sizeof(double));
-		h_stage_in_cap = n_pk;
-	}
-	for (size_t z = 0; z < n_dbl; z++)
-		h_stage_in[z] = coords[z];
-	for (size_t z = 0; z < n_at; z++)
-		h_stage_in[off_chg + z] = charges[z];
-	if (ind > 0)
-		for (size_t z = 0; z < n_set; z++)
-			h_stage_in[off_set + z] = setCoords[z];
+	if (lib_idx >= 0) {
+		g_lib_hits++;
+		g_bytes_in += (long)(n_set * sizeof(double));
+		/* one submission, setCoords only.  pk_in still has to be allocated
+		   (and sized): a process whose very first call uses a resident
+		   library would otherwise memcpy into a null pointer. */
+		ensure(g_dev.pk_in, g_dev.cap_pk_in, n_set ? n_set : 1, "pk_in");
+		if (h_stage_in_cap < n_set) {
+			free(h_stage_in);
+			h_stage_in	 = (double *)malloc((n_set ? n_set : 1) * sizeof(double));
+			h_stage_in_cap	 = n_set;
+		}
+		if (ind > 0)	/* as the old path: nothing to send when ind == 0 */
+			for (size_t z = 0; z < n_set; z++)
+				h_stage_in[z] = setCoords[z];
+		if (ind > 0)
+			q.memcpy(g_dev.pk_in, h_stage_in, n_set * sizeof(double));
+	} else {
+		g_lib_misses++;
+		g_bytes_in += (long)((n_pk + n_at) * sizeof(double));
+		ensure(g_dev.pk_in, g_dev.cap_pk_in, n_pk, "pk_in");
+		ensure(g_dev.atypes, g_dev.cap_atypes, n_at, "atypes");
+		if (h_stage_in_cap < n_pk) {
+			free(h_stage_in);
+			h_stage_in = (double *)malloc(n_pk * sizeof(double));
+			h_stage_in_cap = n_pk;
+		}
+		for (size_t z = 0; z < n_dbl; z++)
+			h_stage_in[z] = coords[z];
+		for (size_t z = 0; z < n_at; z++)
+			h_stage_in[off_chg + z] = charges[z];
+		if (ind > 0)
+			for (size_t z = 0; z < n_set; z++)
+				h_stage_in[off_set + z] = setCoords[z];
 
-	q.memcpy(g_dev.pk_in, h_stage_in, n_pk * sizeof(double));
-	q.memcpy(g_dev.atypes, atypes, n_at * sizeof(int));
+		q.memcpy(g_dev.pk_in, h_stage_in, n_pk * sizeof(double));
+		q.memcpy(g_dev.atypes, atypes, n_at * sizeof(int));
+	}
 
 	struct map_state grid = g_dev.grid;
 	/* pk_out ensured up front: the kernel writes into it. */
@@ -272,10 +327,19 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 
 	ensure(g_dev.pk_out, g_dev.cap_pk_out, o_all, "pk_out");
 
-	double *d_coords = g_dev.pk_in;
-	int *d_atypes = g_dev.atypes;
-	double *d_charges = g_dev.pk_in + off_chg;
+	/* const: with a resident library these are its arrays, which the kernel
+	   only reads (the results go to pk_out) */
+	const double *d_coords = g_dev.pk_in;
+	const int *d_atypes = g_dev.atypes;
+	const double *d_charges = g_dev.pk_in + off_chg;
 	double *d_set = g_dev.pk_in + off_set;
+	if (lib_idx >= 0) {
+		/* the resident library, and setCoords now starts at the buffer head */
+		d_coords  = g_lib_host[lib_idx].coords;
+		d_atypes  = g_lib_host[lib_idx].atypes;
+		d_charges = g_lib_host[lib_idx].charges;
+		d_set	  = g_dev.pk_in;
+	}
 	float *d_tc = g_dev.pk_out;
 	float *d_score = g_dev.pk_out + (size_t)nbRot * nbAtoms * 3;
 	float *d_center = g_dev.pk_out + (size_t)nbRot * nbAtoms * 3 + (size_t)nbRot;
@@ -291,29 +355,48 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 	float *d_ge = g_dev.ge;
 	const int n_atoms_i = nbAtoms;
 
-	q.parallel_for(sycl::nd_range<1>(((size_t)nbRot * nbAtoms + 32 - 1) / 32 * 32, 32), [=](sycl::nd_item<1> it) {
-		/* one warp per group: 891 work items over 28 groups instead of one
-		   group of 891 on a single SM.  1.17x measured. */
-		if ((size_t)it.get_global_id(0) >= (size_t)nbRot * nbAtoms)
-			return;
-		sycl::id<1> idx = it.get_global_id();
-		const int i = (int)(idx[0] / (size_t)n_atoms_i);
-		const int j = (int)(idx[0] % (size_t)n_atoms_i);
-		const double *c = d_coords + ((size_t)i * n_atoms_i + j) * 3;
-		float *t = d_tc + ((size_t)i * n_atoms_i + j) * 3;
+	/* setCoords is read by *every* work item of the clash scan, so the same
+	   ind doubles are pulled from L2 once per work item: 891 of them here.
+	   Load the block's copy into shared memory instead.  (The idea is
+	   GROMACS' StaticLocalStorage shim; only the local_accessor half is
+	   needed because every kernel in this file now uses a handler.)
 
-		t[0] = m.v[0] * c[0] + m.v[1] * c[1] + m.v[2] * c[2] + m.v[3];
-		t[1] = m.v[4] * c[0] + m.v[5] * c[1] + m.v[6] * c[2] + m.v[7];
-		t[2] = m.v[8] * c[0] + m.v[9] * c[1] + m.v[10] * c[2] + m.v[11];
+	   The cooperative load and its barrier must precede the guard below: a
+	   barrier after a divergent return is undefined. */
+	q.submit([&](sycl::handler &cgh) {
+		sycl::local_accessor<double, 1> l_set(sycl::range<1>(n_set ? n_set : 1), cgh);
+		cgh.parallel_for(sycl::nd_range<1>(((size_t)nbRot * nbAtoms + 32 - 1) / 32 * 32, 32),
+				 [=](sycl::nd_item<1> it) {
+			const int lsize = (int)it.get_local_range(0);
+			const int lid   = (int)it.get_local_id(0);
+			double *L	    = &l_set[0];
+			for (int z = lid; z < ind; z += lsize)
+				L[z] = d_set[z];
+			sycl::group_barrier(it.get_group());
 
-		float cl = 0.0f;
-		if (d_atypes[j] != 3) {
-			if (clash_scan(t[0], t[1], t[2], d_set, ind))
-				cl = 6.5f;
-		}
-		d_clash[(size_t)i * n_atoms_i + j] = cl;
-		d_ge[(size_t)i * n_atoms_i + j] =
-			(float)gridenergy_core(&grid, t[0], t[1], t[2], d_atypes[j], d_charges[j]);
+			/* one warp per group: 891 work items over 28 groups instead of
+			   one group of 891 on a single SM.  1.17x measured. */
+			if ((size_t)it.get_global_id(0) >= (size_t)nbRot * nbAtoms)
+				return;
+			sycl::id<1> idx = it.get_global_id();
+			const int i = (int)(idx[0] / (size_t)n_atoms_i);
+			const int j = (int)(idx[0] % (size_t)n_atoms_i);
+			const double *c = d_coords + ((size_t)i * n_atoms_i + j) * 3;
+			float *t = d_tc + ((size_t)i * n_atoms_i + j) * 3;
+
+			t[0] = m.v[0] * c[0] + m.v[1] * c[1] + m.v[2] * c[2] + m.v[3];
+			t[1] = m.v[4] * c[0] + m.v[5] * c[1] + m.v[6] * c[2] + m.v[7];
+			t[2] = m.v[8] * c[0] + m.v[9] * c[1] + m.v[10] * c[2] + m.v[11];
+
+			float cl = 0.0f;
+			if (d_atypes[j] != 3) {
+				if (clash_scan(t[0], t[1], t[2], L, ind))
+					cl = 6.5f;
+			}
+			d_clash[(size_t)i * n_atoms_i + j] = cl;
+			d_ge[(size_t)i * n_atoms_i + j] =
+				(float)gridenergy_core(&grid, t[0], t[1], t[2], d_atypes[j], d_charges[j]);
+		});
 	}).wait();
 
 	/* Reduction in atom order, so the add sequence is identical to the serial
@@ -346,6 +429,7 @@ void sycl_score_rotamers(int nbRot, int nbAtoms,
 		h_stage_out = (float *)malloc(o_all * sizeof(float));
 		h_stage_out_cap = o_all;
 	}
+	g_bytes_out += (long)(o_all * sizeof(float));
 	q.memcpy(h_stage_out, g_dev.pk_out, o_all * sizeof(float));
 	q.wait();
 	for (size_t z = 0; z < o_tc; z++)
@@ -650,8 +734,9 @@ static inline void coop_set_gamma(AA *a, const CoopBuf &B, int nbAtoms, int rot,
 
 static int g_lib_sz[ADCP_LIB_N][2];	/* nbRot, nbAtoms per letter, for sizing */
 
-static void libs_init(sycl::queue &q)
+void sycl_libs_init(void)
 {
+	sycl::queue &q = dev_queue();
 	struct Src {
 		char aa;
 		int nbRot, nbAtoms;
@@ -704,10 +789,26 @@ static void libs_init(sycl::queue &q)
 		tbl[k].coords = dc;
 		tbl[k].atypes = da;
 		tbl[k].charges = dq;
+		g_lib_key_coords[k]  = src[i].coords;
+		g_lib_key_atypes[k]  = src[i].atypes;
+		g_lib_key_charges[k] = src[i].charges;
 	}
+	memcpy(g_lib_host, tbl, sizeof(tbl));
+	g_lib_host_n = n;
 	g_dev.lib_tbl = sycl::malloc_device<AdcpLib>(ADCP_LIB_N, q);
 	q.memcpy(g_dev.lib_tbl, tbl, sizeof(tbl)).wait();
 	g_dev.lib_ready = true;
+}
+
+int sycl_lib_index(const void *coords, const int *atypes, const double *charges)
+{
+	for (int k = 0; k < ADCP_LIB_N; k++) {
+		if (g_lib_key_coords[k] == (const double *)coords &&
+		    g_lib_key_atypes[k] == atypes &&
+		    g_lib_key_charges[k] == charges)
+			return k;
+	}
+	return -1;
 }
 
 /* Work-group size for the cooperative kernels.
@@ -877,7 +978,7 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms, const double *coords,
 	auto t0 = clk::now();
 
 	if (!g_dev.lib_ready)
-		libs_init(q);
+		sycl_libs_init();
 
 	const int np = nbRot * nbAtoms;
 	const size_t n_dbl = (size_t)np * 3;
@@ -1056,7 +1157,13 @@ static int chain_on(void)
 
 	if (on < 0) {
 		const char *e = getenv("ADCP_CHAIN");
-		on = (e != NULL && atoi(e) != 0) ? 1 : 0;
+		/* On by default on the device, and the reason is measured: the
+		   flat path needs 11 submissions per step, the device dispatches
+		   about 55,000 tiny launches a second however many processes share
+		   it (mps_throughput.sh: the aggregate saturates at ~5,000 steps/s
+		   from eight processes up), and the chain kernel needs 1.67.
+		   ADCP_CHAIN=0 restores the old default. */
+		on = (e != NULL && atoi(e) == 0) ? 0 : 1;
 	}
 	return on;
 }
@@ -1364,7 +1471,7 @@ int sycl_adenergy_noClash(double *ADEnergies, int start, int end,
 		sycl::queue &q = dev_queue();
 
 		if (!g_dev.lib_ready)
-			libs_init(q);
+			sycl_libs_init();
 
 		/* local memory is sized for the largest library this chain can meet */
 		for (i = 1; i <= NAA - 1; i++) {
@@ -1490,6 +1597,10 @@ void sycl_report(void)
 	fprintf(stderr, "SYCL report: %ld calls, kernel %.1f s, data movement %.1f s, %ld cooperative launches (%ld pairs)\n",
 		g_dev.calls, g_dev.ms_kernel / 1000.0, g_dev.ms_copy / 1000.0,
 		g_dev.coop_calls, g_dev.coop_pairs);
+	fprintf(stderr, "SYCL report: %ld flat calls used a resident library, %ld uploaded; "
+			"moved in %.1f MB out %.1f MB\n",
+		g_lib_hits, g_lib_misses,
+		(double)g_bytes_in / (1024.0 * 1024.0), (double)g_bytes_out / (1024.0 * 1024.0));
 	if (g_dev.chain_calls)
 		fprintf(stderr, "SYCL report: %ld chain launches\n", g_dev.chain_calls);
 }

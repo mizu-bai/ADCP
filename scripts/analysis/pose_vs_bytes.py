@@ -12,7 +12,9 @@ pose is untouched.  So this counts three things per pool:
 Figure into ~/MetaNovas/figs_arm/pose_vs_bytes.png, numbers into the title.
 """
 import os
+import sys
 import glob
+import json
 import subprocess
 import numpy as np
 import matplotlib
@@ -20,6 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 POOL = os.path.expanduser("~/MetaNovas/poolcheck")
+ARM = sys.argv[1] if len(sys.argv) > 1 else "fp32maps"
 BASE = os.path.expanduser("~/MetaNovas/adcp-stat3")
 OUT = os.path.expanduser("~/MetaNovas/figs_arm")
 os.makedirs(OUT, exist_ok=True)
@@ -36,7 +39,7 @@ def lines(path, pat=None):
 
 
 rows = []
-for d in sorted(glob.glob(os.path.join(POOL, "fp32maps_*"))):
+for d in sorted(glob.glob(os.path.join(POOL, ARM + "_*"))):
     seed = os.path.basename(d).split("_")[1]
     b = os.path.join(BASE, "20x1000000_" + seed)
     if not os.path.isdir(b):
@@ -102,6 +105,12 @@ ax.set_title("mean %.1f of 20;  %d of %d pools fully untouched"
              % (atom.mean(), int((atom == 20).sum()), len(rows)), fontsize=10)
 ax.grid(axis="y", alpha=0.3)
 fig.tight_layout()
-fig.savefig(os.path.join(OUT, "pose_vs_bytes.png"), dpi=150)
+fig.savefig(os.path.join(OUT, "pose_vs_bytes_%s.png" % ARM), dpi=150)
 print()
-print("figure:", os.path.join(OUT, "pose_vs_bytes.png"))
+json.dump({"arm": ARM, "seeds": [r[0] for r in rows], "atom_same": [r[1] for r in rows],
+           "byte_same": [r[2] for r in rows], "of": [r[3] for r in rows],
+           "energy_diff": [r[4] for r in rows],
+           "mean_atom_same": float(atom.mean()), "pools_all_same": int((atom == 20).sum()),
+           "pools": len(rows)},
+          open(os.path.join(OUT, "pose_%s.json" % ARM), "w"))
+print("figure:", os.path.join(OUT, "pose_vs_bytes_%s.png" % ARM))

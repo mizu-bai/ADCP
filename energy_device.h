@@ -1044,9 +1044,13 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			h_center = (float *)malloc((size_t)nbRot * 3 * sizeof(float));
 			h_cap	 = nbRot;
 		}
+		/* Tell the device which library this is: everything libs_init
+		   uploaded is already resident, so a recognised library means the
+		   call sends only setCoords. */
 		sycl_score_rotamers(nbRot, nbAtoms, &coords[0][0], atypes, charges,
 				    (const float(*)[4])mat, setCoords, ind,
-				    &tc[0][0][0], h_score, h_center);
+				    &tc[0][0][0], h_score, h_center,
+				    sycl_lib_index(&coords[0][0], atypes, charges));
 		for (i = 0; i < nbRot; i++) {
 			score = h_score[i];
 			if (score < bestScore) {
@@ -1224,13 +1228,16 @@ ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 	int lowGridX		= (int)exactGridX,
 	    lowGridY		= (int)exactGridY,
 	    lowGridZ		= (int)exactGridZ;
-	double highFracX	= exactGridX - lowGridX,
-	       highFracY	= exactGridY - lowGridY,
-	       highFracZ	= exactGridZ - lowGridZ;
-	double lowFracX		= 1. - highFracX,
-	       lowFracY		= 1. - highFracY,
-	       lowFracZ		= 1. - highFracZ;
-	double lowLowLowFrac	= lowFracX * lowFracY * lowFracZ,
+	/* adcp_ge_t is double unless -DADCP_F32_GE asks for the interpolation's
+	   arithmetic in float as well; the conversions then happen here, once per
+	   coordinate, rather than at every map read */
+	adcp_ge_t highFracX	= exactGridX - lowGridX,
+		  highFracY	= exactGridY - lowGridY,
+		  highFracZ	= exactGridZ - lowGridZ;
+	adcp_ge_t lowFracX	= 1. - highFracX,
+		  lowFracY	= 1. - highFracY,
+		  lowFracZ	= 1. - highFracZ;
+	adcp_ge_t lowLowLowFrac	= lowFracX * lowFracY * lowFracZ,
 	       lowLowHighFrac	= lowFracX * lowFracY * highFracZ,
 	       lowHighLowFrac	= lowFracX * highFracY * lowFracZ,
 	       lowHighHighFrac	= lowFracX * highFracY * highFracZ,
@@ -1288,6 +1295,40 @@ fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 	//if (outofBox)
 	//fprintf(stderr, "X %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
 	if (!outofBox) {
+#ifdef ADCP_F32_GE
+		/* one cast per map read, but the sum itself is float: this is the
+		   arithmetic the fp64 pipe on Ada is made of */
+		adcp_ge_t s_pt =
+			lowLowLowFrac * (adcp_ge_t)mapvalue[lowLowLowIndex] +
+			lowLowHighFrac * (adcp_ge_t)mapvalue[lowLowHighIndex] +
+			lowHighLowFrac * (adcp_ge_t)mapvalue[lowHighLowIndex] +
+			lowHighHighFrac * (adcp_ge_t)mapvalue[lowHighHighIndex] +
+			highLowLowFrac * (adcp_ge_t)mapvalue[highLowLowIndex] +
+			highLowHighFrac * (adcp_ge_t)mapvalue[highLowHighIndex] +
+			highHighLowFrac * (adcp_ge_t)mapvalue[highHighLowIndex] +
+			highHighHighFrac * (adcp_ge_t)mapvalue[highHighHighIndex];
+		adcp_ge_t s_es =
+			lowLowLowFrac * (adcp_ge_t)emapvalue[lowLowLowIndex] +
+			lowLowHighFrac * (adcp_ge_t)emapvalue[lowLowHighIndex] +
+			lowHighLowFrac * (adcp_ge_t)emapvalue[lowHighLowIndex] +
+			lowHighHighFrac * (adcp_ge_t)emapvalue[lowHighHighIndex] +
+			highLowLowFrac * (adcp_ge_t)emapvalue[highLowLowIndex] +
+			highLowHighFrac * (adcp_ge_t)emapvalue[highLowHighIndex] +
+			highHighLowFrac * (adcp_ge_t)emapvalue[highHighLowIndex] +
+			highHighHighFrac * (adcp_ge_t)emapvalue[highHighHighIndex];
+		adcp_ge_t s_ds =
+			lowLowLowFrac * (adcp_ge_t)dmapvalue[lowLowLowIndex] +
+			lowLowHighFrac * (adcp_ge_t)dmapvalue[lowLowHighIndex] +
+			lowHighLowFrac * (adcp_ge_t)dmapvalue[lowHighLowIndex] +
+			lowHighHighFrac * (adcp_ge_t)dmapvalue[lowHighHighIndex] +
+			highLowLowFrac * (adcp_ge_t)dmapvalue[highLowLowIndex] +
+			highLowHighFrac * (adcp_ge_t)dmapvalue[highLowHighIndex] +
+			highHighLowFrac * (adcp_ge_t)dmapvalue[highHighLowIndex] +
+			highHighHighFrac * (adcp_ge_t)dmapvalue[highHighHighIndex];
+		perAtomtype = (double)s_pt;
+		eStatic	    = (double)((adcp_ge_t)charge * s_es);
+		deSolv	    = (double)((adcp_ge_t)abscharge * s_ds);
+#else
 		perAtomtype = lowLowLowFrac * mapvalue[lowLowLowIndex] +
 			      lowLowHighFrac * mapvalue[lowLowHighIndex] +
 			      lowHighLowFrac * mapvalue[lowHighLowIndex] +
@@ -1312,6 +1353,7 @@ fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 					   highLowHighFrac * dmapvalue[highLowHighIndex] +
 					   highHighLowFrac * dmapvalue[highHighLowIndex] +
 					   highHighHighFrac * dmapvalue[highHighHighIndex]);
+#endif /* ADCP_F32_GE */
 
 		erg = perAtomtype + deSolv + eStatic;
 #ifdef SCORE_TERMS

@@ -12,7 +12,7 @@
 set -u
 SRC=$HOME/MetaNovas/ADCP-vibe
 # build products and run data, filtered by name after listing
-FILTER='(\.o|\.aot_[^/]*|adcp_Linux-x86_64|adcp_native|adcp_sycl|adcp_cpp|adcp_mpi|adcp_asan|adcp_Darwin|adcp_Win-x86_64|adcp_before|adcp_after|adcp_f32cpu|core|core\.[^/]*)$'
+FILTER='(\.o|\.aot_[^/]*|adcp_Linux-x86_64|adcp_native|adcp_sycl|adcp_cpp|adcp_mpi|adcp_asan|adcp_Darwin|adcp_Win-x86_64|adcp_[bcgsf][0-9a-z_]*|adcp_before|adcp_after|adcp_f32cpu|core|core\.[^/]*)$'
 
 cmd="cd ~/MetaNovas/ADCP-vibe && find . -type f ! -path './.git/*' -print0 | xargs -0 md5sum | LC_ALL=C sort -k2 | grep -vE '$FILTER'"
 
@@ -33,5 +33,6 @@ else
 	echo "  differing files: $(grep -cE '^[-+][0-9a-f]{32}' /tmp/tree.diff)"
 	echo "  only on wsl2:    $(grep -cE '^-[0-9a-f]{32}' /tmp/tree.diff)"
 	echo "  only on master:  $(grep -cE '^\+[0-9a-f]{32}' /tmp/tree.diff)"
+	exit 1
 fi
 exit 0

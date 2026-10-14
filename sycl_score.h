@@ -20,10 +20,20 @@ void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
 /* One work-item per rotamer.  tc_out / score_out / center_out are host
    pointers; the device buffers are cached between calls and only the
    live part is copied back. */
+/* Which library of the resident table is this call using?  -1 if none: the
+   caller then falls back to uploading the arrays. */
+int sycl_lib_index(const void *coords, const int *atypes, const double *charges);
+
+/* Build the device-resident rotamer library table.  Idempotent; every path
+   that can use a library calls it once.  No SYCL type here on purpose: this
+   header is included by the C sources too. */
+void sycl_libs_init(void);
+
 void sycl_score_rotamers(int nbRot, int nbAtoms,
                          const double *coords, const int *atypes, const double *charges,
                          const float mat[3][4], const double *setCoords, int ind,
-                         float *tc_out, float *score_out, float *center_out);
+                         float *tc_out, float *score_out, float *center_out,
+			 int lib_idx);
 
 /* The same search for one whole residue, in one cooperative launch: every
    perturbation, the transform, the ordered sums and the winner.  The draws

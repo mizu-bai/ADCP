@@ -111,7 +111,8 @@ with open(NAT, "w") as fh:
 
 arms = [("baseline", BASE, "20x1000000_%d"),
         ("fp64 control", POOL, "fp64stats_%d"),
-        ("float maps", POOL, "fp32maps_%d")]
+        ("1a float maps", POOL, "fp32maps_%d"),
+        ("1b float arith", POOL, "fp32ge_%d")]
 
 res = {}
 for name, root, pat in arms:
@@ -162,7 +163,7 @@ for name, root, pat in arms:
 
 fig, axes = plt.subplots(1, 3, figsize=(15, 4.3))
 bins = np.arange(0, 20.5, 0.5)
-for name, col in zip(res, ("#1f4e79", "#b06a00", "#2d6a2d")):
+for name, col in zip(res, ("#1f4e79", "#b06a00", "#2d6a2d", "#8b2f7a")):
     d = res[name]["all"]
     if len(d):
         axes[0].hist(d, bins=bins, histtype="step", lw=1.6, color=col,
@@ -175,7 +176,7 @@ axes[0].set_title("all candidate poses in every pool", fontsize=10)
 axes[0].legend(fontsize=8)
 axes[0].grid(alpha=0.3)
 
-for name, col in zip(res, ("#1f4e79", "#b06a00", "#2d6a2d")):
+for name, col in zip(res, ("#1f4e79", "#b06a00", "#2d6a2d", "#8b2f7a")):
     d = res[name]["best"]
     if len(d):
         axes[1].hist(d, bins=bins, histtype="step", lw=1.6, color=col,
