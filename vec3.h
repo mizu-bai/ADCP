@@ -121,7 +121,9 @@ double excess(vec3, vec3, vec3);
 
 double sqcosine(vec3, vec3);
 double cosine(vec3, vec3);
+#ifndef ADCP_DEVICE
 double cosangle(vec3 a, vec3 b, vec3 c);
+#endif
 double sine(vec3, vec3);
 double phasine(vec3, vec3, double, double);
 double tangent(vec3, vec3);

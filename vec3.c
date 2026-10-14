@@ -325,14 +325,8 @@ double cosine(vec3 a, vec3 b)
 }
 
 /* cosine of a-b-c angle */
-double cosangle(vec3 a, vec3 b, vec3 c)
-{
-	vec3 ba;
-	subtract(ba, a, b);
-	vec3 bc;
-	subtract(bc, c, b);
-	return cosine(ba, bc);
-}
+/* Cosine of the a-b-c angle: the body lives in energy_device.h now (A1's
+   pattern). */
 
 int cosgreater(vec3 a, vec3 b, double c)
 {

@@ -399,6 +399,17 @@ ADCP_DEV_INLINE double sidechain_vdw_depth_sqrt(char id, int which_gamma, sidech
 	return 0.0;
 }
 
+/* Cosine of the a-b-c angle: sidechain_hbond() is written in terms of it.
+   Prototype guarded in vec3.h. */
+ADCP_DEV_INLINE double cosangle(vec3 a, vec3 b, vec3 c)
+{
+	vec3 ba;
+	subtract(ba, a, b);
+	vec3 bc;
+	subtract(bc, c, b);
+	return cosine(ba, bc);
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
