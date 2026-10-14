@@ -252,6 +252,13 @@ ADCP_DEV_INLINE double *scale(vec3 qa, scalar q, vec3 a)
 	return qa;
 }
 
+/* Distb(I, J) is the Go-map lookup, defined as a macro by energy.c (the only
+   user there).  The device TU has no definition of its own, so the header
+   carries it; the guard leaves energy.c's copy alone. */
+#ifndef Distb
+#define Distb(I, J) biasmap->distb[(I) * biasmap->NAA + (J)]
+#endif
+
 /* --- the aadict lookups, shared with the device --------------------- */
 
 /* 1..26 for 'A'..'Z', -1 otherwise.  It was an inline helper inside aadict.c,
@@ -1085,6 +1092,97 @@ ADCP_DEV_INLINE double *fling(vec3 apb, vec3 a, double bb, vec3 b)
 	apb[2] = a[2] + bb * b[2];
 
 	return apb;
+}
+
+ADCP_DEV_INLINE double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic)
+{
+	//if(mod_params->srgy_param == 0.0) return 0;
+
+	if (which_atom != CA_ && which_atom != CB_) {
+#ifndef ADCP_DEVICE
+		fprintf(stderr, "WARNING! Unknown request for which_atom %x, must be one of %x or %x.  Usin CA_ as default.\n", which_atom, CA_, CB_);
+#endif
+		which_atom = CA_;
+	}
+
+	double w = 0;
+	vec3 ri, rc = {0.0, 0.0, 0.0};
+	vec3 d = {0.0, 0.0, 0.0};
+
+	vec3 s_com[MAX_RGY_RES];
+	int weights[MAX_RGY_RES];
+	int totalweight = 0;
+	int state	= 0;
+	int count	= -1;
+	int state_count = 0;
+	int i;
+
+	for (i = 1; i < chain->NAA; i++) {
+		if (Distb(i, i) == state && state != 0) {
+
+			if ((only_hydrophobic && chain->aa[i].etc & HYDROPHOBIC) || !only_hydrophobic) {
+				state_count++;
+				if (i <= end && i >= start) {
+					if (which_atom == CA_) {
+						add(s_com[count], s_com[count], chaint->aat[i].ca);
+					} else if (which_atom == CB_) {
+						add(s_com[count], s_com[count], chaint->aat[i].cb);
+					}
+				} else {
+					if (which_atom == CA_) {
+						add(s_com[count], s_com[count], chain->aa[i].ca);
+					} else if (which_atom == CB_) {
+						add(s_com[count], s_com[count], chain->aa[i].cb);
+					}
+				}
+			}
+
+		} else if (Distb(i, i) != state) {
+
+			if (state != 0) {
+				scale(s_com[count], 1.0 / state_count, s_com[count]);
+				weights[count] = 1;
+				totalweight += 1;
+			}
+
+			if (Distb(i, i) != 0) {
+				state_count = 1;
+				count++;
+				if (i <= end && i >= start)
+					castvec(s_com[count], chaint->aat[i].ca);
+				else
+					castvec(s_com[count], chain->aa[i].ca);
+			}
+
+			state = Distb(i, i);
+		}
+	}
+	if (state != 0) {
+		scale(s_com[count], 1.0 / state_count, s_com[count]);
+		weights[count] = 1;
+		totalweight += 1;
+	}
+
+	if (count < 1) {
+		return 0;
+	}
+
+	for (i = 0; i <= count; i++) {
+		fling(rc, rc, weights[i], s_com[i]);
+	}
+	scale(rc, 1.0 / totalweight, rc);
+
+	for (i = 0; i <= count; i++) {
+		subtract(ri, s_com[i], rc);
+		d[0] += weights[i] * ri[0] * ri[0];
+		d[1] += weights[i] * ri[1] * ri[1];
+		d[2] += weights[i] * ri[2] * ri[2];
+	}
+
+	scale(d, 1.0 / totalweight, d);
+	w = sqrt(d[0] + d[1] + d[2]);
+
+	return w;
 }
 
 /* --- the energy graph, shared with the device ----------------------- */

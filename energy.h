@@ -16,6 +16,18 @@
    residue, so the chain length bounds it.  Fixed buffers, not malloc -- the
    device build has no allocator. */
 #define MAX_SSBOND_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+#define MAX_RGY_RES 32
 
 extern const double hbond_cutoff;
 
@@ -210,7 +222,9 @@ double sbond_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *b
 #endif
 
 #endif
+#ifndef ADCP_DEVICE
 double secondary_radius_of_gyration(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params, int which_atom, int only_hydrophobic);
+#endif
 
 /* custom tests that depend on the energy implementation */
 void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_params);
