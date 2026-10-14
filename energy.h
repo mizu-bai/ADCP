@@ -81,7 +81,11 @@ struct sim_state {
 
 extern struct map_state g_map;
 
-extern struct sim_state g_sim;
+/* Thread-local: with K replicas in one process each thread samples its own
+   chain, and this is the only global the sampling code writes.  Declared
+   __thread here and defined __thread in energy.c, so a single-threaded run
+   is byte-identical to before. */
+extern __thread struct sim_state g_sim;
 
 double lower_gridenergy(double);
 void gridbox_initialise();

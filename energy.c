@@ -67,7 +67,7 @@ const double hbond_cutoff = 49.;
 /* Single definitions for the state declared in energy.h.  See the comment
    there: these were previously defined in the header itself. */
 struct map_state g_map;
-struct sim_state g_sim;
+__thread struct sim_state g_sim;
 
 
 /***********************************************************/
