@@ -178,7 +178,9 @@ void ADenergyNoClash(double *, int, int, Chain *, Chaint *, model_params *, int)
 int reModNum(int a, int mod);
 #endif
 
+#ifndef ADCP_DEVICE
 double global_energy(int, int, Chain *, Chaint *, Biasmap *, model_params *mod_params);
+#endif
 double all_vdw(Biasmap *biasmap, Chain *chain, model_params *mod_params);
 
 /* energy functions */

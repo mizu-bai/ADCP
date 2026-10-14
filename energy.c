@@ -1239,70 +1239,7 @@ double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
 
 /*This calculates energy which depends on more than 2 residues, e.g. srgy 
  * residues i: start <= i <= end will be from aat all others from aa */
-double global_energy(int start, int end, Chain *chain, Chaint *chaint, Biasmap *biasmap, model_params *mod_params)
-{
-	/* S-S bonds */
-	double ans = sbond_energy(start, end, chain, chaint, biasmap, mod_params);
-
-	/* secondary radius of gyration */
-	if (mod_params->srgy_param != 0.0) {
-		double r_gyr = secondary_radius_of_gyration(start, end, chain, chaint, biasmap, mod_params, CA_, 0);
-		if (r_gyr >= mod_params->srgy_offset) {
-			ans += mod_params->srgy_param * (r_gyr - mod_params->srgy_offset) * (r_gyr - mod_params->srgy_offset);
-		}
-	}
-
-	/* hydrophobic secondary radius of gyration */
-	if (mod_params->hphobic_srgy_param != 0.0) {
-		double r_gyr = secondary_radius_of_gyration(start, end, chain, chaint, biasmap, mod_params, CB_, 1);
-		if (r_gyr >= mod_params->hphobic_srgy_offset) {
-			ans += mod_params->hphobic_srgy_param * (r_gyr - mod_params->hphobic_srgy_offset) * (r_gyr - mod_params->hphobic_srgy_offset);
-		}
-	}
-
-	//fprintf(stderr, "calcuaaalating constraint on amino acidhaha1");
-	/* external potentials (may depend on the molecule centre-of-mass) */
-	vec3 mol_com;
-	mol_com[0] = mol_com[1] = mol_com[2] = 0.0;
-	for (int i = 1; i < chain->NAA; i++) {
-		vec3 com;
-		if (i <= end && i >= start) { /* changed peptide section */
-			add(com, ((chaint->aat) + i)->ca, ((chaint->aat) + i)->n);
-			add(com, com, ((chaint->aat) + i)->c);
-		} else {
-			add(com, ((chain->aa) + i)->ca, ((chain->aa) + i)->n);
-			add(com, com, ((chain->aa) + i)->c);
-		}
-		scale(com, 1.0 / 3.0, com);
-		add(mol_com, mol_com, com);
-	}
-	scale(mol_com, 1.0 / (double)(chain->NAA - 1), mol_com);
-	double test_external = 0.0;
-	for (int i = 1; i < chain->NAA; i++) {
-		double ee;
-		if (!chaint) {
-			ee = external((chain->aa) + i, mod_params, mol_com);
-			//chain->Erg(0, i) = ee;
-			//fprintf(stderr,"external energy3 %g\n", ee);
-		} else if (i <= end && i >= start) { /* changed peptide section */
-			ee = external((chaint->aat) + i, mod_params, mol_com);
-			//chaint->Ergt(0, i) = ee;
-			//fprintf(stderr,"external energy3 %g\n", ee);
-		} else {
-			//ee = chain->Erg(0, i);
-			//chaint->Ergt(0, i) = ee;
-			ee = external((chain->aa) + i, mod_params, mol_com);
-			//fprintf(stderr, "external energy4 %g\n", ee);
-		}
-
-		//ee = 10.0;
-		ans += ee;
-		test_external += ee;
-		ans += external2(((chain->aa) + i), mod_params, mol_com);
-	}
-
-	return ans;
-}
+/* global_energy: the body lives in energy_device.h now (A1's pattern). */
 
 /* The sum of all vdW interactions, including intraresidual interactions (clash)
    and interresidual ones (exclude_neighbour and exclude). */
