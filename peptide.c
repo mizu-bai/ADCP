@@ -1071,27 +1071,7 @@ void build_peptide_from_sequence(Chain *chain, Chaint *chaint, char *str, simula
 /* Check if amino acid a is an h-bond donor for amino acid b,
    by comparing the d(O,H) distance and the <(O,H,N) and <(C,O,H) angles
    to the cutoff values. */
-int hdonor(AA *a, AA *b, model_params *mod_params)
-{
-	vec3 oh;
-
-	if (!((a->etc & H__) && (b->etc & O__)))
-		return 0;
-
-	subtract(oh, a->h, b->o);
-	if (square(oh) < mod_params->hboh2) {
-		vec3 hn;
-		subtract(hn, a->n, a->h);
-		if (cosine(oh, hn) > mod_params->hbohn) {
-			vec3 co;
-			subtract(co, b->o, b->c);
-			if (cosine(co, oh) > mod_params->hbcoh) {
-				return 1;
-			}
-		}
-	}
-	return 0;
-}
+/* H-bond donor helper: the body lives in energy_device.h now (A1's pattern). */
 
 /* Calculate the strength of hbond, using distance and angle hard cutoff functions.
    This is the number, which the H bond strength constant is multiplied with. 

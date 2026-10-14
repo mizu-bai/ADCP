@@ -410,6 +410,30 @@ ADCP_DEV_INLINE double cosangle(vec3 a, vec3 b, vec3 c)
 	return cosine(ba, bc);
 }
 
+/* H-bond donor helper: hbond() asks it per pair.  Its declaration in peptide.h is
+   guarded by name, since that one omits the parameter names. */
+ADCP_DEV_INLINE int hdonor(AA *a, AA *b, model_params *mod_params)
+{
+	vec3 oh;
+
+	if (!((a->etc & H__) && (b->etc & O__)))
+		return 0;
+
+	subtract(oh, a->h, b->o);
+	if (square(oh) < mod_params->hboh2) {
+		vec3 hn;
+		subtract(hn, a->n, a->h);
+		if (cosine(oh, hn) > mod_params->hbohn) {
+			vec3 co;
+			subtract(co, b->o, b->c);
+			if (cosine(co, oh) > mod_params->hbcoh) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
