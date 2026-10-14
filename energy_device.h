@@ -1614,7 +1614,9 @@ ADCP_DEV_INLINE double HHvDW(AA *a, AA *b)
 
 /* Bending energy contribution (internal stress):
 	E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2
-   The first half of energy1(); subtract() (step 6) and angle() (step 10) are in
+#ifndef ADCP_DEVICE
+   The first half of energy1();
+#endif subtract() (step 6) and angle() (step 10) are in
    the header, so it moves as written.  Prototype stays in energy.h, guarded
    under ADCP_DEVICE. */
 ADCP_DEV_INLINE double stress(AA *a, model_params *mod_params)
@@ -1631,6 +1633,23 @@ ADCP_DEV_INLINE double stress(AA *a, model_params *mod_params)
 	//if (a->id == 1) erg = erg * 200;
 	return erg;
 }
+
+/* Leaf of stress(), moved after it. */
+ADCP_DEV_INLINE double energy1(AA *a, model_params *mod_params)
+{
+	double retval = 0.0;
+
+	/* internal potential */
+	retval += stress(a, mod_params) + clash(a, mod_params);
+
+	//MOVED TO GLOBAL_ENERGY
+	///* external potential */
+	//retval += external(a, mod_params);
+	//retval += external2(a, mod_params);
+
+	return retval;
+}
+
 
 /* The rama probability as an energy.  It reads g_map.alaprob/glyprob/ramaprob,
    which energy.h already redirects to g_map_dev under ADCP_DEVICE, and the two

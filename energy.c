@@ -1137,20 +1137,7 @@ void terms_reset(void) { g_terms_pt = g_terms_es = g_terms_ds = 0.0; }
 
 /* internal amino acid interactions */
 /* or external potential depending on amino acid position */
-double energy1(AA *a, model_params *mod_params)
-{
-	double retval = 0.0;
-
-	/* internal potential */
-	retval += stress(a, mod_params) + clash(a, mod_params);
-
-	//MOVED TO GLOBAL_ENERGY
-	///* external potential */
-	//retval += external(a, mod_params);
-	//retval += external2(a, mod_params);
-
-	return retval;
-}
+/* energy1: the body lives in energy_device.h now (A1's pattern). */
 
 /* interactions between two amino acids */
 double energy2cyclic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)

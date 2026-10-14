@@ -159,7 +159,9 @@ int getindex(int x, int y, int z);
 
 /* wrappers for energy contributions at the amino acid level: energy contributions summed up */
 /* energy of deformations and interactions within one amino acid */
+#ifndef ADCP_DEVICE
 double energy1(AA *, model_params *mod_params);
+#endif
 /* the energy of interactions between between two amino acids */
 double energy2(Biasmap *, AA *, AA *, model_params *mod_params);
 double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params);
