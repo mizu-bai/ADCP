@@ -15,6 +15,13 @@
 /* self-contained: map_state comes from energy.h */
 #include <ctype.h> /* isalpha/isupper, in charge()'s diagnostic */
 #include "energy.h"
+/* max(a, b) is defined as a macro by energy.c; bias() uses it.  The device TU
+   has no definition of its own, so the header carries it, guarded so that
+   energy.c's copy stays the one its own translation unit uses. */
+#ifndef max
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#endif
+
 #ifdef ADCP_DEVICE
 /* A device call cannot service stop(): the callers sit behind parameter checks
    that are validated at startup, so on the device this is unreachable in
@@ -104,6 +111,17 @@ ADCP_DEV_INLINE double distance(vec3 a, vec3 b)
 	return x * x + y * y + z * z;
 }
 
+/* Leaf of distance(), moved after it. */
+ADCP_DEV_INLINE double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)
+{
+	apb[0] = aa * a[0] + bb * b[0];
+	apb[1] = aa * a[1] + bb * b[1];
+	apb[2] = aa * a[2] + bb * b[2];
+
+	return apb;
+}
+
+
 /* vec3 subtraction: the graph's geometry is written in terms of it -- stress()
    differences two bond vectors, dihedral_4() and dihedral_rama() three -- so it
    moves with distance() instead of being transcribed.  The prototype stays in
@@ -159,6 +177,22 @@ ADCP_DEV_INLINE double *crossprod(vec3 ab, vec3 a, vec3 b)
 
 	return ab;
 }
+
+/* Leaf of crossprod(), moved after it. */
+ADCP_DEV_INLINE double phasindihedral(vec3 a, vec3 b, vec3 c, double y, double x)
+{
+	vec3 ab, bc;
+	double pcos, psin;
+
+	crossprod(ab, a, b);
+	crossprod(bc, b, c);
+
+	pcos = dotprod(ab, bc);
+	psin = dotprod(ab, c) * sqrt(square(b));
+
+	return (y * pcos + x * psin) / sqrt(pcos * pcos + psin * psin);
+}
+
 
 /* Leaf of crossprod(), moved after it. */
 ADCP_DEV_INLINE double cosdihedral(vec3 a, vec3 b, vec3 c)
@@ -2165,6 +2199,107 @@ ADCP_DEV_INLINE double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 }
 
 #endif
+
+ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	int i = a->num, j = b->num;
+	double bb, dst2;
+	double r = 0;
+
+	double rs = 2.15;  /* rs */
+	double bs = -0.25; /*kappa s */
+
+	if (biasmap->distb == NULL) {
+		stop("Contact matrix is not initialised.  Perhaps missing contact map?");
+	}
+
+	/* works for multi-chain proteins */
+	switch (max(abs(i - j), 1000 * abs(a->chainid - b->chainid))) {
+	case 0:
+		return 0.0;
+	case 1:
+		if (Distb(i, j) < 0.) {
+			bb = mod_params->bias_eta_beta; /* beta-strand twist */ /* eta_beta */
+		} else {
+			bb = mod_params->bias_eta_alpha; /* alpha-helix twist */ /* eta_alpha */
+		}
+		break;
+	case 3:
+		if (Distb(i, j) < 0) {
+			/*Cys bond */
+			bb = bs;
+			r  = rs;
+		} else if (Distb(i, i) > 0. && Distb(j, j) > 0.) {
+			bb = mod_params->bias_kappa_alpha_3; /* alpha-helix elasticity */ /* kappa_alpha */
+			r  = mod_params->bias_r_alpha;
+		} else {
+			if (ADCP_RAND() < Distb(i, j) * RAND_MAX) {
+				bb = mod_params->bias_kappa_beta; /* kappa_beta */
+			} else {
+				bb = 0;
+			}
+			r = mod_params->bias_r_beta;
+		}
+		break;
+	case 4:
+		if (Distb(i, j) < 0) {
+			/*Cys bond */
+			bb = bs;
+			r  = rs;
+		} else if (Distb(i, i) > 0. && Distb(j, j) > 0.) {
+			bb = mod_params->bias_kappa_alpha_4; /* alpha-helix elasticity */ /* kappa_alpha */
+			r  = mod_params->bias_r_alpha;
+		} else {
+			if (ADCP_RAND() < Distb(i, j) * RAND_MAX) {
+				bb = mod_params->bias_kappa_beta; /* kappa_beta */
+			} else {
+				bb = 0;
+			}
+			r = mod_params->bias_r_beta;
+		}
+		break;
+	default:
+		if (Distb(i, j) < 0) {
+			/*Cys bond */
+			bb = bs;
+			r  = rs;
+		} else {
+			bb = mod_params->bias_kappa_beta; /* beta-sheet elasticity */ /* kappa_beta */
+			r  = mod_params->bias_r_beta;
+		}
+	}
+
+	/* works for multi-chain proteins */
+	if (max(abs(i - j), 1000 * abs(a->chainid - b->chainid)) > 1) {
+		vec3 x, y;
+		lincomb(x, 1. - mod_params->prt, a->ca, mod_params->prt, a->cb);
+		lincomb(y, 1. - mod_params->prt, b->ca, mod_params->prt, b->cb);
+		dst2 = distance(x, y);
+		dst2 = dst2 - 2 * sqrt(dst2) * r + r * r;
+
+	} else { /* neighbouring amino acids */
+		vec3 x, y, z;
+		if (i > j) { /* reorder */
+			AA *temp;
+			temp = a;
+			a    = b;
+			b    = temp;
+		}
+
+		/* either baab or naac pseudo-dihedral is suitable */
+		subtract(x, a->ca, a->n);
+		subtract(y, b->ca, a->ca);
+		subtract(z, b->c, b->ca);
+		//set helix eta alpha phase shift
+		if (Distb(i, j) > 0.)
+			dst2 = -phasindihedral(x, y, z, 0.13917, 0.99);
+		else
+			dst2 = -cosdihedral(x, y, z);
+		//dst2 = -phasindihedral(x,y,z, 0.985,0.174); //strand
+	}
+
+	return Distb(i, j) * bb * dst2;
+}
 
 /* --- the energy graph, shared with the device ----------------------- */
 

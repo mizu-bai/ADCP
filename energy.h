@@ -195,7 +195,9 @@ double stress(AA *a, model_params *mod_params);
 #ifndef ADCP_DEVICE
 double proline(AA *a, AA *b);
 #endif
+#ifndef ADCP_DEVICE
 double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#endif
 #ifndef ADCP_DEVICE
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #endif

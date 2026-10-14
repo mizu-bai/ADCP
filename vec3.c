@@ -33,14 +33,7 @@ double *castvec(vec3 b, vec3 a)
    pattern). */
 
 /* linear combination */
-double *lincomb(vec3 apb, double aa, vec3 a, double bb, vec3 b)
-{
-	apb[0] = aa * a[0] + bb * b[0];
-	apb[1] = aa * a[1] + bb * b[1];
-	apb[2] = aa * a[2] + bb * b[2];
-
-	return apb;
-}
+/* lincomb: the body lives in energy_device.h now (A1's pattern). */
 
 /* dot product: the body lives in energy_device.h now (A1's pattern). */
 
@@ -407,19 +400,7 @@ double sindihedral(vec3 a, vec3 b, vec3 c)
 
 /* Sine of dihedral angle with phase shift specified by y and x coordinates.
 This calculates linear combination  of y * cos + x * sin. */
-double phasindihedral(vec3 a, vec3 b, vec3 c, double y, double x)
-{
-	vec3 ab, bc;
-	double pcos, psin;
-
-	crossprod(ab, a, b);
-	crossprod(bc, b, c);
-
-	pcos = dotprod(ab, bc);
-	psin = dotprod(ab, c) * sqrt(square(b));
-
-	return (y * pcos + x * psin) / sqrt(pcos * pcos + psin * psin);
-}
+/* phasindihedral: the body lives in energy_device.h now (A1's pattern). */
 
 /* Tangent of dihedral angle */
 double tandihedral(vec3 a, vec3 b, vec3 c)

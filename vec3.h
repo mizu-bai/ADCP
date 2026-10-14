@@ -64,7 +64,9 @@ double *scale(vec3, scalar, vec3);
 #ifndef ADCP_DEVICE
 double *fling(vec3, vec3, scalar, vec3);
 #endif
+#ifndef ADCP_DEVICE
 double *lincomb(vec3, scalar, vec3, scalar, vec3);
+#endif
 #ifndef ADCP_DEVICE
 double dotprod(vec3, vec3);
 #endif
@@ -138,6 +140,8 @@ double sqcosdihedral(vec3, vec3, vec3);
 double cosdihedral(vec3, vec3, vec3);
 #endif
 double sindihedral(vec3, vec3, vec3);
+#ifndef ADCP_DEVICE
 double phasindihedral(vec3, vec3, vec3, double, double);
+#endif
 double tandihedral(vec3, vec3, vec3);
 double costridihedral(vec3, vec3, vec3);

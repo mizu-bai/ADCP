@@ -98,10 +98,19 @@ static inline unsigned adcp_rng_next(unsigned *s)
 #define adcp_rand(c)	   ((int)(adcp_rng_next(&(c)->rng) >> 1))
 #define ADCP_RAND_MAX	   ((double)(RAND_MAX))
 
+/* Phase A1's RNG for the graph terms: the host fills g_randbuf with the exact
+   rand() sequence the host engine would take, and the device consumes it in
+   order -- so the stream, and therefore the trajectory, is the host's.  See
+   docs/device-resident-loop.md, "The RNG buffer, concretely". */
+extern unsigned *g_randbuf;
+extern unsigned g_randidx;
+#define ADCP_RAND()	   ((int)(g_randbuf[g_randidx++]))
+
 #else
 
 #define adcp_rand(c)	   rand()
 #define ADCP_RAND_MAX	   ((double)(RAND_MAX))
+#define ADCP_RAND()	   rand()
 
 #endif
 
