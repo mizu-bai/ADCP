@@ -91,22 +91,7 @@ void randvector(vec3 z)
 }
 
 /* from local spherical coordinates to lab cartesian coordinates */
-double *sphereframe(vec3 a, triplet x, double r, double theta, double chi)
-{
-	double st, ct, sc, cc;
-	vec3 b;
-
-	sin_cos(st, ct, theta);
-	sin_cos(sc, cc, chi);
-
-	b[0] = r * st * cc;
-	b[1] = r * st * sc;
-	b[2] = r * ct;
-
-	vectortriplet(a, b, x);
-
-	return a;
-}
+/* sphereframe(): the body lives in energy_device.h now (A1's pattern). */
 
 /* setting rotation matrix given the direction and the angle
 using the well-known quaternion-to-matrix transformation */

@@ -43,7 +43,10 @@ void randvector(vec3);
 ** Rotation matrix and Euler angles
 */
 
+#ifndef ADCP_DEVICE
 double *sphereframe(vec3, triplet, double, double, double);
+#endif
+
 void rotmatrix(matrix, vec3, double);
 void eulerset(triplet, double, double, double);
 double euler_bend(triplet, triplet);

@@ -22,6 +22,16 @@
    would silently pick up the wrong indexing.  Unconditional: both the host
    translation units and the device one have to see it. */
 #define ADCP_ERGT(I, J) ergt[(I - start) * chain->NAA + (J)]
+
+/* sin_cos(si, co, x) is rotation.c's internal macro, and rotation.c does not
+   include this header, so carrying it here touches nothing there.  Copied
+   verbatim from its #ifndef WITH_SINCOS branch (the asm fsincos variant is a
+   WITH_SINCOS build, which this port does not make). */
+#ifndef sin_cos
+#define sin_cos(si, co, x) \
+	si = sin(x);       \
+	co = cos(x)
+#endif
 /* max(a, b) is defined as a macro by energy.c; bias() uses it.  The device TU
    has no definition of its own, so the header carries it, guarded so that
    energy.c's copy stays the one its own translation unit uses. */
@@ -4607,5 +4617,25 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 	}
 	//copybetween(chain, chaint);
 	return step;
+}
+
+
+/* sphereframe() builds a rotation frame from a direction (double * return);
+   it uses sin_cos, which the header now carries.  Placed at the end. */
+ADCP_DEV_INLINE double *sphereframe(vec3 a, triplet x, double r, double theta, double chi)
+{
+	double st, ct, sc, cc;
+	vec3 b;
+
+	sin_cos(st, ct, theta);
+	sin_cos(sc, cc, chi);
+
+	b[0] = r * st * cc;
+	b[1] = r * st * sc;
+	b[2] = r * ct;
+
+	vectortriplet(a, b, x);
+
+	return a;
 }
 
