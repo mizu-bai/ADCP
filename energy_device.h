@@ -1928,6 +1928,244 @@ ADCP_DEV_INLINE double exclude(AA *a, AA *b, double d2, model_params *mod_params
 	return erg;
 }
 
+/* exclude_neighbor(), shared with the device.  It is defined twice in vdw.c
+   (the other copy is behind #ifdef LJ_NEIGHBOUR_HARD, which the tree never
+   defines); the live one moves here, and the guard travels with it so the
+   conditional build keeps exactly the definition it had. */
+#ifndef LJ_NEIGHBOUR_HARD
+ADCP_DEV_INLINE double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
+{
+	double erg = 0.0;
+	double rg_a, rg2_a, rg_b, rg2_b;
+	rg_a = rg2_a = rg_b = rg2_b = 0.0;
+	double eps_g_a_sqrt, eps_g2_a_sqrt, eps_g_b_sqrt, eps_g2_b_sqrt;
+	eps_g_a_sqrt = eps_g2_a_sqrt = eps_g_b_sqrt = eps_g2_b_sqrt = 0.0;
+	double depth						    = 0;
+
+	// vdw_potential is fixed for the whole run; the call sites go through
+	// vdw_dispatch() (declared in vdw.h, defined in energy_device.h), which
+	// branches directly -- device code cannot call through a pointer.
+	const int vdw_pot = mod_params->vdw_potential;
+
+	erg += HHvDW(a, b);
+
+	/* collect G__ and G2_ vdW parameters */
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		if (a->etc & G__) {
+			if ((rg_a = sidechain_vdw_radius(a->id, 1, mod_params->sidechain_properties)) > 0.0)
+				eps_g_a_sqrt = sidechain_vdw_depth_sqrt(a->id, 1, mod_params->sidechain_properties);
+		}
+		if (a->etc & G2_) {
+			if ((rg2_a = sidechain_vdw_radius(a->id, 2, mod_params->sidechain_properties)) > 0.0)
+				eps_g2_a_sqrt = sidechain_vdw_depth_sqrt(a->id, 2, mod_params->sidechain_properties);
+		}
+		if (b->etc & G__) {
+			if ((rg_b = sidechain_vdw_radius(b->id, 1, mod_params->sidechain_properties)) > 0.0)
+				eps_g_b_sqrt = sidechain_vdw_depth_sqrt(b->id, 1, mod_params->sidechain_properties);
+		}
+		if (b->etc & G2_) {
+			if ((rg2_b = sidechain_vdw_radius(b->id, 2, mod_params->sidechain_properties)) > 0.0)
+				eps_g2_b_sqrt = sidechain_vdw_depth_sqrt(b->id, 2, mod_params->sidechain_properties);
+		}
+	}
+
+	/* these should not be counted in, since 1-4 interactions */
+	//	if (mod_params->rn > 0.0 && mod_params->rn > 0.0 && skip_14_vdw==0) erg += vdw_fn(a->n, b->n, mod_params->rn + mod_params->rn,mod_params->vdw_depth_n_n, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_n_n, mod_params->vdw_clash_energy_at_hard_cutoff);
+	//	if (mod_params->rc > 0.0 && mod_params->rc > 0.0 && skip_14_vdw==0) erg += vdw_fn(a->c, b->c, mod_params->rc + mod_params->rc,mod_params->vdw_depth_c_c, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_c_c, mod_params->vdw_clash_energy_at_hard_cutoff);
+	//	if (mod_params->rc > 0.0 && mod_params->rcb > 0.0 && skip_14_vdw==0) erg += vdw_fn(a->c, b->cb, mod_params->rc + mod_params->rcb,mod_params->vdw_depth_cb_c, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_c, mod_params->vdw_clash_energy_at_hard_cutoff);
+	//	if (mod_params->rcb > 0.0 && mod_params->rn > 0.0 && skip_14_vdw==0) erg += vdw_fn(a->cb, b->n, mod_params->rcb + mod_params->rn,mod_params->vdw_depth_cb_n, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_n, mod_params->vdw_clash_energy_at_hard_cutoff);
+
+	/* All distances will be counted in, since the LJ vdW potential is long ranged */
+	//
+	/* (a) C__ -- (b) O__ */
+	if (mod_params->rc > 0.0 && mod_params->ro > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->c, b->o, mod_params->rc + mod_params->ro, mod_params->vdw_depth_c_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_c_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+	//
+	/* (a) O__ -- (b) CB_ */
+	if (mod_params->ro > 0.0 && mod_params->rcb > 0.0 && b->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->o, b->cb, mod_params->ro + mod_params->rcb, mod_params->vdw_depth_cb_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) O__ -- (b) C__ */
+	if (mod_params->ro > 0.0 && mod_params->rc > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->o, b->c, mod_params->ro + mod_params->rc, mod_params->vdw_depth_c_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_c_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) O__ -- (b) O__ */
+	if (mod_params->ro > 0.0 && mod_params->ro > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->o, b->o, mod_params->ro + mod_params->ro, mod_params->vdw_depth_o_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_o_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+
+	/* (a) CA_ -- (b) CB_ */
+	if (mod_params->rca > 0.0 && mod_params->rcb > 0.0 && b->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->ca, b->cb, mod_params->rca + mod_params->rcb, mod_params->vdw_depth_ca_cb, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_ca_cb, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) CA_ -- (b) C__ */
+	if (mod_params->rca > 0.0 && mod_params->rc > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->ca, b->c, mod_params->rca + mod_params->rc, mod_params->vdw_depth_ca_c, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_ca_c, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) CA_ -- (b) O__ */
+	if (mod_params->rca > 0.0 && mod_params->ro > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->ca, b->o, mod_params->rca + mod_params->ro, mod_params->vdw_depth_ca_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_ca_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+
+	/* (a) CB_ -- (b) CA_ */
+	if (mod_params->rcb > 0.0 && mod_params->rca > 0.0 && a->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->cb, b->ca, mod_params->rcb + mod_params->rca, mod_params->vdw_depth_ca_cb, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_ca_cb, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) CB_ -- (b) CB_ */
+	if (mod_params->rcb > 0.0 && mod_params->rcb > 0.0 && a->id != 'G' && b->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->cb, b->cb, mod_params->rcb + mod_params->rcb, mod_params->vdw_depth_cb_cb, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_cb, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) CB_ -- (b) C__ */
+	if (mod_params->rcb > 0.0 && mod_params->rc > 0.0 && a->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->cb, b->c, mod_params->rcb + mod_params->rc, mod_params->vdw_depth_cb_c, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_c, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) CB_ -- (b) O__ */
+	if (mod_params->rcb > 0.0 && mod_params->ro > 0.0 && a->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->cb, b->o, mod_params->rcb + mod_params->ro, mod_params->vdw_depth_cb_o, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_o, mod_params->vdw_clash_energy_at_hard_cutoff);
+
+	/* (a) N__ -- (b) CA_ */
+	if (mod_params->rn > 0.0 && mod_params->rca > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->n, b->ca, mod_params->rn + mod_params->rca, mod_params->vdw_depth_ca_n, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_ca_n, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) N__ -- (b) CB_ */
+	if (mod_params->rn > 0.0 && mod_params->rcb > 0.0 && b->id != 'G')
+		erg += vdw_dispatch(vdw_pot, a->n, b->cb, mod_params->rn + mod_params->rcb, mod_params->vdw_depth_cb_n, mod_params->rel_vdw_cutoff, mod_params->vdw_Eshift_cb_n, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) N__ -- (b) C__ */
+	if (mod_params->rn > 0.0 && mod_params->rc > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->n, b->c, mod_params->rn + mod_params->rc, 0, mod_params->rel_vdw_cutoff, 0, mod_params->vdw_clash_energy_at_hard_cutoff);
+	/* (a) N__ -- (b) O__ */
+	if (mod_params->rn > 0.0 && mod_params->ro > 0.0)
+		erg += vdw_dispatch(vdw_pot, a->n, b->o, mod_params->rn + mod_params->ro, 0, mod_params->rel_vdw_cutoff, 0, mod_params->vdw_clash_energy_at_hard_cutoff);
+
+	/* vdW contribution of gamma atoms */
+
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		if (rg_b > 0.0) {
+			/* (a) C__ -- (b) G__ */
+			if (mod_params->rc > 0.0) {
+				depth = eps_g_b_sqrt * mod_params->vdw_depth_c_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->c, b->g, mod_params->rc + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) O__ -- (b) G__ */
+			if (mod_params->ro > 0.0) {
+				depth = eps_g_b_sqrt * mod_params->vdw_depth_o_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->o, b->g, mod_params->ro + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) CA_ -- (b) G__ */
+			if (mod_params->rca > 0.0) {
+				depth = eps_g_b_sqrt * mod_params->vdw_depth_ca_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->ca, b->g, mod_params->rca + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) CB_ -- (b) G__ */
+			if (rg_b != 0.0 && mod_params->rcb > 0.0 && a->id != 'G') {
+				depth = eps_g_b_sqrt * mod_params->vdw_depth_cb_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->cb, b->g, mod_params->rcb + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) N__ -- (b) G__ */
+			if (rg_b != 0.0 && mod_params->rn > 0.0) {
+				depth = eps_g_b_sqrt * mod_params->vdw_depth_n_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->n, b->g, mod_params->rn + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+		}
+
+		if (rg2_b > 0.0) {
+			/* (a) C__ -- (b) G__ */
+			if (rg2_b != 0.0 && mod_params->rc > 0.0) {
+				depth = eps_g2_b_sqrt * mod_params->vdw_depth_c_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->c, b->g2, mod_params->rc + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) O__ -- (b) G__ */
+			if (rg2_b != 0.0 && mod_params->ro > 0.0) {
+				depth = eps_g2_b_sqrt * mod_params->vdw_depth_o_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->o, b->g2, mod_params->ro + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) CA_ -- (b) G__ */
+			if (mod_params->rca > 0.0) {
+				depth = eps_g2_b_sqrt * mod_params->vdw_depth_ca_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->ca, b->g2, mod_params->rca + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) CB_ -- (b) G__ */
+			if (rg2_b != 0.0 && mod_params->rcb > 0.0 && a->id != 'G') {
+				depth = eps_g2_b_sqrt * mod_params->vdw_depth_cb_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->cb, b->g2, mod_params->rcb + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) N__ -- (b) G__ */
+			if (rg2_b != 0.0 && mod_params->rn > 0.0) {
+				depth = eps_g2_b_sqrt * mod_params->vdw_depth_n_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->n, b->g2, mod_params->rn + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+		}
+
+		if (rg_a != 0.0) {
+			/* (a) G__ -- (b) CA_ */
+			if (mod_params->rca > 0.0) {
+				depth = eps_g_a_sqrt * mod_params->vdw_depth_ca_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->ca, rg_a + mod_params->rca, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) C__ */
+			if (mod_params->rc > 0.0) {
+				depth = eps_g_a_sqrt * mod_params->vdw_depth_c_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->c, rg_a + mod_params->rc, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) O__ */
+			if (mod_params->ro > 0.0) {
+				depth = eps_g_a_sqrt * mod_params->vdw_depth_o_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->o, rg_a + mod_params->ro, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) CB_ */
+			if (mod_params->rcb > 0.0 && b->id != 'G') {
+				depth = eps_g_a_sqrt * mod_params->vdw_depth_cb_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->cb, rg_a + mod_params->rcb, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) N__ */
+			if (mod_params->rn > 0.0) {
+				depth = eps_g_a_sqrt * mod_params->vdw_depth_n_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->n, rg_a + mod_params->rn, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) G__ */
+			if (rg_b != 0.0) {
+				depth = eps_g_a_sqrt * eps_g_b_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->g, rg_a + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			if (rg2_b != 0.0) {
+				depth = eps_g_a_sqrt * eps_g2_b_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g, b->g2, rg_a + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+		}
+
+		if (rg2_a != 0.0) {
+			/* (a) G__ -- (b) CA_ */
+			if (mod_params->rca > 0.0) {
+				depth = eps_g2_a_sqrt * mod_params->vdw_depth_ca_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->ca, rg2_a + mod_params->rca, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) C__ */
+			if (mod_params->rc > 0.0) {
+				depth = eps_g2_a_sqrt * mod_params->vdw_depth_c_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->c, rg2_a + mod_params->rc, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) O__ */
+			if (mod_params->ro > 0.0) {
+				depth = eps_g2_a_sqrt * mod_params->vdw_depth_o_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->o, rg2_a + mod_params->ro, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) CB_ */
+			if (mod_params->rcb > 0.0 && b->id != 'G') {
+				depth = eps_g2_a_sqrt * mod_params->vdw_depth_cb_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->cb, rg2_a + mod_params->rcb, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) N__ */
+			if (mod_params->rn > 0.0) {
+				depth = eps_g2_a_sqrt * mod_params->vdw_depth_n_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->n, rg2_a + mod_params->rn, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			/* (a) G__ -- (b) G__ */
+			if (rg_b != 0.0) {
+				depth = eps_g2_a_sqrt * eps_g_b_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->g, rg2_a + rg_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+			if (rg2_b != 0.0) {
+				depth = eps_g2_a_sqrt * eps_g2_b_sqrt;
+				erg += vdw_dispatch(vdw_pot, a->g2, b->g2, rg2_a + rg2_b, depth, mod_params->rel_vdw_cutoff, mod_params->vdw_shift * depth, mod_params->vdw_clash_energy_at_hard_cutoff);
+			}
+		}
+	}
+
+	return erg;
+}
+
+#endif
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
