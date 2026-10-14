@@ -209,7 +209,9 @@ static inline void copybetween(Chain *to, Chain *from)
 #ifndef ADCP_DEVICE
 int hdonor(AA *, AA *, model_params *mod_params);
 #endif
+#ifndef ADCP_DEVICE
 double hstrength(vec3, vec3, vec3, vec3, model_params *mod_params);
+#endif
 int contact(AA *, AA *, model_params *mod_params);
 int aligned(AA *, AA *);
 

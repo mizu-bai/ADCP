@@ -434,6 +434,33 @@ ADCP_DEV_INLINE int hdonor(AA *a, AA *b, model_params *mod_params)
 	return 0;
 }
 
+/* H-bond strength helper: hbond() asks it per pair, beside hdonor().
+   Declaration guarded in peptide.h. */
+ADCP_DEV_INLINE double hstrength(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params)
+{
+	double ans = 1.0;
+	vec3 oh;
+	subtract(oh, H, O);
+	vec3 hn;
+	subtract(hn, N, H);
+	vec3 co;
+	subtract(co, O, C);
+	double cos_oh_hn = cosine(oh, hn);
+	if (cos_oh_hn < 0)
+		return 0;
+	double cos_co_oh = cosine(co, oh);
+	if (cos_co_oh < 0)
+		return 0;
+	if (square(oh) > mod_params->hboh2)
+		ans *= (mod_params->hboh2 / square(oh)) * (mod_params->hboh2 / square(oh));
+	if (cos_oh_hn < mod_params->hbohn)
+		ans *= (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn);
+	if (cos_co_oh < mod_params->hbcoh)
+		ans *= (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh);
+
+	return ans;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

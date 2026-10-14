@@ -1139,30 +1139,7 @@ double hstrength_linear(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params
        ( cos (OH,HN) / cos_cut(OH,HN) )^4,    if cos(OH,HN) < cos_cut(OH,HN)
        ( cos (CO,OH) / cos_cut(CO,OH) )^4,    if cos(CO,OH) < cos_cut(CO,OH)
 */
-double hstrength(vec3 N, vec3 H, vec3 O, vec3 C, model_params *mod_params)
-{
-	double ans = 1.0;
-	vec3 oh;
-	subtract(oh, H, O);
-	vec3 hn;
-	subtract(hn, N, H);
-	vec3 co;
-	subtract(co, O, C);
-	double cos_oh_hn = cosine(oh, hn);
-	if (cos_oh_hn < 0)
-		return 0;
-	double cos_co_oh = cosine(co, oh);
-	if (cos_co_oh < 0)
-		return 0;
-	if (square(oh) > mod_params->hboh2)
-		ans *= (mod_params->hboh2 / square(oh)) * (mod_params->hboh2 / square(oh));
-	if (cos_oh_hn < mod_params->hbohn)
-		ans *= (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn) * (cos_oh_hn / mod_params->hbohn);
-	if (cos_co_oh < mod_params->hbcoh)
-		ans *= (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh) * (cos_co_oh / mod_params->hbcoh);
-
-	return ans;
-}
+/* H-bond strength helper: the body lives in energy_device.h now (A1's pattern). */
 
 /* Check if amino acids a and b are in contact,
    that is the CA or CB atoms of d(a,b) < touch2.
