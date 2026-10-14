@@ -37,20 +37,7 @@
    is in energy_device.h now, so the host and the device pass share one
    definition, and energy.h declares it for this translation unit. */
 
-static int indMoved(int ind, int start, int end)
-{
-	if (start >= end) {
-		if (ind > end && ind < start)
-			return 0;
-		else
-			return 1;
-	} else {
-		if (ind >= start && ind <= end)
-			return 1;
-		else
-			return 0;
-	}
-}
+/* indMoved: the body lives in energy_device.h now (A1's pattern). */
 
 /* Check if the proposed move (saved in chaint) is allowed
    by applying the Metropolis criteria on the energy change.

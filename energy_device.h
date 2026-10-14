@@ -2567,7 +2567,8 @@ ADCP_DEV_INLINE int reModNum(int a, int mod)
 	return ((a - 1) % mod) + 1;
 }
 
-static int indMoved(int ind, int start, int end)
+/* Leaf of reModNum(), moved after it. */
+ADCP_DEV_INLINE int indMoved(int ind, int start, int end)
 {
 	if (start >= end) {
 		if (ind > end && ind < start)
@@ -2581,6 +2582,10 @@ static int indMoved(int ind, int start, int end)
 			return 0;
 	}
 }
+
+
+/* indMoved() was swept into the header with reModNum()'s move by an
+   over-reaching extraction; it is moved properly below. */
 
 /* forward: ADenergyNoClash calls these and they are defined further down */
 ADCP_DEV_INLINE int checkClash(double, double, double, double *, int);

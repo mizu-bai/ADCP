@@ -23,4 +23,10 @@ void adcp_stats_print(void);
 static int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params);
 #endif
 
+/* Device-shared: its body is in energy_device.h, where it is static inline
+   under ADCP_DEVICE, so that unit must not see the declaration. */
+#ifndef ADCP_DEVICE
+int indMoved(int ind, int start, int end);
+#endif
+
 #endif
