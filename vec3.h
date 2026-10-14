@@ -96,7 +96,9 @@ Comp xy_add(Comp, Comp);
 Comp xy_angle(vec3, vec3);
 Comp xy_dihedral(vec3, vec3, vec3);
 
+#ifndef ADCP_DEVICE
 double angle(vec3, vec3);
+#endif
 double dihedral(vec3, vec3, vec3);
 double dihedral_1(vec3, vec3, vec3);
 double dihedral_4(vec3, vec3, vec3, vec3);

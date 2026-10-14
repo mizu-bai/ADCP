@@ -267,15 +267,8 @@ Comp xy_dihedral(vec3 a, vec3 b, vec3 c)
 
 /* The angle between two vectors is given by
 	angle = atan { |[ab]| / (ab) }
-Computing atan2 is significantly faster than acos. */
-double angle(vec3 a, vec3 b)
-{
-	vec3 ab;
-
-	crossprod(ab, a, b);
-
-	return atan2(sqrt(square(ab)), dotprod(a, b));
-}
+Computing atan2 is significantly faster than acos.  The body lives in
+energy_device.h now (A1's pattern). */
 
 /* dihedral calculates the angle given by three vectors
 	dihedral = atan { [abc]|b| / ([ab][bc]) }

@@ -136,6 +136,19 @@ ADCP_DEV_INLINE double *crossprod(vec3 ab, vec3 a, vec3 b)
 	return ab;
 }
 
+/* The angle between two vectors -- stress() is written in terms of it.  It is
+   the first of the derived geometry that could move, because crossprod(),
+   square() and dotprod() are already here.  Prototype stays in vec3.h, guarded
+   under ADCP_DEVICE. */
+ADCP_DEV_INLINE double angle(vec3 a, vec3 b)
+{
+	vec3 ab;
+
+	crossprod(ab, a, b);
+
+	return atan2(sqrt(square(ab)), dotprod(a, b));
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
