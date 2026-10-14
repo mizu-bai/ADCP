@@ -212,6 +212,18 @@ ADCP_DEV_INLINE double *add(vec3 apb, vec3 a, vec3 b)
 	return apb;
 }
 
+/* vec3 scaling: global_energy() finishes its centre-of-mass sum with it, 1/3 per
+   residue and then 1/(NAA-1).  Prototype stays in vec3.h, guarded under
+   ADCP_DEVICE. */
+ADCP_DEV_INLINE double *scale(vec3 qa, scalar q, vec3 a)
+{
+	qa[0] = q * a[0];
+	qa[1] = q * a[1];
+	qa[2] = q * a[2];
+
+	return qa;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

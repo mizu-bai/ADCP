@@ -26,15 +26,7 @@ double *castvec(vec3 b, vec3 a)
 /* vec3 subtraction: the body lives in energy_device.h now, so the host and the
    device pass share one definition (A1's pattern). */
 
-/* scale a vec3 */
-double *scale(vec3 qa, scalar q, vec3 a)
-{
-	qa[0] = q * a[0];
-	qa[1] = q * a[1];
-	qa[2] = q * a[2];
-
-	return qa;
-}
+/* scale a vec3: the body lives in energy_device.h now (A1's pattern). */
 
 /* update a vec3 */
 double *fling(vec3 apb, vec3 a, double bb, vec3 b)
