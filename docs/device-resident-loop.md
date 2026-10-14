@@ -129,6 +129,14 @@ The mechanism, as it should be built:
     exit -- no behaviour change, so it lands as an ordinary Track A step, and its
     number is what decides the batch size.
 
+    MEASURED (2026-10-15, temporary instrumented build, 500,000 steps of the
+    check case with both draw macros counting, cluster-scripts/a1_rngcount.slurm):
+    10,639,487 draws, so about 21.3 draws per step on average.  At four bytes a
+    draw that is 85 KB per 1,000-step batch, 850 KB per 10,000, and even a
+    hundred-fold margin over the mean stays under ten megabytes.  The buffer is
+    not a constraint on this design; the tail only matters for picking the refill
+    threshold.
+
 What this is not: phase B's per-chain xorshift, seeded from the same seed, which
 changes the stream and therefore every trajectory.  That is the version to reach
 for if the buffer's cost ever binds, and the version that needs the thirty-pool
