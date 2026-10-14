@@ -43,7 +43,7 @@ fi
 
 rm -f *.aot_$LABEL.o
 for f in $SERIAL; do
-	g++ $COMMON -nostdinc++ -DUSE_SYCL -I. -c "$f" -o "${f%.c}.aot_$LABEL.o" 2>/dev/null \
+	g++ $COMMON -nostdinc++ -DUSE_SYCL -DADCP_BUILD_FP='"'"'"$FP"'"'"' -I. -c "$f" -o "${f%.c}.aot_$LABEL.o" 2>/dev/null \
 		|| { echo "FAIL $f"; exit 1; }
 done
 echo "  引擎对象 ok"

@@ -69,6 +69,13 @@ ARCH     = -mavx2
 # so the apparent gain was sampling.  Kept as a knob, not as a new default.
 RANKW    ?= 0.25
 CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local -DENGINE_RANK_WEIGHT=$(RANKW)
+
+# Fingerprint of everything that goes into the binary, printed by the engine at
+# startup, so a run can say what it ran.  It is a diagnostic, not a dependency:
+# the binary keeps reporting the sources it was actually built from even if the
+# tree moves on.  Same idea as the md5 lines the SYCL build scripts print, moved
+# from build time to run time.
+BUILD_FP = $(shell md5sum $(SERIAL_SRC) *.h 2>/dev/null | LC_ALL=C sort -k2 | md5sum | cut -d' ' -f1)
 CXXFLAGS ?= -std=c++17 $(OPT) $(ARCH) -Wno-c++11-narrowing -ffp-model=precise -ffp-contract=off -nostdinc++
 SYCLFLAGS = -std=c++17 $(OPT) -w -ffp-model=precise -ffp-contract=off -fsycl
 
@@ -78,6 +85,9 @@ SERIAL_SRC = nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c \
              probe.c rotation.c vec3.c params.c error.c checkpoint_io.c \
              vdw.c canonicalAA.c
 MPI_SRC    = $(SERIAL_SRC) random16.c
+
+# (SERIAL_SRC has to exist before BUILD_FP is expanded, hence the order.)
+CFLAGS  += -DADCP_BUILD_FP='"$(BUILD_FP)"'
 
 all : adcp_Linux-x86_64
 

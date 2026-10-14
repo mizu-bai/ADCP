@@ -985,6 +985,15 @@ int main(int argc, char *argv[])
 	//set a timer
 	time_t startTime = time(NULL);
 
+#ifdef ADCP_BUILD_FP
+	/* Say what this binary was built from.  Twice in this project's history a
+	   measurement was taken against a binary that did not come from the tree
+	   in front of it -- a sync that dropped sycl_score.cpp, and a stale
+	   adcp_native -- and neither announced itself.  stderr only: the golden
+	   hash hashes the pdb, not this. */
+	fprintf(stderr, "ADCP build %s\n", ADCP_BUILD_FP);
+#endif
+
 	//char *seq;
 	simulation_params sim_params;
 
