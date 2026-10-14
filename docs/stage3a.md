@@ -2,13 +2,26 @@
 
 Stage 3a asked for the whole of `ADenergyNoClash` in a single kernel launch.  A
 cooperative search that does one residue per launch was built, proved
-bit-identical to the flat two-kernel path, and measured: **1042-1044 steps/s
-against the flat path's 1432-1441 on 3NJG over 20,000 steps — 0.72x.**  The
-chain kernel (one launch per `ADenergyNoClash`) was **not** built, because the
-measurements below put its ceiling at a tie, not at the 4x the plan expected.
+bit-identical to the flat two-kernel path, and measured on two cards:
 
-Everything here is measured on `node-ada89x1-02` (RTX 4090, sm_89, ACPP AOT)
-unless it says otherwise.
+| | flat | cooperative |
+|---|---:|---:|
+| RTX 4090 (sm_89) | **1441 steps/s** | 1042 steps/s — 0.72x |
+| Titan V (sm_70) | 711 steps/s | **969 steps/s — 1.36x** |
+
+**The answer depends on the card, and on which of its two pipes the work has to
+use.**  The 4090 runs fp64 at 1/64 rate and the cooperative search is fp64
+bound; the Titan V runs it at 1/2 rate and the same kernel is 1.9x faster than
+it is on the 4090 (7.3 s against 14.2 s for the same 111,761,172 pairs).  Both
+cards produce the *same* output file, byte for byte.
+
+The chain kernel (one launch per `ADenergyNoClash`) was **not** built.  On the
+4090 it projects to a tie and is not worth the code; on the Titan V it projects
+to 3.7-5x and is the obvious next step.  Sections 1-6 are the 4090; section 7
+is the Titan V and the revised recommendation.
+
+Everything in sections 1-6 is measured on `node-ada89x1-02` (RTX 4090, sm_89,
+ACPP AOT) unless it says otherwise.
 
 ## 1. What is in the tree
 
@@ -189,7 +202,8 @@ What would change the answer is making one stage's work cheaper on one SM, and
 the fp64 measurement says where: the clash scan, at 0.041 us per pair per
 residue, is 2.4 fp64 ops/cycle on a part that has no fp64 to spare.  Anything
 that keeps a chain on one SM has to get the clash test off the fp64 pipe, or
-accept the roof.
+accept the roof — **or run on a card that has an fp64 pipe.  That is section 7,
+and it reverses the conclusion.**
 
 ## 5. Things that were wrong, and cost time
 
@@ -277,3 +291,77 @@ exists so the check comes first; the two guard sets must stay in step.
   The v2 pruning skips 34.4% of its atom visits on the host; the cooperative
   search scores every rotamer in full, as the flat kernel did.
 * `simulate` and `nestedsampling` stay on the host, as planned.
+
+## 7. The Titan V reverses it
+
+`node-volta70x3-01`, 3 x Titan V (sm_70, GV100), built with
+`scripts/acpp_build.sh cuda:sm_70 s3a_v70`.  One binary, one seed, 20,000
+steps, same case as everything above:
+
+```
+flat  28.1 s   711 steps/s   SYCL report: 451987 calls, kernel 12.7 s, data movement 14.4 s
+coop  20.6 s   969 steps/s   SYCL report: 184507 launches, kernel 7.3 s, data movement 12.4 s
+PDB: IDENTICAL, sha256 f8686894420803bd8c1494909c2269cb9301667765444189a81c33843c82afbf
+```
+
+That hash is the same one the 4090 produces.  The cooperative search is
+bit-identical to the flat path **across two architectures**, and the residue
+level test agrees: 3300 cases, 0 mismatched, on sm_70.
+
+**The kernel halves**, which is the fp64 diagnosis tested directly:
+
+| same 111,761,172 pairs, one launch per residue | kernel time |
+|---|---:|
+| RTX 4090, 2 fp64 ops/cycle/SM | 14.2 s |
+| Titan V, 32 fp64 ops/cycle/SM | **7.3 s** |
+
+And the per-pair slope from the timing mode drops with it: 0.117 us per pair per
+residue on the 4090 against 0.016 on the Titan V, 7.4x cheaper, for a card whose
+fp64 ratio is 16x better.  Nothing else about the kernel changed.
+
+So on the Titan V the cooperative path is **1.36x faster than the flat path**,
+and the flat path is slower there for a second, independent reason: submissions
+cost 2.5x what they cost on the 4090.  The flat call is 60 us of SYCL time
+(28 kernel + 32 data movement) against 17 us on the 4090, and the cooperative
+launch is 107 us against 103.
+
+### What stage 3 projects to on the Titan V (computed, not measured)
+
+```
+device work          7.3 s - 184,507 x ~11 us of launch floor   5.3 s
+launch floor         ~15,400 x 11 us                            0.17 s
+transfers            ~15,400 x 70 us (7 memcpys -> 2)           1.1 s
+host-side backbone work, now on one SM                          0.5-1 s
+```
+= **6.6-7.5 s against the flat path's 28.1 s, or 3.7x to 4.3x.**  The transfers
+are the swing term and they are the one number stage 3 removes outright: on
+this card the flat path spends 14.4 s of its 28.1 s moving data, because
+AdaptiveCpp's per-submission cost on Volta is what it is.  Unlike the 4090
+estimate, the uncertainty here is in the size of the win, not in its sign.
+
+### Group size is card-specific, and exceeding it is silent
+
+`cuobjdump -res-usage` on the cooperative kernel:
+
+| target | registers | largest correct group | measured |
+|---|---:|---:|---|
+| `cuda:sm_89` (4090) | 58 | 1024 | 64, 128, 256, 512, 891, 1024 all identical to flat |
+| `cuda:sm_70` (Titan V) | 96 | **640** | 128, 256, 512, 640 identical; 672 and 704 produce a different PDB |
+
+96 x 672 = 64,512 looks like it fits the 65,536-register file and does not;
+640 x 96 = 61,440 does.  The failure is silent, leaves zeroed outputs, and
+produces the *same* garbage trajectory hash (`76873c56...`) that the 4090
+produced when 80 registers overflowed at 891 — a launch that never happens
+looks the same on both cards.  `ADCP_COOP_WG` is a hazard above these numbers;
+`s3a_sweep.sh` checks every run against the flat output, which is why the two
+bad sizes were caught rather than measured as "slower".
+
+### Recommendation
+
+* **Titan V / any card with real fp64**: the cooperative shape is the right
+  one, it already wins by 1.36x, and the chain kernel is worth building — that
+  is where the plan's 4x is.
+* **RTX 4090 / any 1/64-fp64 consumer card**: keep the flat path.  The same
+  kernel is fp64 bound there and loses.  If a chain has to be resident on such
+  a card, the clash test has to come off the fp64 pipe first (section 3), and
+  the many-chain case does not need the chain resident in one group anyway.

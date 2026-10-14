@@ -204,7 +204,14 @@ ensemble.
 
 ## 6. What is next
 
-**Stage 3a is done and closed.  Read `docs/stage3a.md`.**  One work group can
+**Stage 3a is done.  Read `docs/stage3a.md`, including section 7: the answer
+depends on the card.**  On the 4090 the cooperative path is 0.72x and the chain
+kernel is not worth building; on the Titan V it is **1.36x** (969 against 711
+steps/s, bit-identical output) and the chain kernel projects to 3.7-4.3x,
+because GV100 runs fp64 at 1/2 rate where AD102 runs it at 1/64 and the whole
+cooperative search is fp64 bound.  Build stage 3 for sm_70, not for sm_89.
+
+One work group can
 hold `coordsSet` across residues, and the cooperative single-residue search is
 built, bit-identical, and 0.72x (1042 steps/s against 1432).  The chain kernel
 was not built: its device work is unchanged by collapsing the launches, and the

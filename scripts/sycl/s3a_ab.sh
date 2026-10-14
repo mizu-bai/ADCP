@@ -26,7 +26,7 @@ SEQ=$(cat seq.txt)
 P='Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0'
 echo "binary md5 $(md5sum $BIN | cut -c1-10)  steps $STEPS"
 for mode in flat coop; do
-  if [ "$mode" = flat ]; then export ADCP_COOP=0; else unset ADCP_COOP; fi
+  if [ "$mode" = flat ]; then export ADCP_COOP=0; else export ADCP_COOP=1; fi
   t0=$(date +%s.%N)
   ADCP_SYCL_DEVICE=gpu timeout 1800 "$BIN" -t "$T.trg" "$SEQ" -r 1x$STEPS -p "$P" -s 700001 -o $mode.pdb > $mode.log 2>&1
   rc=$?

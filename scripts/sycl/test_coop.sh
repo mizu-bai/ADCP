@@ -9,6 +9,7 @@
 set -u
 LABEL=${1:-coop}
 TRIALS=${2:-20}
+TGT=${ADCP_TGT:-cuda:sm_89}
 SRC=${ADCP_SRC:-$HOME/MetaNovas/ADCP-vibe}
 OUT=${ADCP_OUT:-$HOME/MetaNovas/bench_aot/$LABEL}
 CUDA_HOME=${CUDA_HOME:-/opt/hpc4you/apps/cuda-11.8.0}
@@ -27,10 +28,10 @@ for f in sycl_score.cpp sycl_score.h energy_device.h peptide.h canonicalAA.h \
 	 scripts/sycl/test_coop.cpp; do
 	printf "  %-28s %s\n" "$f" "$(md5sum "$f" | cut -c1-10)"
 done
-echo "  目标 cuda:sm_89   标签 $LABEL   trials $TRIALS"
+echo "  目标 $TGT   标签 $LABEL   trials $TRIALS"
 
 echo "=== build ==="
-"$ACPP" $COMMON -DUSE_SYCL --acpp-targets=cuda:sm_89 --gcc-toolchain=/usr \
+"$ACPP" $COMMON -DUSE_SYCL --acpp-targets="$TGT" --gcc-toolchain=/usr \
 	--cuda-path="$CUDA_HOME" -L"$CUDA_HOME/lib64" -I"$CUDA_HOME/include" -I. \
 	sycl_score.cpp scripts/sycl/test_coop.cpp -o "$OUT/adcp_cooptest" -lm 2>&1 | tail -25
 [ -x "$OUT/adcp_cooptest" ] || { echo "FAIL: build"; exit 1; }

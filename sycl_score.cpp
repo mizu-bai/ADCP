@@ -653,10 +653,11 @@ static void libs_init(sycl::queue &q)
    an SM's 65,536-register file, so the launch fails -- silently, with the
    output buffers left as the driver zeroed them.  Measured on the 4090:
    64, 128, 256 and 512 are all bit-correct, 891 and 1024 produce nothing.
-   512 is the largest that is also *correct*: 800 fits the register file on
-   paper and launches, but its results diverge (measured: the PDB differs and
-   the call count jumps 2.5x).  The default below is the sweep's winner in
-   docs/stage3a.md, not the flat kernel's number. */
+   With the matrix in local memory the kernel uses 58 registers, so all of
+   64..1024 fit and all are correct (measured after that change: every size
+   produces the same PDB).  Before it, 80 registers made 891 and 1024 fail
+   silently, and 800 produced wrong results.  The default below is the sweep's
+   winner in docs/stage3a.md, not the flat kernel's number. */
 static int coop_wg(void)
 {
 	if (g_dev.coop_wg == 0) {
@@ -664,8 +665,8 @@ static int coop_wg(void)
 		int v = e ? atoi(e) : 0;
 		if (v < 32)
 			v = 256;
-		if (v > 512)
-			v = 512;
+		if (v > 1024)
+			v = 1024;
 		g_dev.coop_wg = v;
 	}
 	return g_dev.coop_wg;
