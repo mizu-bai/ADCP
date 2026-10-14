@@ -541,3 +541,67 @@ clash was the last exact candidate, and it lost.  The interpolation's remaining
 win is to store the maps as float -- half the bytes, no conversions, and 8-wide
 arithmetic -- which is level 1 of docs/fp-precision-survey.md and needs the
 ensemble calibration before it can be used.
+
+
+## The pre-3a plan, kept because it is the design this document measures
+
+Recovered from `docs/HANDOVER.md` as it stood at `dd88971`, where it had been
+kept for context after stage 3a was written.  Its premise -- that the chain
+kernel was not worth building -- was overtaken by the measurements in this
+document: the kernel was built, is byte-identical, is the device default, and
+lifted the 32-process aggregate from 5,028 to 37,672 steps/s.
+
+
+**Stage 3a: score every residue of the chain in one launch.**  Today the host
+calls `scoreSideChainNoClash` once per residue and each launches a kernel, so one
+`ADenergyNoClash` is six round trips and an MC step is about twenty.  Collapsing
+six launches into one is worth roughly 4x on the scoring path given the 15 us
+fixed cost against 2 us of work.
+
+The design:
+
+```c
+nd_range<1>(WI, WI)                       // one work group, 891 items
+[=](nd_item<1> it) {
+    for (i = 1; i < NAA; i++) {           // residues, sequential by necessity
+        // 1. build the frame matrix for residue i (all items, redundantly)
+        // 2. cooperative rotamer search: this group's items take the
+        //    (rotamer, atom) pairs, grid-stride, then reduce to the best
+        // 3. barrier
+        // 4. item 0 accumulates the chosen rotamer into coordsSet
+        // 5. barrier
+    }
+}
+```
+
+Why this shape and not the existing flat kernel: residue *j* is optimised against
+the rotamers already chosen for 1..j-1, so the residues cannot be independent
+launches; and `coordsSet` is shared accumulating state, which needs a barrier,
+which needs the whole search inside one group.  That pins the group at 891, which
+was measured to be 17% slower than 32 for the flat case — **the chain shape costs
+that, and it is inherent rather than avoidable.**
+
+**Start with one residue.**  A cooperative search for a single residue, checked
+bit-for-bit against the existing flat kernel, before the residue loop is added.
+If that does not match, nothing above it will.
+
+**Stage 3b and 3c**: `transopt`, `allowed`, `transmutate` (moderate closure), then
+`transmove` (large — crankshaft, dihedrals, rotation matrices).  **`simulate` and
+`nestedsampling` stay on the host**: they do file I/O, MPI and checkpointing,
+which cannot move, and the split is the natural one anyway — device for the inner
+loop, host for the orchestration and the file contract.
+
+**The one Track B candidate left** is worth more than any of the above in
+principle.  `transopt` is a rigid-body translation search: each trial shifts the
+whole chain and re-scores every residue.  Under a rigid translation the clash
+test (21.4% of runtime) and the side-chain geometry cannot change; only the grid
+interpolation (18.6%) does.  **Up to 80% of a trial is recomputation of
+translation-invariant quantities.**  It is Track B because recomputing from
+translated coordinates rounds differently, so it needs the ensemble method.
+
+One related finding, which is a real inconsistency rather than an optimisation:
+`chain->Erg(0,0)` and the freshly summed `currExtE` **do not agree to the last
+bit**, so `transopt`'s zero-move first iteration can "accept" on rounding,
+resetting `noImprovStep` and drawing a new movement direction.  If those two were
+made to agree, that iteration would become the free lunch it appears to be
+(roughly 13%) and `make check` would be the test of whether they do.
