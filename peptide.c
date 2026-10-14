@@ -367,45 +367,7 @@ static double *branch(vec3 zz, vec3 can, vec3 cac, int levo)
 /* Calculate and set the gamma atom coordinates to the amino acid, given *chi*, that is
    the N-CA-C-G dihedral angle, and the side chain properties library.
    CAUTION!  The AA.etc mask whether the CB atom exists will not be overwritten here. */
-void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params)
-{
-	double c1, r, theta;
-	triplet x;
-	vec3 b;
-	char routine_name[]			      = "gammalate";
-	char error_string[DEFAULT_LONG_STRING_LENGTH] = "";
-
-	if (chi == DBL_MAX)
-		return;
-
-	/* set the CB-G distance and CA-CB-G angle from the dictionary */
-	if (beta_gamma_dist(a->id, which_gamma, &r, &theta, mod_params->sidechain_properties) != 0) {
-		sprintf(error_string, "%s: could not calculate r and theta.", routine_name);
-		stop(error_string);
-	}
-
-	/* local frame */
-	subtract(x[2], a->cb, a->ca);
-	//fprintf(stderr,"cb - ca = [%g %g %g] - [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2],a->ca[0],a->ca[1],a->ca[2]);
-	normalize(x[2]);
-	subtract(x[0], a->n, a->ca);
-	c1 = dotprod(x[0], x[2]);
-	fling(x[0], x[0], -c1, x[2]);
-	normalize(x[0]);
-	crossprod(x[1], x[2], x[0]);
-
-	/* spherical coordinates */
-	/* in the Euler coordintes PI-(ca-cb-g)angle is the theta angle */
-	sphereframe(b, x, r, M_PI - theta, chi);
-	if (which_gamma == 1) {
-		add(a->g, a->cb, b);
-	} else if (which_gamma == 2) {
-		add(a->g2, a->cb, b);
-	} else {
-		sprintf(error_string, "%s: invalid value for which gamma (%d).", routine_name, which_gamma);
-		stop(error_string);
-	}
-}
+/* gammalate(): the body lives in energy_device.h now (A1's pattern). */
 
 /* set backbone atoms and side chain (Cb) */
 void acidate(AA *a, triplet xnt, triplet xct, simulation_params *sim_params)

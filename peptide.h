@@ -144,7 +144,10 @@ void carbonate_f(AA *, AA *, triplet);
 void carbonate_b(AA *, AA *, triplet);
 #endif
 void acidate(AA *, triplet, triplet, simulation_params *sim_params);
+#ifndef ADCP_DEVICE
 void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params);
+#endif
+
 void fixpeptide(AA *, int, model_params *mod_params);
 void adjust_to_closest_state(double *chi, char aa_type);
 void initialise_sidechain_dihedral_angles(AA *a, model_params *mod_params);

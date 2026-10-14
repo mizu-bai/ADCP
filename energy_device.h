@@ -13,7 +13,8 @@
 #define ADCP_ENERGY_DEVICE_H
 
 /* self-contained: map_state comes from energy.h */
-#include <ctype.h> /* isalpha/isupper, in charge()'s diagnostic */
+#include <ctype.h>
+#include <float.h>  /* DBL_MAX, used by gammalate() */ /* isalpha/isupper, in charge()'s diagnostic */
 #include "energy.h"
 
 /* The machinery's trial-chain lookup.  NOT named Ergt on purpose: energy.c and
@@ -4665,5 +4666,52 @@ ADCP_DEV_INLINE int beta_gamma_dist(char id, int which_gamma, double *r, double 
 	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
 #endif
 	return 0;
+}
+
+
+/* gammalate() rebuilds a sidechain from its gamma angle, 39 lines; its two
+   sprintf diagnostics feed stop(), which is a no-op on the device. */
+ADCP_DEV_INLINE void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params)
+{
+	double c1, r, theta;
+	triplet x;
+	vec3 b;
+	char routine_name[]			      = "gammalate";
+	char error_string[DEFAULT_LONG_STRING_LENGTH] = "";
+
+	if (chi == DBL_MAX)
+		return;
+
+	/* set the CB-G distance and CA-CB-G angle from the dictionary */
+	if (beta_gamma_dist(a->id, which_gamma, &r, &theta, mod_params->sidechain_properties) != 0) {
+#ifndef ADCP_DEVICE
+		sprintf(error_string, "%s: could not calculate r and theta.", routine_name);
+#endif
+		stop(error_string);
+	}
+
+	/* local frame */
+	subtract(x[2], a->cb, a->ca);
+	//fprintf(stderr,"cb - ca = [%g %g %g] - [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2],a->ca[0],a->ca[1],a->ca[2]);
+	normalize(x[2]);
+	subtract(x[0], a->n, a->ca);
+	c1 = dotprod(x[0], x[2]);
+	fling(x[0], x[0], -c1, x[2]);
+	normalize(x[0]);
+	crossprod(x[1], x[2], x[0]);
+
+	/* spherical coordinates */
+	/* in the Euler coordintes PI-(ca-cb-g)angle is the theta angle */
+	sphereframe(b, x, r, M_PI - theta, chi);
+	if (which_gamma == 1) {
+		add(a->g, a->cb, b);
+	} else if (which_gamma == 2) {
+		add(a->g2, a->cb, b);
+	} else {
+#ifndef ADCP_DEVICE
+		sprintf(error_string, "%s: invalid value for which gamma (%d).", routine_name, which_gamma);
+#endif
+		stop(error_string);
+	}
 }
 
