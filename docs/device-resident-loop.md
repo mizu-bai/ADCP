@@ -139,3 +139,22 @@ review: any value the loop reads that was declared in the prologue has to be
 passed rather than re-derived, and any global it touches resolves silently --
 which is correct at one replica and is exactly what the thread-local work in
 steps 3a/3b and the Replica struct in step 2 were for.
+
+Scope: only the opt == 1 branch
+--------------------------------
+
+simulate() branches on sim_params->protein_model.opt, and each branch carries its
+own full MC implementation.  The stepping loop that A0 is extracting (main.c
+317..626) belongs to the opt == 1 branch; an else-if (opt == 3) branch starts at
+639 and has its own, and there may be more after it.
+
+Production runs with Opt=1 -- every pool invocation in this project passes
+Opt=1 in its -p string -- so the resident kernel only has to support that branch.
+The others stay host-only paths.  That is a real reduction in scope, and worth
+knowing before anyone starts cutting: the seam is not "one loop in simulate", it
+is "one branch of simulate, and only the one production uses".
+
+It also explains why the loop's boundaries were worth finding rather than
+assuming: the three closing braces at 626..628 close the stepping loop, its
+enclosing block and the branch, in that order, and the cleanup at 629..635 is
+outside all three.
