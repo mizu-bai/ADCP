@@ -461,6 +461,83 @@ ADCP_DEV_INLINE double hstrength(vec3 N, vec3 H, vec3 O, vec3 C, model_params *m
 	return ans;
 }
 
+/* The H-bond term between two residues: energy2() and energy2cyclic() sum it,
+   and hdonor()/hstrength() (steps 27, 28) are in the header.  Declaration
+   guarded in energy.h. */
+ADCP_DEV_INLINE double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	//return -hbs * (hdonor(a, b) + hdonor(b, a));
+
+	double fact = 1.0;
+	int i	    = a->num;
+	int j	    = b->num;
+	if (abs(i - j) == 4)
+		fact = 1.0;
+	else if (abs(i - j) == 3)
+		fact = 1.0;
+	else
+		fact = 1.0;
+	// Gary hack to put more internal Hbond with cyclic CYS-CYS
+	if (mod_params->Sbond_strength != 0)
+		fact = 1.0;
+
+	//	if( Distb( i, i ) * Distb( j, j ) == 0) fact /= 3.0;
+#ifndef ADCP_DEVICE
+	//fprintf(stderr,"hbond %d %c",a->num,a->id);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," N: %g",a->n[0]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",a->n[1]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",a->n[2]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," H: %g",a->h[0]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",a->h[1]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",a->h[2]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," , %d %c",b->num,b->id);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," O: %g",b->o[0]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",b->o[1]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",b->o[2]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," C: %g",b->c[0]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g",b->c[1]);
+#endif
+#ifndef ADCP_DEVICE
+	//fprintf(stderr," %g\n",b->c[2]);
+#endif
+
+	if (a->id == 'P') {
+		if (b->id == 'P') // no a->H, no b->H
+			return 0.0;
+		else // no a->H
+			return fact * -mod_params->hbs * hstrength(b->n, b->h, a->o, a->c, mod_params);
+	} else {
+		if (b->id == 'P') // no b->H
+			return fact * -mod_params->hbs * hstrength(a->n, a->h, b->o, b->c, mod_params);
+		else
+			return fact * -mod_params->hbs * (hstrength(a->n, a->h, b->o, b->c, mod_params) + hstrength(b->n, b->h, a->o, a->c, mod_params));
+	}
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

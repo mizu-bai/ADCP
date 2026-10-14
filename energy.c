@@ -895,51 +895,7 @@ double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
   num_hb: number of H-bonds between the two amino acids
   hbs: H-bond strength (default: 2.2 (RT))
 */
-double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
-{
-	//return -hbs * (hdonor(a, b) + hdonor(b, a));
-
-	double fact = 1.0;
-	int i	    = a->num;
-	int j	    = b->num;
-	if (abs(i - j) == 4)
-		fact = 1.0;
-	else if (abs(i - j) == 3)
-		fact = 1.0;
-	else
-		fact = 1.0;
-	// Gary hack to put more internal Hbond with cyclic CYS-CYS
-	if (mod_params->Sbond_strength != 0)
-		fact = 1.0;
-
-	//	if( Distb( i, i ) * Distb( j, j ) == 0) fact /= 3.0;
-	//fprintf(stderr,"hbond %d %c",a->num,a->id);
-	//fprintf(stderr," N: %g",a->n[0]);
-	//fprintf(stderr," %g",a->n[1]);
-	//fprintf(stderr," %g",a->n[2]);
-	//fprintf(stderr," H: %g",a->h[0]);
-	//fprintf(stderr," %g",a->h[1]);
-	//fprintf(stderr," %g",a->h[2]);
-	//fprintf(stderr," , %d %c",b->num,b->id);
-	//fprintf(stderr," O: %g",b->o[0]);
-	//fprintf(stderr," %g",b->o[1]);
-	//fprintf(stderr," %g",b->o[2]);
-	//fprintf(stderr," C: %g",b->c[0]);
-	//fprintf(stderr," %g",b->c[1]);
-	//fprintf(stderr," %g\n",b->c[2]);
-
-	if (a->id == 'P') {
-		if (b->id == 'P') // no a->H, no b->H
-			return 0.0;
-		else // no a->H
-			return fact * -mod_params->hbs * hstrength(b->n, b->h, a->o, a->c, mod_params);
-	} else {
-		if (b->id == 'P') // no b->H
-			return fact * -mod_params->hbs * hstrength(a->n, a->h, b->o, b->c, mod_params);
-		else
-			return fact * -mod_params->hbs * (hstrength(a->n, a->h, b->o, b->c, mod_params) + hstrength(b->n, b->h, a->o, a->c, mod_params));
-	}
-}
+/* The H-bond term: the body lives in energy_device.h now (A1's pattern). */
 
 /* The scaling factor of hydrophobic interaction between a and b
    R. Srinivasan, ProtSFG 22, 81--99 (1995)

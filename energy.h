@@ -173,7 +173,9 @@ double stress(AA *a, model_params *mod_params);
 double proline(AA *a, AA *b);
 #endif
 double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#ifndef ADCP_DEVICE
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#endif
 double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params);
 double hydrophobic_low(double distance, double contact_cutoff, model_params *mod_params);
