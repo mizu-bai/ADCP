@@ -10,7 +10,11 @@
 unsigned int rand16(void);  /* returns a random 16-bit integer */
 void srand16(unsigned int); /* seed the generator */
 
-static unsigned int SEED = 521288629;
+/* Thread-local: the swap machinery calls rand16() during sampling, so with K
+   replicas in one process a shared state would interleave their streams.
+   Each thread keeps its own, and srand16() must be called inside the
+   thread that will use it. */
+static __thread unsigned int SEED = 521288629;
 
 unsigned int rand16()
 {
