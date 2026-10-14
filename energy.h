@@ -178,7 +178,9 @@ double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #ifndef ADCP_DEVICE
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
 #endif
+#ifndef ADCP_DEVICE
 double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+#endif
 #ifndef ADCP_DEVICE
 int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params);
 #endif

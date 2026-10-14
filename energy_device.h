@@ -821,6 +821,80 @@ ADCP_DEV_INLINE int hydrophobic_interaction_intensity(AA *a, AA *b, model_params
 	return 0;
 }
 
+/* The hydrophobic contact term: energy2() and energy2cyclic() sum it.  All six
+   of its leaves are in the header.  Declarations guarded: energy.h(1). */
+ADCP_DEV_INLINE double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	/* return 0 if 0 */
+	if (mod_params->kauzmann_param == 0.0)
+		return 0.0;
+
+	int intensity;
+	if ((intensity = hydrophobic_interaction_intensity(a, b, mod_params)) == 0)
+		return 0.0;
+
+	/* calc hydrophobic contact radii */
+	double r_cb_a = 0, r_g_a = 0, r_g2_a = 0;
+	double r_cb_b = 0, r_g_b = 0, r_g2_b = 0;
+	if (a->etc & CB_)
+		r_cb_a = hydrophobic_contact_radius(a->id, CB_, mod_params->sidechain_properties);
+	if (a->etc & G__)
+		r_g_a = hydrophobic_contact_radius(a->id, G__, mod_params->sidechain_properties);
+	if (a->etc & G2_)
+		r_g2_a = hydrophobic_contact_radius(a->id, G2_, mod_params->sidechain_properties);
+	if (b->etc & CB_)
+		r_cb_b = hydrophobic_contact_radius(b->id, CB_, mod_params->sidechain_properties);
+	if (b->etc & G__)
+		r_g_b = hydrophobic_contact_radius(b->id, G__, mod_params->sidechain_properties);
+	if (b->etc & G2_)
+		r_g2_b = hydrophobic_contact_radius(b->id, G2_, mod_params->sidechain_properties);
+
+	double energy = 0;
+	if (mod_params->use_gamma_atoms != NO_GAMMA) {
+		/* all side chain contributions */
+		/* peptide should have been fixed by now, so no missing coordinates */
+		if ((a->etc & CB_) && (b->etc & CB_) && r_cb_a > 0. && r_cb_b > 0.) { /* CB -- CB */
+			energy += hydrophobic_low(sqrt(distance(a->cb, b->cb)), r_cb_a + r_cb_b, mod_params);
+		}
+		if ((a->etc & CB_) && (b->etc & G__) && r_cb_a > 0. && r_g_b > 0.) { /* CB -- G1 */
+			energy += hydrophobic_low(sqrt(distance(a->cb, b->g)), r_cb_a + r_g_b, mod_params);
+		}
+		if ((a->etc & CB_) && (b->etc & G2_) && r_cb_a > 0. && r_g2_b > 0.) { /* CB -- G2 */
+			energy += hydrophobic_low(sqrt(distance(a->cb, b->g2)), r_cb_a + r_g2_b, mod_params);
+		}
+		if ((a->etc & G__) && (b->etc & CB_) && r_g_a > 0. && r_cb_b > 0.) { /* G1 -- CB */
+			energy += hydrophobic_low(sqrt(distance(a->g, b->cb)), r_g_a + r_cb_b, mod_params);
+		}
+		if ((a->etc & G__) && (b->etc & G__) && r_g_a > 0. && r_g_b > 0.) { /* G1 -- G1 */
+			energy += hydrophobic_low(sqrt(distance(a->g, b->g)), r_g_a + r_g_b, mod_params);
+		}
+		if ((a->etc & G__) && (b->etc & G2_) && r_g_a > 0. && r_g2_b > 0.) { /* G1 -- G2 */
+			energy += hydrophobic_low(sqrt(distance(a->g, b->g2)), r_g_a + r_g2_b, mod_params);
+		}
+		if ((a->etc & G2_) && (b->etc & CB_) && r_g2_a > 0. && r_cb_b > 0.) { /* G2 -- CB */
+			energy += hydrophobic_low(sqrt(distance(a->g2, b->cb)), r_g2_a + r_cb_b, mod_params);
+		}
+		if ((a->etc & G2_) && (b->etc & G__) && r_g2_a > 0. && r_g_b > 0.) { /* G2 -- G1 */
+			energy += hydrophobic_low(sqrt(distance(a->g2, b->g)), r_g2_a + r_g_b, mod_params);
+		}
+		if ((a->etc & G2_) && (b->etc & G2_) && r_g2_a > 0. && r_g2_b > 0.) { /* G2 -- G2 */
+			energy += hydrophobic_low(sqrt(distance(a->g2, b->g2)), r_g2_a + r_g2_b, mod_params);
+		}
+#ifndef ADCP_DEVICE
+		//fprintf(stderr,"%d %d %f ",a->num,b->num, energy);
+#endif
+		return -mod_params->kauzmann_param * energy * (double)intensity;
+
+	} else {
+		/* OLD VERSION */
+		if (contact(a, b, mod_params)) {
+			return (-mod_params->kauzmann_param * ((double)intensity));
+		} else {
+			return 0.0;
+		}
+	}
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
