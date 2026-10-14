@@ -352,3 +352,38 @@ Still to move, in the order the dependencies allow (verified by the tool's
 In the loop the only live host-only calls left are energy_matrix_print (main.c:238)
 and calculateRMSD (main.c:192, pure); every sprintf/fopen/pdbprint/fclose/tests
 site inside adcp_mc_loop is already commented out.
+
+Where A1 stands, 2026-10-15 (second sitting)
+-------------------------------------------
+
+Steps 36-49 landed after the section above was written, every one behind both
+gates: cosdihedral, lowlevel_sbond, sbond_energy and secondary_radius_of_gyration
+(the last two after their malloc/free became MAX_SSBOND_RES / MAX_RGY_RES fixed
+buffers), external and external2, global_energy, fling, calculateRMSD, HHvDW,
+clash, and energy1.  Thirty-nine functions are in energy_device.h now.
+
+Two things from this sitting are worth more than the function count:
+
+  * the vdw dispatch rewrite is TRACK A, not Track B.  An earlier attempt
+    reported a 1.35-1.39x speedup and a trajectory diverging from the first
+    round, and was filed as Track B.  Both numbers were artifacts of a missing
+    prototype: vdw.c does not include energy_device.h, so vdw_dispatch() was
+    implicitly declared, C99 assumed an int return, and the energies were
+    garbage (totalE +2436 where the case gives 13.28).  With the guarded
+    prototype in vdw.h the rewrite is bit-identical -- golden hash unchanged --
+    and clash() and energy1() followed it into the header.  The speed number
+    still has to be re-measured cleanly; the earlier one is void.
+
+  * vdw.c has two implementations behind `#ifdef LJ_NEIGHBOUR_HARD` (50-260) and
+    `#else` (260-496), and neither LJ_NEIGHBOUR_HARD nor LJ_HBONDED_HARD is
+    defined anywhere in the tree.  exclude_neighbor is defined twice, at line
+    208 (dead branch) and 264 (live); a find-the-first-definition move takes the
+    dead one.  Moving a function out of a conditional branch also makes it
+    unconditional, so the live-in-branch ones have to carry their guard.
+
+Still to move, in dependency order: exclude (live at vdw.c:797, unguarded) and
+exclude_neighbor (live at 264, inside the `#else` -- carry `#ifndef
+LJ_NEIGHBOUR_HARD`), the Distb macro, then bias() once the RNG buffer exists,
+then energy2/energy2cyclic, then allowed() with its VLA, its thread-local g_sim
+and its Ergt macro, then the machinery -- move, transmutate, transopt,
+rotate_cyclic, crankshaft, crankshaftcyclic, transmove, flipChain.
