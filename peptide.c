@@ -346,73 +346,7 @@ void chkpeptide(AA *a, int count, model_params *mod_params)
 /* gammalate(): the body lives in energy_device.h now (A1's pattern). */
 
 /* set backbone atoms and side chain (Cb) */
-void acidate(AA *a, triplet xnt, triplet xct, simulation_params *sim_params)
-{
-	double *nn, *hh;
-	vec3 zz, can, cac; /* bonds Ca-N and Ca-C */
-	//double chi1, chi2;
-
-	if (a->etc & CIS) {
-		hh = h_;
-		nn = n_;
-	} else {
-		hh = h;
-		nn = n;
-	}
-
-	/* backbone atoms */
-	if (a->id != 'P') {
-		vectortriplet(zz, hh, xnt);
-		add(a->h, a->ca, zz);
-	} else
-		scale(a->h, -FAR * a->num, h); /* meaninglessly far */
-
-	vectortriplet(can, nn, xnt);
-	add(a->n, a->ca, can);
-
-	vectortriplet(zz, o, xct);
-	add(a->o, a->ca, zz);
-
-	vectortriplet(cac, c, xct);
-	add(a->c, a->ca, cac);
-
-	/* side chain */
-	/* initialise meaninglessly far all */
-	scale(a->cb, FAR * a->num, h);
-	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
-		scale(a->g, FAR * a->num, h);
-		scale(a->g2, FAR * a->num, h);
-	}
-	if (a->id != 'G') {
-		/* beta carbon */
-		branch(zz, can, cac, a->etc & LEV);
-		add(a->cb, a->ca, zz);
-		//fprintf(stderr,"zz = [%g %g %g]\n",zz[0],zz[1],zz[2]);
-		//fprintf(stderr,"a->ca = [%g %g %g]\n",a->ca[0],a->ca[1],a->ca[2]);
-		//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
-		/* possibly gamma atoms */
-		if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
-#ifdef LINUS_1995
-			/* LINUS 1995 doesn't have CG for PRO */
-			if (a->id != 'A' && a->id != 'P') {
-#else
-			if (a->id != 'A') {
-#endif
-				/* gamma atom */
-				//fprintf(stderr,"gammalate, %d %c\n",a->num,a->id);
-				//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
-				gammalate(a, a->chi1, 1, &(sim_params->protein_model));
-				if (a->id == 'I' || a->id == 'T' || a->id == 'V') {
-					/* second gamma atom */
-					gammalate(a, a->chi2, 2, &(sim_params->protein_model));
-				}
-			}
-		}
-	}
-
-	/* fprintf(stderr, "%g %g\n",
-	   cosine(zz, xaa[pos - 1][2]), cosine(zz, xaa[pos][2])); */
-}
+/* acidate(): the body lives in energy_device.h now (A1's pattern). */
 
 static double *atomate(vec3 a, vec3 q, vec3 b, vec3 c, vec3 o, model_params *mod_params)
 {

@@ -24,6 +24,13 @@
    translation units and the device one have to see it. */
 #define ADCP_ERGT(I, J) ergt[(I - start) * chain->NAA + (J)]
 
+/* FAR is peptide.c's "meaninglessly far" displacement, used by acidate() to park
+   hydrogens and gamma atoms.  The device translation unit has no definition of
+   its own, so the header carries it; the guard leaves peptide.c's copy alone. */
+#ifndef FAR
+#define FAR 14887843.138588
+#endif
+
 /* sin_cos(si, co, x) is rotation.c's internal macro, and rotation.c does not
    include this header, so carrying it here touches nothing there.  Copied
    verbatim from its #ifndef WITH_SINCOS branch (the asm fsincos variant is a
@@ -4739,5 +4746,77 @@ ADCP_DEV_INLINE void gammalate(AA *a, double chi, int which_gamma, model_params 
 #endif
 		stop(error_string);
 	}
+}
+
+
+/* acidate() rebuilds an amino acid's atoms from its chi angles, 67 lines; it is
+   what rotate_cyclic() and flipChain() were waiting for, and it carries no live
+   diagnostics (the fprintf its body mentions is inside a block comment). */
+ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params *sim_params)
+{
+	double *nn, *hh;
+	vec3 zz, can, cac; /* bonds Ca-N and Ca-C */
+	//double chi1, chi2;
+
+	if (a->etc & CIS) {
+		hh = h_;
+		nn = n_;
+	} else {
+		hh = h;
+		nn = n;
+	}
+
+	/* backbone atoms */
+	if (a->id != 'P') {
+		vectortriplet(zz, hh, xnt);
+		add(a->h, a->ca, zz);
+	} else
+		scale(a->h, -FAR * a->num, h); /* meaninglessly far */
+
+	vectortriplet(can, nn, xnt);
+	add(a->n, a->ca, can);
+
+	vectortriplet(zz, o, xct);
+	add(a->o, a->ca, zz);
+
+	vectortriplet(cac, c, xct);
+	add(a->c, a->ca, cac);
+
+	/* side chain */
+	/* initialise meaninglessly far all */
+	scale(a->cb, FAR * a->num, h);
+	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
+		scale(a->g, FAR * a->num, h);
+		scale(a->g2, FAR * a->num, h);
+	}
+	if (a->id != 'G') {
+		/* beta carbon */
+		branch(zz, can, cac, a->etc & LEV);
+		add(a->cb, a->ca, zz);
+		//fprintf(stderr,"zz = [%g %g %g]\n",zz[0],zz[1],zz[2]);
+		//fprintf(stderr,"a->ca = [%g %g %g]\n",a->ca[0],a->ca[1],a->ca[2]);
+		//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
+		/* possibly gamma atoms */
+		if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
+#ifdef LINUS_1995
+			/* LINUS 1995 doesn't have CG for PRO */
+			if (a->id != 'A' && a->id != 'P') {
+#else
+			if (a->id != 'A') {
+#endif
+				/* gamma atom */
+				//fprintf(stderr,"gammalate, %d %c\n",a->num,a->id);
+				//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
+				gammalate(a, a->chi1, 1, &(sim_params->protein_model));
+				if (a->id == 'I' || a->id == 'T' || a->id == 'V') {
+					/* second gamma atom */
+					gammalate(a, a->chi2, 2, &(sim_params->protein_model));
+				}
+			}
+		}
+	}
+
+	/* fprintf(stderr, "%g %g\n",
+	   cosine(zz, xaa[pos - 1][2]), cosine(zz, xaa[pos][2])); */
 }
 

@@ -143,7 +143,10 @@ void carbonate_f(AA *, AA *, triplet);
 #ifndef ADCP_DEVICE
 void carbonate_b(AA *, AA *, triplet);
 #endif
+#ifndef ADCP_DEVICE
 void acidate(AA *, triplet, triplet, simulation_params *sim_params);
+#endif
+
 #ifndef ADCP_DEVICE
 void gammalate(AA *a, double chi, int which_gamma, model_params *mod_params);
 #endif
