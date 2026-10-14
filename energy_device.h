@@ -95,6 +95,19 @@ ADCP_DEV_INLINE double distance(vec3 a, vec3 b)
 	return x * x + y * y + z * z;
 }
 
+/* vec3 subtraction: the graph's geometry is written in terms of it -- stress()
+   differences two bond vectors, dihedral_4() and dihedral_rama() three -- so it
+   moves with distance() instead of being transcribed.  The prototype stays in
+   vec3.h, guarded under ADCP_DEVICE. */
+ADCP_DEV_INLINE double *subtract(vec3 amb, vec3 a, vec3 b)
+{
+	amb[0] = a[0] - b[0];
+	amb[1] = a[1] - b[1];
+	amb[2] = a[2] - b[2];
+
+	return amb;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a

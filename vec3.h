@@ -53,7 +53,9 @@ typedef struct {
 
 double *castvec(vec3, vec3);
 double *add(vec3, vec3, vec3);
+#ifndef ADCP_DEVICE
 double *subtract(vec3, vec3, vec3);
+#endif
 double *scale(vec3, scalar, vec3);
 double *fling(vec3, vec3, scalar, vec3);
 double *lincomb(vec3, scalar, vec3, scalar, vec3);

@@ -31,15 +31,8 @@ double *add(vec3 apb, vec3 a, vec3 b)
 	return apb;
 }
 
-/* vec3 subtraction */
-double *subtract(vec3 amb, vec3 a, vec3 b)
-{
-	amb[0] = a[0] - b[0];
-	amb[1] = a[1] - b[1];
-	amb[2] = a[2] - b[2];
-
-	return amb;
-}
+/* vec3 subtraction: the body lives in energy_device.h now, so the host and the
+   device pass share one definition (A1's pattern). */
 
 /* scale a vec3 */
 double *scale(vec3 qa, scalar q, vec3 a)
