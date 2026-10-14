@@ -158,3 +158,30 @@ It also explains why the loop's boundaries were worth finding rather than
 assuming: the three closing braces at 626..628 close the stepping loop, its
 enclosing block and the branch, in that order, and the cleanup at 629..635 is
 outside all three.
+
+What the extraction actually needs (from the compiler, not from review)
+----------------------------------------------------------------------
+
+Cutting main.c 317..629 into adcp_mc_loop and letting gcc name the gaps produced
+a short list, and it is not mechanical:
+
+  rep. -> rep->            170 uses, done by substitution; the function takes a
+                           pointer so the moved text has to follow
+  swapLength, goodEnergyDiff, annealSteps, annealFactor
+                           constants that live in the prologue; they can be
+                           re-declared in the extracted function or passed
+  swapInd, lastTargetEnergy, external_k
+                           MUTABLE STATE, and this is the real work.  These are
+                           the prologue locals that step 2 deliberately left
+                           behind (the ones with more than one declaration
+                           scope), so the extraction cannot be finished without
+                           moving them into the replica first -- which is the
+                           rest of the step-3 refactor
+  one further error worth a look before anything else: an int initialised from
+                           something of type void (unsigned int), i.e. a function
+                           name, in the moved text
+
+The extraction was reverted rather than half-finished: the tree stays green, and
+the road map above is the next session's starting point.  The order it has to
+happen in is state first (swapInd, lastTargetEnergy, external_k into the replica,
+each behind the hash), then the text move, then the device compilation.
