@@ -200,6 +200,18 @@ ADCP_DEV_INLINE double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double 
 	return atan2(dotprod(ab, c) * b1, dotprod(ab, bc));
 }
 
+/* vec3 addition: global_energy() sums the chain's centre of mass with it, and
+   scale() takes it the rest of the way.  Prototype stays in vec3.h, guarded
+   under ADCP_DEVICE. */
+ADCP_DEV_INLINE double *add(vec3 apb, vec3 a, vec3 b)
+{
+	apb[0] = a[0] + b[0];
+	apb[1] = a[1] + b[1];
+	apb[2] = a[2] + b[2];
+
+	return apb;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):

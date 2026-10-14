@@ -52,7 +52,9 @@ typedef struct {
 */
 
 double *castvec(vec3, vec3);
+#ifndef ADCP_DEVICE
 double *add(vec3, vec3, vec3);
+#endif
 #ifndef ADCP_DEVICE
 double *subtract(vec3, vec3, vec3);
 #endif

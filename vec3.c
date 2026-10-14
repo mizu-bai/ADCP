@@ -21,15 +21,7 @@ double *castvec(vec3 b, vec3 a)
 	return b;
 }
 
-/* vec3 addition */
-double *add(vec3 apb, vec3 a, vec3 b)
-{
-	apb[0] = a[0] + b[0];
-	apb[1] = a[1] + b[1];
-	apb[2] = a[2] + b[2];
-
-	return apb;
-}
+/* vec3 addition: the body lives in energy_device.h now (A1's pattern). */
 
 /* vec3 subtraction: the body lives in energy_device.h now, so the host and the
    device pass share one definition (A1's pattern). */
