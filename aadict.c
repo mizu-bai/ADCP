@@ -298,31 +298,7 @@ void initialize_sidechain_properties(model_params *mod_params)
    that was stored in the sidechain_properties library.
    id: 1-letter code of the amino acid
    only 1st gamma atom is needed, peptide works out where 2nd one should go */
-double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties)
-{
-	int i;
-	double p_plus60	 = 1 / 3.;
-	double p_minus60 = 1 / 3.;
-	double ans;
-	if ((i = convert_to_index(id)) != -1) {
-		p_plus60  = sidechain_properties[i].sidechain_dihedral_gauche_plus_prob;
-		p_minus60 = sidechain_properties[i].sidechain_dihedral_gauche_minus_prob;
-		double u  = ADCP_RAND() / (double)RAND_MAX;
-		if (u < p_plus60)
-			ans = 60 * M_PI_180;
-		else if (u < p_plus60 + p_minus60)
-			ans = -60 * M_PI_180;
-		else
-			ans = 180 * M_PI_180;
-		//Proline is special, it has +- 30 not +- 60
-		if (id == 'P')
-			ans /= 2;
-		return ans;
-	}
-
-	fprintf(stderr, "Error in calculating side chain dihedral angles for residue %c\n", id);
-	return 1;
-}
+/* sidechain_dihedral(): the body lives in energy_device.h now (A1's pattern). */
 
 /* Function to return the N-CA-CB-G2 sidechain dihedral angle for an amino acid
    that was stored in the sidechain_properties library.

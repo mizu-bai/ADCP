@@ -30,14 +30,20 @@ static inline void casttriplet(triplet x, triplet x0)
 	x[2][2] = x0[2][2];
 }
 void transset(matrix, triplet);
+#ifndef ADCP_DEVICE
 void matrixvector(vec3, matrix, vec3);
+#endif
+
 #ifndef ADCP_DEVICE
 void vectortriplet(vec3, vec3, triplet);
 #endif
 void rotation(triplet, matrix, triplet);
 void fixtriplet(triplet);
 void printout(triplet);
+#ifndef ADCP_DEVICE
 void randvector(vec3);
+#endif
+
 
 /*
 ** Rotation matrix and Euler angles

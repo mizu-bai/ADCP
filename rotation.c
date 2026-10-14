@@ -34,12 +34,7 @@ void transset(matrix t, triplet x)
 	t[2][2] = x[2][2];
 }
 
-void matrixvector(vec3 x, matrix t, vec3 y)
-{
-	x[0] = dotprod(t[0], y);
-	x[1] = dotprod(t[1], y);
-	x[2] = dotprod(t[2], y);
-}
+/* matrixvector(): the body lives in energy_device.h now (A1's pattern). */
 
 /* vectortriplet: the body lives in energy_device.h now (A1's pattern). */
 
@@ -72,23 +67,7 @@ void printout(triplet x)
 }
 
 /* a vec3 uniformly distributed on a sphere (Knop, 1970; Marsaglia, 1972) */
-void randvector(vec3 z)
-{
-	double x1, x2, ll, l;
-	const double discrete = 2.0 / RAND_MAX;
-
-	do {
-		x1 = discrete * ADCP_RAND() - 1.0;
-		x2 = discrete * ADCP_RAND() - 1.0;
-		ll = x1 * x1 + x2 * x2;
-	} while (ll > 1.0);
-
-	z[0] = 1.0 - 2.0 * ll;
-
-	l    = 2.0 * sqrt(1.0 - ll);
-	z[1] = x1 * l;
-	z[2] = x2 * l;
-}
+/* randvector(): the body lives in energy_device.h now (A1's pattern). */
 
 /* from local spherical coordinates to lab cartesian coordinates */
 /* sphereframe(): the body lives in energy_device.h now (A1's pattern). */

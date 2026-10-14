@@ -60,7 +60,10 @@ double charge(char id, sidechain_properties_ *sidechain_properties);
 int beta_gamma_dist(char id, int which_gamma, double *r, double *theta, sidechain_properties_ *sidechain_properties);
 #endif
 
+#ifndef ADCP_DEVICE
 double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties);
+#endif
+
 #ifndef ADCP_DEVICE
 double sidechain_dihedral2(char id, double chi, sidechain_properties_ *sidechain_properties);
 #endif

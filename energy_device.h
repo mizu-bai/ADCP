@@ -5154,3 +5154,62 @@ ADCP_DEV_INLINE double sidechain_dihedral2(char id, double chi, sidechain_proper
 	return chi2;
 }
 
+
+/* randvector(), shared with the device (A1's move). */
+ADCP_DEV_INLINE void randvector(vec3 z)
+{
+	double x1, x2, ll, l;
+	const double discrete = 2.0 / RAND_MAX;
+
+	do {
+		x1 = discrete * ADCP_RAND() - 1.0;
+		x2 = discrete * ADCP_RAND() - 1.0;
+		ll = x1 * x1 + x2 * x2;
+	} while (ll > 1.0);
+
+	z[0] = 1.0 - 2.0 * ll;
+
+	l    = 2.0 * sqrt(1.0 - ll);
+	z[1] = x1 * l;
+	z[2] = x2 * l;
+}
+
+
+/* matrixvector(), shared with the device (A1's move). */
+ADCP_DEV_INLINE void matrixvector(vec3 x, matrix t, vec3 y)
+{
+	x[0] = dotprod(t[0], y);
+	x[1] = dotprod(t[1], y);
+	x[2] = dotprod(t[2], y);
+}
+
+
+/* sidechain_dihedral(), shared with the device (A1's move). */
+ADCP_DEV_INLINE double sidechain_dihedral(char id, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+	double p_plus60	 = 1 / 3.;
+	double p_minus60 = 1 / 3.;
+	double ans;
+	if ((i = convert_to_index(id)) != -1) {
+		p_plus60  = sidechain_properties[i].sidechain_dihedral_gauche_plus_prob;
+		p_minus60 = sidechain_properties[i].sidechain_dihedral_gauche_minus_prob;
+		double u  = ADCP_RAND() / (double)RAND_MAX;
+		if (u < p_plus60)
+			ans = 60 * M_PI_180;
+		else if (u < p_plus60 + p_minus60)
+			ans = -60 * M_PI_180;
+		else
+			ans = 180 * M_PI_180;
+		//Proline is special, it has +- 30 not +- 60
+		if (id == 'P')
+			ans /= 2;
+		return ans;
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "Error in calculating side chain dihedral angles for residue %c\n", id);
+#endif
+	return 1;
+}
+
