@@ -782,21 +782,8 @@ double proline(AA *a, AA *b)
 }
 
 /* Bending energy contribution (internal stress)
-   E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2 */
-double stress(AA *a, model_params *mod_params)
-{
-	vec3 nca, cac; /* N-Ca and Ca-C bonds */
-	double beta, erg = 0.0;
-
-	subtract(nca, a->ca, a->n);
-	subtract(cac, a->c, a->ca);
-
-	/* ground-state angle is 180 - 111 = 69 (EH2001) */
-	beta = angle(nca, cac) - mod_params->stress_angle; //1.20427718387608740808;
-	erg += mod_params->stress_k * beta * beta;	   /* softer than Engh and Huber (2001) */
-	//if (a->id == 1) erg = erg * 200;
-	return erg;
-}
+   E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2
+   The body lives in energy_device.h now (A1's pattern). */
 
 /*translate rama probability into energy*/
 double ramabias(AA *prevaa, AA *a, AA *nextaa)

@@ -202,6 +202,26 @@ ADCP_DEV_INLINE double dihedral_rama(vec3 a0, vec3 a1, vec3 a2, vec3 a3, double 
 
 /* --- the energy graph, shared with the device ----------------------- */
 
+/* Bending energy contribution (internal stress):
+	E = 150 (RT) * ( angle(n,ca,c) - arccos(-1/3) )^2
+   The first half of energy1(); subtract() (step 6) and angle() (step 10) are in
+   the header, so it moves as written.  Prototype stays in energy.h, guarded
+   under ADCP_DEVICE. */
+ADCP_DEV_INLINE double stress(AA *a, model_params *mod_params)
+{
+	vec3 nca, cac; /* N-Ca and Ca-C bonds */
+	double beta, erg = 0.0;
+
+	subtract(nca, a->ca, a->n);
+	subtract(cac, a->c, a->ca);
+
+	/* ground-state angle is 180 - 111 = 69 (EH2001) */
+	beta = angle(nca, cac) - mod_params->stress_angle; //1.20427718387608740808;
+	erg += mod_params->stress_k * beta * beta;	   /* softer than Engh and Huber (2001) */
+	//if (a->id == 1) erg = erg * 200;
+	return erg;
+}
+
 /* cyclic_energy() is the first of the graph the move machinery walks.  It is a
    leaf of that graph: its only call is distance(), defined just above, and it
    needs nothing the device cannot do.  The prototype stays in energy.h, guarded
