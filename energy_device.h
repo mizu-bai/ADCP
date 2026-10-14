@@ -1085,6 +1085,16 @@ ADCP_DEV_INLINE double *fling(vec3 apb, vec3 a, double bb, vec3 b)
 	apb[2] = a[2] + bb * b[2];
 
 	return apb;
+/* The two vdW potentials, selected once per caller.  vdw.c used to assign a
+   function pointer (vdw_fn) and call through it; device code cannot call
+   through a pointer, so the selection is a direct branch here. */
+ADCP_DEV_INLINE double vdw_dispatch(int vdw_potential, vec3 r1, vec3 r2, double Rmin,
+				    double depth, double vdw_rel_cutoff, double energy_shift,
+				    double clash_energy_at_hard_cutoff)
+{
+	if (vdw_potential == HARD_CUTOFF_VDW_POTENTIAL)
+		return vdw_hard_cutoff(r1, r2, Rmin, depth, vdw_rel_cutoff, energy_shift, clash_energy_at_hard_cutoff);
+	return vdw_lj(r1, r2, Rmin, depth, vdw_rel_cutoff, energy_shift, clash_energy_at_hard_cutoff);
 }
 
 /* --- the energy graph, shared with the device ----------------------- */
