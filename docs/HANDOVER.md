@@ -312,16 +312,21 @@ Read three things: this file (**section 4 is the operating manual**),
 commits.  Nothing else in the history is needed -- that is the point of the
 commit messages.
 
-**State.**  A1 is under way: the device translation unit compiles again and
-`distance()` is shared, but the move machinery itself has not moved yet (the last
-few commits).  Tree clean, `make check` green with
+**State.**  A1 is under way: the geometry chain, `reModNum`, `cyclic_energy`,
+`stress`, `ramabias` and `proline` are shared (steps 2-16; `docs/device-resident-loop.md`
+carries the list and what is left), and the move machinery itself has not moved
+yet.  Tree clean, `make check` green with
 `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` -- that hash is
 the anchor, not any commit name: **check it, do not read one here** (`git log
 --oneline -3`).  Three gates are needed now: `make check` (host), `sh
 scripts/sycl/devcheck.sh` (C++ with ADCP_DEVICE, seconds), and
 `scripts/sycl/devgate.sh` on master (the real sm_89 compile) -- `make check` cannot
 see a header the device pass compiles, which is how A1 step 1 broke sm_89 with the
-gate green.  The three copies agree.  `adcp_sync.sh` and `rsh.sh` are **Mac-side**
+gate green.  Note also that the device path is **not** byte-identical to the host
+on make check's case: ATOM records and counters match, 7 of 2287 lines differ in
+`extE`'s last digit, and the pre-A1 tree behaves the same -- so A1's gate is
+"same trajectory, same counters, energies within 1 ULP", as phase A1 now states.
+The three copies agree.  `adcp_sync.sh` and `rsh.sh` are **Mac-side**
 scripts and do not exist on wsl2: run them from the Mac workspace root, one level
 above the repo copy.  `./adcp_sync.sh full` pushes mac -> wsl2 -> master, verifies
 every file on both trees, and refuses while Slurm has jobs in the queue (section 4).

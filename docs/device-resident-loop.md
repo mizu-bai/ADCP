@@ -68,8 +68,17 @@ byte against a pre-refactor run.
 Phase A1 (single chain in the kernel).  The same step function compiled for the
 device, driven by a kernel that runs the whole chain, with the RNG draws still
 supplied from a host-filled buffer in exactly the order the host takes them.
-Gate: byte-identical output against the host path, and identical counters.  If
-this passes, the port has not changed the science at all.
+Gate: identical counters, every ATOM record byte for byte, and the reported
+energies to the last ULP -- **not** a byte-identical file.  Measured before A1
+had moved anything (2026-10-15): on make check's own case the sm_89 device binary
+and the host agree on every ATOM record, every rotamer count, totalE and
+diagnolE, and differ on 7 of 2287 lines by one digit of extE (-5.837335 against
+-5.837336).  That is the external energy accumulated on a narrower pipe, and it
+is not A1's doing: the pre-A1 tree (ed35d3e) builds to the same device hash,
+52dc825a, and the fp32 clash path is not the cause either (ADCP_CLASH_F32=0
+gives the same hash).  A literal file hash would therefore fail a port that is
+exact where it matters, so the gate is stated in the terms above; on the host
+path the file hash stays the gate, and that is what make check enforces.
 
 Phase A2 (K chains).  K work-groups, one chain each, one launch.  Gate: the
 output of a K=4 run must equal four separate single-chain runs, chain by chain --
@@ -181,10 +190,13 @@ a short list, and it is not mechanical:
                            something of type void (unsigned int), i.e. a function
                            name, in the moved text
 
-The extraction was reverted rather than half-finished: the tree stays green, and
-the road map above is the next session's starting point.  The order it has to
-happen in is state first (swapInd, lastTargetEnergy, external_k into the replica,
-each behind the hash), then the text move, then the device compilation.
+This passage used to say the extraction was reverted rather than half-finished.
+It was finished: commit efcd981 ("A0 complete: the stepping loop is its own
+function, byte-for-byte unchanged") landed it, main.c has `adcp_mc_loop` at 207,
+and simulate() calls it at 657.  The order it had to happen in was state first
+(swapInd, lastTargetEnergy, external_k into the replica, each behind the hash),
+then the text move, then the device compilation -- which is the order the
+sections below describe.
 
 State moved; the extraction itself still has a delta
 ----------------------------------------------------
@@ -212,9 +224,10 @@ three closing braces sit at the end of the branch (626 closes the stepping loop,
 627 and 628 close its enclosing block and the branch) and a move that starts or
 ends one brace off is still a compiling program with different behaviour.
 
-The extraction was reverted again rather than left in, so the tree stays green;
-the constants list and the ruled-out list above are the starting point for the
-bisect.
+The bisect was finished too, and it is what the constants list above settled on;
+A0 landed in efcd981 with the golden hash unmoved, so the passage above is
+history rather than a to-do.  What is left of A0 in the tree is nothing:
+`adcp_mc_loop` is the stepping loop, and the diagnostics inside it are macros.
 
 A1's dependency set, measured the same way A0's was
 ---------------------------------------------------
@@ -239,6 +252,36 @@ each, that is the whole of A1:
                            tests -- neutralised with macros, as in A0
 
 So A1 is: annotate, macro, and move one file's worth of machinery into the device
-translation unit, with byte-identity against the host path as the gate.  The same
-shape as A0, which also looked large and turned out to be fifty print statements,
-nine probes and four variables.
+translation unit, with the phase A1 gate above -- same trajectory, same counters,
+energies to the last ULP.  The same shape as A0, which also looked large and
+turned out to be fifty print statements, nine probes and four variables.
+
+Where A1 stands
+---------------
+
+Steps 2 to 16 are in (2026-10-15, branch cpp-port), each behind all three gates:
+make check's golden hash, scripts/sycl/devcheck.sh, and scripts/sycl/devgate.sh.
+
+  647dcf8  step 2   the device translation unit compiles again.  dd88971 had put
+                    `chain->Erg(...)`, and a `static` definition after a
+                    non-static declaration, into the header the device pass
+                    compiles -- which no host gate can see.  energy.h now guards
+                    the three prototypes under ADCP_DEVICE, and the header
+                    carries the Erg macro.
+  415e0ee  step 3   distance()
+  37e26e0  6-13     subtract, dotprod, square, crossprod, angle, dihedral,
+                    dihedral_4, dihedral_rama -- the geometry chain
+  41dd3a3  step 5   reModNum, moved out of metropolis.c rather than copied
+  4243796  4,14-16  cyclic_energy, stress, ramabias, proline
+
+Still to move, in the order the dependencies allow: the rest of energy2's terms
+(bias, hydrophobic, electrostatic, sidechain_hbond, exclude_neighbor, hbond,
+exclude), global_energy's two (sbond_energy, secondary_radius_of_gyration),
+add/scale, then energy1 -- blocked on clash() in vdw.c, which dispatches through a
+function pointer, has two fprintf's and reads a global const, so it is a rewrite
+rather than a text move -- then allowed (the VLA, the thread-local g_sim, and the
+context-dependent Ergt macro), then the machinery itself.
+
+In the loop the only live host-only calls left are energy_matrix_print (main.c:238)
+and calculateRMSD (main.c:192, pure); every sprintf/fopen/pdbprint/fclose/tests
+site inside adcp_mc_loop is already commented out.
