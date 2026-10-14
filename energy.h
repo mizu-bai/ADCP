@@ -165,7 +165,9 @@ double global_energy(int, int, Chain *, Chaint *, Biasmap *, model_params *mod_p
 double all_vdw(Biasmap *biasmap, Chain *chain, model_params *mod_params);
 
 /* energy functions */
+#ifndef ADCP_DEVICE
 double linear_decay(double, double, double);
+#endif
 #ifndef ADCP_DEVICE
 double stress(AA *a, model_params *mod_params);
 #endif

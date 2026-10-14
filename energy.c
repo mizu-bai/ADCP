@@ -753,17 +753,8 @@ void ramaprob_initialise()
 		|-cutoff
 
  */
-inline double linear_decay(double distance,	  /* distance of the 2 atoms */
-			   double contact_cutoff, /* upto which sum of their contact radii */
-			   //double strength, /* the maximum value taken below the cutoff */
-			   double decay_width /* the width of the linear decay */)
-{
-	if (distance > contact_cutoff + decay_width)
-		return 0.0;
-	if (distance < contact_cutoff)
-		return 1.0;
-	return 1.0 - (distance - contact_cutoff) / decay_width;
-}
+/* The contact-strength ramp: the body lives in energy_device.h now (A1's
+   pattern). */
 
 /* Energy contribution of proline phi dihedral angles
    E = 30.0 (RT) * (phi - phi_0)^2

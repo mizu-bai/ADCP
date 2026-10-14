@@ -555,6 +555,20 @@ ADCP_DEV_INLINE double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_p
 	}
 }
 
+/* The contact-strength ramp sidechain_hbond() and hydrophobic() are written in
+   terms of.  Declarations guarded: energy.h(1). */
+ADCP_DEV_INLINE double linear_decay(double distance,	  /* distance of the 2 atoms */
+			   double contact_cutoff, /* upto which sum of their contact radii */
+			   //double strength, /* the maximum value taken below the cutoff */
+			   double decay_width /* the width of the linear decay */)
+{
+	if (distance > contact_cutoff + decay_width)
+		return 0.0;
+	if (distance < contact_cutoff)
+		return 1.0;
+	return 1.0 - (distance - contact_cutoff) / decay_width;
+}
+
 /* --- the energy graph, shared with the device ----------------------- */
 
 /* Bending energy contribution (internal stress):
