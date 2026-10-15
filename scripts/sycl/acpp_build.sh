@@ -28,7 +28,15 @@ SERIAL="nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c probe.c 
 # and the like).  It is part of the fingerprint so that two arms of the same
 # sources cannot report the same build identity.
 EXTRA=${ADCP_EXTRA:-}
-COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing $EXTRA"
+# ENGINE_RANK_WEIGHT is the Makefile's RANKW (default 0.25).  Without it this
+# build is not the same engine as the native one: ergtot() -- enabled by the
+# non-NS "tmask |= 0x8800" in main.c, so it is on for every MC run -- prints
+# 4*S - 3*extE in the totalE field instead of the raw totenergy(), which is what
+# makes the driver's 0.25/0.75 ranking collapse to the weighted score.  A build
+# without the define prints a different number in the output PDB, so no hash
+# comparison against the golden can pass.  (The value happens to agree when
+# extE is exactly 0, which is why a short run hides it.)
+COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing -DENGINE_RANK_WEIGHT=${RANKW:-0.25} $EXTRA"
 
 # The fingerprint must carry the arm's defines (so two arms cannot claim the
 # same identity) and must contain NO SPACES: it is passed as

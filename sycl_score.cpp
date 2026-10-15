@@ -1927,12 +1927,22 @@ struct McParams {
 		}
 		return true;
 	}
-	/* The loop writes seven fields of this struct -- the amplitude and
-	   acceptance bookkeeping and the move table it may fill -- so they come
-	   back.  The host-only run would have them; a device run that left them
-	   behind would diverge the moment the host touched one again. */
+	/* What comes back is what the machinery writes, and that list was measured
+	   rather than guessed: strip the comments from energy_device.h and collect
+	   every assignment to a sim_params-> or protein_model. field.  Today it is
+	   the amplitude and acceptance bookkeeping, the move table it may fill, and
+	   model_params (external_k, which the annealing changes, and Sbond_strength,
+	   which sbond_energy() zeroes as a cache).  A device run that left any of
+	   them behind would diverge the moment the host read one again -- the final
+	   model's extE reads external_k.
+	   model_params goes back whole, with the host's three pointers restored, so
+	   that the next field the machinery writes cannot be missed by name. */
 	void store(simulation_params *dst) const
 	{
+		sidechain_properties_ *hscp = dst->protein_model.sidechain_properties;
+		double *hgg = dst->protein_model.vdw_gamma_gamma_cutoff;
+		double *hgng = dst->protein_model.vdw_gamma_nongamma_cutoff;
+
 		dst->amplitude = sp->amplitude;
 		dst->acceptance = sp->acceptance;
 		dst->accept_counter = sp->accept_counter;
@@ -1940,6 +1950,10 @@ struct McParams {
 		dst->MC_lookup_table_filled = sp->MC_lookup_table_filled;
 		memcpy(dst->MC_lookup_table, sp->MC_lookup_table, sizeof(dst->MC_lookup_table));
 		memcpy(dst->MC_lookup_table_n, sp->MC_lookup_table_n, sizeof(dst->MC_lookup_table_n));
+		dst->protein_model = sp->protein_model;
+		dst->protein_model.sidechain_properties = hscp;
+		dst->protein_model.vdw_gamma_gamma_cutoff = hgg;
+		dst->protein_model.vdw_gamma_nongamma_cutoff = hgng;
 	}
 	void release(sycl::queue &q)
 	{

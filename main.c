@@ -316,8 +316,15 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		   failure: falling back would compare the host run with itself and
 		   report a pass (docs/device-resident-loop.md). */
 		if (getenv("ADCP_MC_DEVICE") != NULL) {
+			/* energy.h maps g_sim onto rep->sim in the device translation
+			   unit, so the seed and the result are exchanged here, where g_sim
+			   is still the real thread-local object.  Without the seed the
+			   replica carries an uninitialised pair and the device loop starts
+			   from garbage -- which is what the first run did. */
+			rep.sim = g_sim;
 			if (adcp_mc_run_device(&rep, chain, chaint, biasmap, sim_params) != 0)
 				stop("ADCP_MC_DEVICE: the device run failed; refusing to run the host loop instead\n");
+			g_sim = rep.sim;
 		} else
 #endif
 		adcp_mc_loop(&rep, chain, chaint, biasmap, sim_params);
