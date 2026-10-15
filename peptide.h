@@ -83,8 +83,21 @@ typedef struct _Chain {
  * every work group would draw the same sequence.  Each chain carries its own
  * state instead.  The host deliberately still calls rand() so that this change
  * cannot move the golden hash -- that is the test.
+ *
+ * Phase A1 reads a host-filled buffer instead of the per-chain xorshift.  On
+ * the host adcp_rand() *is* rand(), the same stream ADCP_RAND() (vec3.h) draws
+ * from, so a device that used xorshift for this macro and the buffer for that
+ * one would diverge at the first draw -- while every gate stayed green, because
+ * each macro is right in isolation.  A1's contract is one ordered stream, so
+ * both macros read it; the xorshift stays below for phase B, which needs the
+ * 30-pool licence in docs/precision-protocol.md.
  */
 #ifdef ADCP_DEVICE
+
+extern unsigned *g_randbuf;
+extern unsigned g_randidx;
+#define adcp_rand(c)	   ((int)(g_randbuf[g_randidx++]))
+#define ADCP_RAND_MAX	   ((double)(RAND_MAX))
 
 static inline unsigned adcp_rng_next(unsigned *s)
 {
@@ -94,9 +107,6 @@ static inline unsigned adcp_rng_next(unsigned *s)
 	x ^= x << 5;
 	return (*s = x);
 }
-
-#define adcp_rand(c)	   ((int)(adcp_rng_next(&(c)->rng) >> 1))
-#define ADCP_RAND_MAX	   ((double)(RAND_MAX))
 
 
 #else
