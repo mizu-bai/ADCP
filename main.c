@@ -309,6 +309,17 @@ void simulate(Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params 
 		}
 
 		ADCP_LOG( "begin run with pace %d stretch %d \n", sim_params->pace, sim_params->stretch);
+#ifdef USE_SYCL
+		/* A1's device gate: the same loop, one launch, on the device.  Opt-in
+		   because it needs a GPU and a SYCL build; the run has to produce the
+		   same output as the host loop, byte for byte.  No fallback on a
+		   failure: falling back would compare the host run with itself and
+		   report a pass (docs/device-resident-loop.md). */
+		if (getenv("ADCP_MC_DEVICE") != NULL) {
+			if (adcp_mc_run_device(&rep, chain, chaint, biasmap, sim_params) != 0)
+				stop("ADCP_MC_DEVICE: the device run failed; refusing to run the host loop instead\n");
+		} else
+#endif
 		adcp_mc_loop(&rep, chain, chaint, biasmap, sim_params);
 		//clean up
 		for (i = 0; i < swapLength + 1; i++) {

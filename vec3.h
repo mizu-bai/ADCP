@@ -162,7 +162,24 @@ extern unsigned *g_randbuf;
    g_map_dev is), invisible to the host -- and the launcher needs the count to
    put the host rand() stream back exactly where the loop left it. */
 extern unsigned *g_randidx;
-#define ADCP_RAND()	   ((int)(g_randbuf[(*g_randidx)++]))
+/* How many values the buffer holds.  Past it the draw below returns 0 and keeps
+   counting, so a buffer sized too small is *detected* -- the cursor ends above
+   the cap -- instead of reading past the end of the allocation.  A silent
+   out-of-bounds read on a managed buffer does not fail loudly, it drifts. */
+extern unsigned *g_randcap;
+
+/* The one draw both macros use: ADCP_RAND() here and adcp_rand() in peptide.h.
+   Keeping it in one place is the point -- the two read the same stream, and
+   they drifted apart once already (428211f). */
+static inline int adcp_rand_draw(void)
+{
+	if (*g_randidx < *g_randcap)
+		return (int)g_randbuf[(*g_randidx)++];
+	(*g_randidx)++;
+	return 0;
+}
+#define ADCP_DEVICE_RAND_READY 1
+#define ADCP_RAND()	   adcp_rand_draw()
 #else
 #define ADCP_RAND()	   rand()
 #endif

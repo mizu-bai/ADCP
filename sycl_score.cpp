@@ -44,6 +44,9 @@ unsigned *g_randbuf = nullptr;
    launcher would never see the count -- which it needs to restore the host
    rand() stream to the position the loop left it at. */
 unsigned *g_randidx = nullptr;
+/* The buffer's length, in shared memory too: the draw checks it, and the
+   launcher reads the final cursor to tell a complete run from a truncated one. */
+unsigned *g_randcap = nullptr;
 
 
 #ifdef ADCP_DEVICE
@@ -1671,6 +1674,7 @@ void adcp_rng_fill(size_t n)
 {
 	static unsigned *buf = nullptr;
 	static unsigned *cursor = nullptr;
+	static unsigned *cap_p = nullptr;
 	static size_t cap = 0;
 
 	if (n > cap) {
@@ -1681,12 +1685,16 @@ void adcp_rng_fill(size_t n)
 	}
 	if (!cursor)
 		cursor = sycl::malloc_shared<unsigned>(1, dev_queue());
+	if (!cap_p)
+		cap_p = sycl::malloc_shared<unsigned>(1, dev_queue());
 	for (size_t i = 0; i < n; ++i)
 		buf[i] = (unsigned)rand();
 
 	*cursor = 0;
+	*cap_p = (unsigned)n;
 	g_randbuf = buf;
 	g_randidx = cursor;
+	g_randcap = cap_p;
 }
 
 /* How many draws the kernel has taken since adcp_rng_fill().  The cursor is
@@ -1695,4 +1703,436 @@ size_t adcp_rng_taken(void)
 {
 	return g_randidx ? (size_t)*g_randidx : 0;
 }
+/* ======================================================================
+   A1: the whole MC loop in one launch
+
+   adcp_mc_loop() and everything it calls live in energy_device.h, so there is
+   no transcription here: the kernel calls the engine's own code and the diff
+   against the host run is the test (docs/device-resident-loop.md, "The memory
+   plan, measured").
+
+   Memory is USM *shared* throughout.  The structs are pointer-heavy -- Chain
+   has four array pointers, Chaint four, Biasmap one, model_params three -- so
+   "copy the struct" was never available; what travels is a *view*: the host
+   struct with its scalars and its pointers rewritten to shared arrays.  Shared
+   rather than device memory so the host builds the mirror in place and reads the
+   result back with no copy at all.  Slower per byte, irrelevant for one
+   work-item, and it removes a whole class of bug: forgetting to copy one array
+   back does not fail, it drifts.
+
+   Deliberately not mirrored: Chain.flex_data (four fields are read from a Chain
+   and flex_data is not one of them) and model_params.vdw_function (a NULL
+   function pointer nothing calls -- step 46's dispatch rewrite removed the call
+   sites).  Everything else the kernel can reach is here.
+
+   simulation_params is ~20 KB -- MC_lookup_table alone is 4096 ints -- past the
+   4 KB kernel-argument limit, so it goes as a pointer into shared memory rather
+   than by value.  The rest are small and go by value.
+   ====================================================================== */
+
+/* How many draws to allow per MC step.  The measured average is 21.3 (10 639 487
+   draws over 500 000 steps, docs/device-resident-loop.md), so this is a ~3x
+   margin.  It is not a guess that has to hold: adcp_rand_draw() stops at the cap
+   and keeps counting, and adcp_mc_run_device() fails the launch when the cursor
+   ends above it, so a case that needs more is reported, not silently truncated. */
+#define ADCP_MC_DRAWS_PER_STEP 64
+
+namespace {
+
+/* Shared-memory mirror of one Chain.  AA is flat (eight vec3, two doubles,
+   three ints, a char) and triplet is double[3][3], so the four arrays are
+   byte-copyable; the struct is not, because its pointers would still be host
+   addresses.  The triplet arrays are allocated as doubles and cast, rather than
+   asking malloc_shared for an array type. */
+struct McChain {
+	AA *aa = nullptr;
+	double *xaa = nullptr, *xaa_prev = nullptr;
+	double *erg = nullptr;
+	int naa = 0, nchains = 0;
+
+	bool alloc(sycl::queue &q, int NAA, int Nchains)
+	{
+		naa = NAA;
+		nchains = Nchains;
+		aa = sycl::malloc_shared<AA>((size_t)naa, q);
+		xaa = sycl::malloc_shared<double>((size_t)naa * 9, q);
+		xaa_prev = sycl::malloc_shared<double>((size_t)(nchains + 1) * 9, q);
+		erg = sycl::malloc_shared<double>((size_t)naa * (size_t)naa, q);
+		return aa != nullptr && xaa != nullptr && xaa_prev != nullptr && erg != nullptr;
+	}
+	void load(const Chain *c) const
+	{
+		memcpy(aa, c->aa, (size_t)naa * sizeof(AA));
+		memcpy(xaa, c->xaa, (size_t)naa * 9 * sizeof(double));
+		memcpy(xaa_prev, c->xaa_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
+		memcpy(erg, c->erg, (size_t)naa * (size_t)naa * sizeof(double));
+	}
+	void store(Chain *c) const
+	{
+		memcpy(c->aa, aa, (size_t)naa * sizeof(AA));
+		memcpy(c->xaa, xaa, (size_t)naa * 9 * sizeof(double));
+		memcpy(c->xaa_prev, xaa_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
+		memcpy(c->erg, erg, (size_t)naa * (size_t)naa * sizeof(double));
+	}
+	Chain view(const Chain *c) const
+	{
+		Chain d = *c;
+		d.aa = aa;
+		d.xaa = (triplet *)xaa;
+		d.xaa_prev = (triplet *)xaa_prev;
+		d.erg = erg;
+		d.flex_data = nullptr;	/* the machinery never reads it */
+		return d;
+	}
+	void release(sycl::queue &q)
+	{
+		if (aa) sycl::free(aa, q);
+		if (xaa) sycl::free(xaa, q);
+		if (xaa_prev) sycl::free(xaa_prev, q);
+		if (erg) sycl::free(erg, q);
+		aa = nullptr; xaa = nullptr; xaa_prev = nullptr; erg = nullptr;
+	}
+};
+
+/* Chaint's four arrays.  Sizes are aat_init()'s and adcp_run_replicas()'s:
+   ergt is 5 * NAA * NAA, xaat_prev is Nchains + 1. */
+struct McChaint {
+	double *xaat = nullptr, *xaat_prev = nullptr;
+	AA *aat = nullptr;
+	double *ergt = nullptr;
+	int naa = 0, nchains = 0;
+
+	bool alloc(sycl::queue &q, int NAA, int Nchains)
+	{
+		naa = NAA;
+		nchains = Nchains;
+		xaat = sycl::malloc_shared<double>((size_t)naa * 9, q);
+		xaat_prev = sycl::malloc_shared<double>((size_t)(nchains + 1) * 9, q);
+		aat = sycl::malloc_shared<AA>((size_t)naa, q);
+		ergt = sycl::malloc_shared<double>((size_t)5 * naa * naa, q);
+		return xaat != nullptr && xaat_prev != nullptr && aat != nullptr && ergt != nullptr;
+	}
+	void load(const Chaint *c) const
+	{
+		memcpy(xaat, c->xaat, (size_t)naa * 9 * sizeof(double));
+		memcpy(xaat_prev, c->xaat_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
+		memcpy(aat, c->aat, (size_t)naa * sizeof(AA));
+		memcpy(ergt, c->ergt, (size_t)5 * naa * naa * sizeof(double));
+	}
+	void store(Chaint *c) const
+	{
+		memcpy(c->xaat, xaat, (size_t)naa * 9 * sizeof(double));
+		memcpy(c->xaat_prev, xaat_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
+		memcpy(c->aat, aat, (size_t)naa * sizeof(AA));
+		memcpy(c->ergt, ergt, (size_t)5 * naa * naa * sizeof(double));
+	}
+	Chaint view(const Chaint *c) const
+	{
+		Chaint d = *c;
+		d.xaat = (triplet *)xaat;
+		d.xaat_prev = (triplet *)xaat_prev;
+		d.aat = aat;
+		d.ergt = ergt;
+		return d;
+	}
+	void release(sycl::queue &q)
+	{
+		if (xaat) sycl::free(xaat, q);
+		if (xaat_prev) sycl::free(xaat_prev, q);
+		if (aat) sycl::free(aat, q);
+		if (ergt) sycl::free(ergt, q);
+		xaat = nullptr; xaat_prev = nullptr; aat = nullptr; ergt = nullptr;
+	}
+};
+
+/* Biasmap: read-only during sampling (energy_matrix_calculate fills it before
+   the loop), so nothing is copied back. */
+struct McBiasmap {
+	double *distb = nullptr;
+	int naa = 0;
+
+	bool alloc(sycl::queue &q, const Biasmap *b)
+	{
+		naa = b->NAA;
+		distb = sycl::malloc_shared<double>((size_t)naa * (size_t)naa, q);
+		return distb != nullptr;
+	}
+	void load(const Biasmap *b) const
+	{
+		memcpy(distb, b->distb, (size_t)naa * (size_t)naa * sizeof(double));
+	}
+	Biasmap view(const Biasmap *b) const
+	{
+		Biasmap d = *b;
+		d.distb = distb;
+		return d;
+	}
+	void release(sycl::queue &q)
+	{
+		if (distb) sycl::free(distb, q);
+		distb = nullptr;
+	}
+};
+
+/* simulation_params and the three model_params pointers the machinery
+   dereferences.  The struct is copied whole -- FILE * members and all, since the
+   device never touches them -- and only those three are repointed. */
+struct McParams {
+	simulation_params *sp = nullptr;
+	char *seq = nullptr, *sequence = nullptr;
+	sidechain_properties_ *scp = nullptr;
+	double *gg = nullptr, *gng = nullptr;
+
+	bool alloc(sycl::queue &q, const simulation_params *src)
+	{
+		sp = sycl::malloc_shared<simulation_params>(1, q);
+		if (sp == nullptr)
+			return false;
+		*sp = *src;
+
+		if (src->seq != nullptr) {
+			seq = sycl::malloc_shared<char>(strlen(src->seq) + 1, q);
+			if (seq == nullptr)
+				return false;
+			strcpy(seq, src->seq);
+			sp->seq = seq;
+		}
+		if (src->sequence != nullptr) {
+			sequence = sycl::malloc_shared<char>(strlen(src->sequence) + 1, q);
+			if (sequence == nullptr)
+				return false;
+			strcpy(sequence, src->sequence);
+			sp->sequence = sequence;
+		}
+		if (src->protein_model.sidechain_properties != nullptr) {
+			scp = sycl::malloc_shared<sidechain_properties_>(31, q);
+			if (scp == nullptr)
+				return false;
+			memcpy(scp, src->protein_model.sidechain_properties, 31 * sizeof(sidechain_properties_));
+			sp->protein_model.sidechain_properties = scp;
+		}
+		if (src->protein_model.vdw_gamma_gamma_cutoff != nullptr) {
+			gg = sycl::malloc_shared<double>(702, q);
+			if (gg == nullptr)
+				return false;
+			memcpy(gg, src->protein_model.vdw_gamma_gamma_cutoff, 702 * sizeof(double));
+			sp->protein_model.vdw_gamma_gamma_cutoff = gg;
+		}
+		if (src->protein_model.vdw_gamma_nongamma_cutoff != nullptr) {
+			gng = sycl::malloc_shared<double>(702, q);
+			if (gng == nullptr)
+				return false;
+			memcpy(gng, src->protein_model.vdw_gamma_nongamma_cutoff, 702 * sizeof(double));
+			sp->protein_model.vdw_gamma_nongamma_cutoff = gng;
+		}
+		return true;
+	}
+	/* The loop writes seven fields of this struct -- the amplitude and
+	   acceptance bookkeeping and the move table it may fill -- so they come
+	   back.  The host-only run would have them; a device run that left them
+	   behind would diverge the moment the host touched one again. */
+	void store(simulation_params *dst) const
+	{
+		dst->amplitude = sp->amplitude;
+		dst->acceptance = sp->acceptance;
+		dst->accept_counter = sp->accept_counter;
+		dst->reject_counter = sp->reject_counter;
+		dst->MC_lookup_table_filled = sp->MC_lookup_table_filled;
+		memcpy(dst->MC_lookup_table, sp->MC_lookup_table, sizeof(dst->MC_lookup_table));
+		memcpy(dst->MC_lookup_table_n, sp->MC_lookup_table_n, sizeof(dst->MC_lookup_table_n));
+	}
+	void release(sycl::queue &q)
+	{
+		if (sp) sycl::free(sp, q);
+		if (seq) sycl::free(seq, q);
+		if (sequence) sycl::free(sequence, q);
+		if (scp) sycl::free(scp, q);
+		if (gg) sycl::free(gg, q);
+		if (gng) sycl::free(gng, q);
+		sp = nullptr; seq = nullptr; sequence = nullptr; scp = nullptr; gg = nullptr; gng = nullptr;
+	}
+};
+
+/* The replica: eleven swap Chains (each a full Chain), its own chain and chaint,
+   and the scalars.  swapChains becomes a shared array of *views*, because the
+   kernel walks it as Chain pointers. */
+struct McReplica {
+	adcp_replica *rep = nullptr;
+	Chain *swap_view = nullptr;
+	McChain own;
+	McChaint ownc;
+	McChain swap[ADCP_REPLICA_SWAP_LENGTH + 1];
+
+	bool alloc(sycl::queue &q, const adcp_replica *src, int NAA, int Nchains)
+	{
+		int i;
+		rep = sycl::malloc_shared<adcp_replica>(1, q);
+		swap_view = sycl::malloc_shared<Chain>(ADCP_REPLICA_SWAP_LENGTH + 1, q);
+		if (rep == nullptr || swap_view == nullptr)
+			return false;
+		if (!own.alloc(q, NAA, Nchains))
+			return false;
+		if (!ownc.alloc(q, NAA, Nchains))
+			return false;
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+			if (!swap[i].alloc(q, src->swapChains[i]->NAA, src->swapChains[i]->Nchains))
+				return false;
+		return true;
+	}
+	void load(const adcp_replica *src, const Chain *chain, const Chaint *chaint)
+	{
+		int i;
+		*rep = *src;
+		rep->trial = nullptr;	/* unused by the loop */
+		own.load(chain);
+		rep->chain = own.view(chain);
+		ownc.load(chaint);
+		rep->chaint = ownc.view(chaint);
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
+			swap[i].load(src->swapChains[i]);
+			swap_view[i] = swap[i].view(src->swapChains[i]);
+			rep->swapChains[i] = &swap_view[i];
+		}
+	}
+	/* Copy the scalars back and leave the host's own pointers alone.  Copying
+	   the whole struct and restoring them is what keeps this from rotting as
+	   fields are added: the loop writes fifteen of them today. */
+	void store(adcp_replica *dst) const
+	{
+		Chain *hswap[ADCP_REPLICA_SWAP_LENGTH + 1];
+		Chain *htrial = dst->trial;
+		Chain hchain = dst->chain;
+		Chaint hchaint = dst->chaint;
+		int i;
+
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+			hswap[i] = dst->swapChains[i];
+		*dst = *rep;
+		dst->trial = htrial;
+		dst->chain = hchain;
+		dst->chaint = hchaint;
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
+			dst->swapChains[i] = hswap[i];
+			swap[i].store(hswap[i]);
+		}
+	}
+	void release(sycl::queue &q)
+	{
+		int i;
+		if (rep) sycl::free(rep, q);
+		if (swap_view) sycl::free(swap_view, q);
+		own.release(q);
+		ownc.release(q);
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+			swap[i].release(q);
+		rep = nullptr;
+		swap_view = nullptr;
+	}
+};
+
+}	/* namespace */
+
+/* Run adcp_mc_loop() on the device exactly as the host would run it, and leave
+   the host objects as the host run would have left them -- including the rand()
+   stream, which is put back where the loop left it rather than where the fill
+   left it.  Returns 0 on success, -1 when the device path cannot be set up and
+   -2 when the RNG buffer ran out: a truncated run must never be mistaken for a
+   result.  Driven by ADCP_MC_DEVICE in main.c; the A1 gate is the diff between
+   the two runs. */
+int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
+		       Biasmap *biasmap, simulation_params *sim_params)
+{
+	sycl::queue &q = dev_queue();
+	McReplica mrep;
+	McParams mpar;
+	McBiasmap mbias;
+	Chain *cview = nullptr;
+	Chaint *tview = nullptr;
+	Biasmap *bview = nullptr;
+	/* Declared here, not next to the launch: a goto may not jump over an
+	   initialisation, and the failure path is a goto. */
+	adcp_replica *rdev = nullptr;
+	simulation_params *spdev = nullptr;
+	const size_t steps = (size_t)sim_params->stretch * (size_t)sim_params->pace;
+	const size_t cap = steps * ADCP_MC_DRAWS_PER_STEP + 4096;
+	size_t taken, i;
+	int rc = 0;
+
+	/* The machinery's scratch arrays are fixed-size on the device (energy.h);
+	   refusing here is what keeps that bound from being exceeded silently. */
+	if (chain->NAA > ADCP_MAX_NAA) {
+		fprintf(stderr, "SYCL: A1 device run refuses a %d-residue chain; the device"
+			" scratch is bounded at ADCP_MAX_NAA=%d (energy.h)\n",
+			chain->NAA, ADCP_MAX_NAA);
+		return -1;
+	}
+	if (!mpar.alloc(q, sim_params))
+		goto fail;
+	if (!mbias.alloc(q, biasmap))
+		goto fail;
+	if (!mrep.alloc(q, rep, chain->NAA, chain->Nchains))
+		goto fail;
+
+	cview = sycl::malloc_shared<Chain>(1, q);
+	tview = sycl::malloc_shared<Chaint>(1, q);
+	bview = sycl::malloc_shared<Biasmap>(1, q);
+	if (cview == nullptr || tview == nullptr || bview == nullptr)
+		goto fail;
+
+	mrep.load(rep, chain, chaint);
+	mbias.load(biasmap);
+	*cview = mrep.own.view(chain);
+	*tview = mrep.ownc.view(chaint);
+	*bview = mbias.view(biasmap);
+
+	adcp_rng_fill(cap);
+
+	/* Hoisted so the closure carries five pointers rather than the whole
+	   mirror struct (which would be copied into the kernel's argument block). */
+	rdev = mrep.rep;
+	spdev = mpar.sp;
+
+	q.single_task([=]() {
+		adcp_mc_loop(rdev, cview, tview, bview, spdev);
+	}).wait();
+
+	taken = adcp_rng_taken();
+	if (taken > cap) {
+		fprintf(stderr,
+			"SYCL: A1 RNG buffer exhausted -- %zu draws for %zu steps, cap %zu."
+			"  Raise ADCP_MC_DRAWS_PER_STEP; this run is not a result.\n",
+			taken, steps, cap);
+		rc = -2;
+	} else {
+		/* The fill took cap values out of the host stream and the loop used
+		   taken of them; discarding the rest leaves the stream exactly where
+		   the host loop would have left it. */
+		for (i = taken; i < cap; i++)
+			(void)rand();
+	}
+
+	mrep.store(rep);
+	mpar.store(sim_params);
+	mrep.own.store(chain);
+	mrep.ownc.store(chaint);
+
+	if (cview) sycl::free(cview, q);
+	if (tview) sycl::free(tview, q);
+	if (bview) sycl::free(bview, q);
+	mrep.release(q);
+	mpar.release(q);
+	mbias.release(q);
+	return rc;
+
+fail:
+	if (cview) sycl::free(cview, q);
+	if (tview) sycl::free(tview, q);
+	if (bview) sycl::free(bview, q);
+	mrep.release(q);
+	mpar.release(q);
+	mbias.release(q);
+	fprintf(stderr, "SYCL: A1 device run could not be set up (out of shared memory?)\n");
+	return -1;
+}
+
 #endif /* USE_SYCL */

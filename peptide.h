@@ -94,9 +94,14 @@ typedef struct _Chain {
  */
 #ifdef ADCP_DEVICE
 
-extern unsigned *g_randbuf;
-extern unsigned *g_randidx;	/* shared cursor; see the note in vec3.h */
-#define adcp_rand(c)	   ((int)(g_randbuf[(*g_randidx)++]))
+/* The draw itself is adcp_rand_draw() in vec3.h -- one cursor, one exhaustion
+   rule, so this macro and ADCP_RAND() cannot drift apart again.  That header
+   has to come first in a device translation unit; the guard makes the ordering
+   a compile error rather than a link error about a missing symbol. */
+#ifndef ADCP_DEVICE_RAND_READY
+#error "device translation units must include vec3.h before peptide.h"
+#endif
+#define adcp_rand(c)	   adcp_rand_draw()
 #define ADCP_RAND_MAX	   ((double)(RAND_MAX))
 
 static inline unsigned adcp_rng_next(unsigned *s)

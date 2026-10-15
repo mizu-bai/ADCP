@@ -84,4 +84,11 @@ struct adcp_replica {
 void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params);
 #endif
 
+#ifdef USE_SYCL
+/* The same loop in one device launch, defined in sycl_score.cpp (A1).  Declared
+   only for a SYCL build, where that translation unit exists; main.c calls it
+   when ADCP_MC_DEVICE is set.  Returns 0 when the loop ran on the device. */
+int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params);
+#endif
+
 #endif /* ADCP_REPLICA_H */
