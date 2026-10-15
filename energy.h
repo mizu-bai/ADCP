@@ -16,17 +16,9 @@
    residue, so the chain length bounds it.  Fixed buffers, not malloc -- the
    device build has no allocator. */
 #define MAX_SSBOND_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
-#define MAX_RGY_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
-#define MAX_RGY_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
-#define MAX_RGY_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
-#define MAX_RGY_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
-#define MAX_RGY_RES 32
-/* Same bound for secondary_radius_of_gyration()'s per-state buffers. */
+/* Same bound for secondary_radius_of_gyration()'s per-state buffers.  This
+   block was inserted once per pass while A1 was moving the buffers, six times
+   over; identical redefinitions are legal C, so nothing complained. */
 #define MAX_RGY_RES 32
 
 extern const double hbond_cutoff;
@@ -45,6 +37,12 @@ void energy_matrix_calculate(Chain *, Biasmap *, model_params *mod_params);
 double totenergy(Chain *chain);
 double locenergy(Chain *chain);
 double extenergy(Chain *chain);
+/* Same reason: allowed()'s body is in energy_device.h, which only energy.c
+   includes on the host, so metropolis.c was calling it through an implicit
+   declaration.  It returns int, which is what the implicit rule assumes, so
+   nothing moved -- but the identical mistake on vdw_fn() (a non-int return)
+   silently produced garbage energies and a false "Track B" verdict. */
+int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int start, int end, double logLstar, double *currE, simulation_params *sim_params);
 #endif
 double firstlastenergy(Chain *chain);
 
@@ -108,11 +106,24 @@ struct sim_state {
 
 extern struct map_state g_map;
 
+#ifdef ADCP_DEVICE
+/* The device has no thread-local storage and a kernel cannot reach another
+   translation unit's globals, so the two values live in the replica -- which is
+   what they are: one replica's running best.  adcp_mc_loop() is the only device
+   code that names g_sim, and `rep` is in scope there, so the mapping is exact
+   and per-replica (K replicas in A2 get K copies for free).  A rename was tried
+   before and moved the golden hash: it read rep->targetBest, which main.c never
+   initialises.  Here the launcher fills rep->sim from g_sim before the launch
+   and reads it back after, so there is nothing uninitialised to read.
+   On the host the name stays the thread-local global below, unchanged. */
+#define g_sim (rep->sim)
+#else
 /* Thread-local: with K replicas in one process each thread samples its own
    chain, and this is the only global the sampling code writes.  Declared
    __thread here and defined __thread in energy.c, so a single-threaded run
    is byte-identical to before. */
 extern __thread struct sim_state g_sim;
+#endif
 
 double lower_gridenergy(double);
 void gridbox_initialise();

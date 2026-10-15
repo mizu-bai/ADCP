@@ -34,9 +34,13 @@ struct adcp_replica {
 	Chaint			 chaint;
 	Chain			*trial;		/* chain2 in the old code */
 
-	/* the two former globals */
-	double			 targetBest;
-	double			 currTargetEnergy;
+	/* the two former globals.  They are one replica's running best and its
+	   current target energy, so on the device they *are* g_sim: energy.h maps
+	   the name to this field there, which is what makes adcp_mc_loop()'s
+	   writes land in the replica rather than in a thread-local global a kernel
+	   cannot have.  Nothing on the host reads this field yet -- main.c still
+	   owns g_sim -- so the change of shape is invisible to the C99 build. */
+	struct sim_state		 sim;
 
 	/* annealing and stuck detection */
 	double			 lastTargetEnergy;
@@ -69,5 +73,15 @@ struct adcp_replica {
 	double			 rmsdCutoff;
 	char			 swapname[12];
 };
+
+/* adcp_mc_loop()'s body is in energy_device.h, which only energy.c includes on
+   the host -- so main.c called it through an implicit declaration (it returns
+   void, and the implicit int happened to be ignored).  Declared here rather
+   than in energy.h because it takes this header's type; guarded because under
+   ADCP_DEVICE it is static inline in the including unit, and a non-static
+   declaration before a static definition is an error. */
+#ifndef ADCP_DEVICE
+void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint *chaint, Biasmap *biasmap, simulation_params *sim_params);
+#endif
 
 #endif /* ADCP_REPLICA_H */
