@@ -1599,8 +1599,15 @@ ADCP_DEV_INLINE double global_energy(int start, int end, Chain *chain, Chaint *c
 /* The two vdW potentials, selected once per caller.  vdw.c used to assign a
    function pointer (vdw_fn) and call through it at ~150 call sites; device
    code cannot call through a pointer, so the selection is a direct branch
-   here and vdw.c defines vdw_fn as a macro over this. */
-double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+   here and vdw.c defines vdw_fn as a macro over this.
+
+   ADCP_DEV_INLINE, which is empty on the host -- so energy.c's single
+   definition is unchanged and vdw.c still links against it -- and static inline
+   in the device translation unit.  Without it the device object carries an
+   external copy of both, and the link fails with "multiple definition of
+   vdw_hard_cutoff" against energy.o: the device pass compiles this file for the
+   host as well, and a plain definition here is a second one there. */
+ADCP_DEV_INLINE double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double p = Rmin;
 	double dis2, sqp;
@@ -1625,7 +1632,7 @@ double vdw_hard_cutoff(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_r
    depth: the energy at the minimum energy separation, that is the depth of the potential well
    vdw_rel_cutoff: the cutoff of the potential is (Rmin * vdw_rel_cutoff)
    energy_shift: the energy at the cutoff, to be subtracted to have continuous a function */
-double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
+ADCP_DEV_INLINE double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, double vdw_rel_cutoff, double energy_shift, double clash_energy_at_hard_cutoff)
 {
 	double dis2, p6; // p12;
 	int clashing = 0;
