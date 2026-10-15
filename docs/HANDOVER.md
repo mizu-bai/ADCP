@@ -287,12 +287,41 @@ one context carries them all, and the dispatch is paid once per chain rather tha
 once per energy call.  The design, the four phases and the gate each one has to
 pass are in `docs/device-resident-loop.md`; in short:
 
-| phase | what | gate |
+| phase | what | outcome |
 |---|---|---|
 | **A0** | the stepping loop becomes a function with an explicit interface | **done**: `adcp_mc_loop`, `efcd981`, golden hash unmoved |
-| **A1** | that function compiled for the device, whole chain in one kernel, RNG draws still from a host-filled buffer | byte-identical output against the host path |
-| **A2** | K chains as K work-groups of one launch | a K=4 run equals four single-chain runs |
-| **B** | the RNG on the device -- this changes the science | the ensemble licence: 30 pool pairs, the counters, the candidate distributions |
+| **A1** | that function compiled for the device, whole chain in one kernel, RNG draws from a host-filled buffer | **built and running** (`adcp_mc_run_device`, 2026-10-15).  Not byte-identical, and the gate written here was unachievable -- see below |
+| **A2** | K chains as K work-groups of one launch | not attempted |
+| **B** | the RNG on the device -- this changes the science | not attempted; the arm tooling is ready (`scripts/analysis/install_suite_arm.sh`, `submit_a1_pools.sh`) |
+
+**A1's gate was wrong, and measuring said so.**  The device's `sin/cos/exp/atan2`
+are libdevice's and the host's are glibc's; they differ in the last place for
+15.8%, 15.7%, 6.2% and 27.9% of 200 000 inputs (`scripts/sycl/test_math.sh`).  The
+energy path uses only `+ - * /` and `sqrt` and agrees exactly -- totE and extE for
+the same chain match to the last digit -- but the move path draws through
+`sin_cos`, `atan2` and `exp`, so one ULP flips an accept/reject and the
+trajectories separate.  Byte identity is available for the energy and not for the
+sampling, which is exactly the split section 2 draws between the tracks.
+
+**And the kernel found five engine fragilities**, invisible on the host because
+its trajectory misses them.  `RAND_MAX` was **0 in the device translation unit**
+(so `discrete = 2.0 / RAND_MAX` and every `adcp_rand(chain) / RAND_MAX` in the
+machinery were inf, which silently invalidated every device number taken before
+it), and `ramabias`'s table index (32580 of 32400), the amplitude clamp (negative
+direction only), `normalize`'s zero-length axis, `vdw_lj`'s `Rmin2/dis2` and
+`hydrophobic_low`'s zero cutoff range are all undefined.  Each is now behind a
+build switch (`ADCP_RAMA_CLAMP`, `ADCP_AMP_CLAMP`, `ADCP_AXIS_GUARD`,
+`ADCP_VDW_GUARD`, `ADCP_HYDRO_GUARD`) so a control arm stays byte-identical to the
+stored baseline, and each guard revealed the next.
+
+**The number that is still missing.**  On a quiet card, single process: the host
+loop 2 000 steps/s, the device loop 625.  At the pool shape the comparison needs
+MPS (section 4), and the twenty-process jobs run for this did not start it -- so
+their aggregates are timesliced and say nothing about a node.  The bar is section
+3's own measurement of the host path with MPS: 37 672 steps/s aggregate, **0.56x a
+CPU node**.  The device loop's pool-shape figure is therefore **open**, and
+measuring it with MPS is the first thing a session that resumes this should do;
+the guards are already written.
 
 Scope is smaller than it looks: only the **`Opt == 1`** branch of `simulate()` has
 to be supported, and every production invocation in this project passes `Opt=1`.
@@ -312,10 +341,15 @@ Read three things: this file (**section 4 is the operating manual**),
 commits.  Nothing else in the history is needed -- that is the point of the
 commit messages.
 
-**State.**  A1 is under way: the geometry chain, `reModNum`, `cyclic_energy`,
-`stress`, `ramabias` and `proline` are shared (steps 2-16; `docs/device-resident-loop.md`
-carries the list and what is left), and the move machinery itself has not moved
-yet.  Tree clean, `make check` green with
+**State.**  A1 is **built and stopped** (2026-10-15).  `adcp_mc_run_device()` runs
+the whole MC loop in one device launch; the USM mirror, the host-filled RNG buffer
+and the diagnostics are in `sycl_score.cpp`.  `docs/device-resident-loop.md`
+carries the eight device faults it took to get it running at all, the
+transcendental measurement that makes byte identity impossible on the move path,
+the five engine fragilities it exposed with the build switches that guard them,
+and the throughput question that is still open.  The line stopped on the
+robustness cost -- each guard revealed the next -- and **not** on speed: its
+pool-shape number needs MPS and nobody has run it.  Tree clean, `make check` green with
 `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` -- that hash is
 the anchor, not any commit name: **check it, do not read one here** (`git log
 --oneline -3`).  Three gates are needed now: `make check` (host), `sh

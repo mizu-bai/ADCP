@@ -632,27 +632,40 @@ bug that had silently invalidated every device number taken so far:
     measurement above.  Each guard revealed the next, and there is no reason to
     think the last one has been found.
 
-Then the number that settles it.  Single-process figures are *misleading* here,
-and the first version of this paragraph drew the wrong conclusion from them: a
-resident kernel runs one work-item, so one process leaves the card idle and looks
-slow, while twenty of them co-reside.  Measured on the same nodes, at the shape a
-pool actually has (twenty replicas, one process each):
+Then throughput -- and this paragraph has been wrong twice, in a way worth
+keeping in the file, because both mistakes are easy to repeat.
 
-    path                               1 process   20 processes
-    native CPU engine (node01, 20 cores)  7 692       27 397 steps/s
-    SYCL host loop (GPU node, 20 cores)   2 000        1 058 steps/s
-    SYCL device loop (GPU node)             625        5 128 steps/s
+The first version compared *single-process* numbers and concluded the resident
+kernel was slower than the host loop.  The second compared *twenty-process*
+numbers and concluded the opposite, by 4.8x.  Both are wrong:
 
-So the device loop is the *best* GPU path -- 4.8x the host loop, which
-anti-scales with concurrency -- and it is still 5.3x slower than one CPU node
-doing the same work.  The resident kernel was the entire performance argument for
-this line, and against the machine it would replace it loses by a factor of five,
-on a node that costs more.  By the protocol's own worked example -- level 1a,
-"no drift, and no speed either, so it was rejected" -- an arm that is neutral and
-slower is rejected regardless of what the pools say.
+  * a resident kernel runs one work-item, so a single process leaves the card
+    idle and a single-process figure understates it badly; and
+  * **these nodes do not start MPS by default** (HANDOVER section 4).  The
+    twenty-process jobs run for this did not start it, so their aggregates are
+    *timesliced* -- the processes took turns -- and cannot be compared with a CPU
+    node at all.  The numbers were:
 
-(The Track-B run would have been cheaper than first estimated: at 5 128 steps/s a
-30-pool arm is ~33 GPU-hours, not 60-100.  The verdict does not change.)
+        path                                 1 process   20 processes
+        native CPU engine (node01, 20 cores)    7 692       27 397 steps/s
+        SYCL host loop (GPU node, 20 cores)     2 000        1 058   <- timesliced
+        SYCL device loop (GPU node)               625        5 128   <- timesliced
+
+What is valid from those runs is the single-process column, on a quiet card (the
+HANDOVER's own quiet-card figure for the host path is 3 188).  What is valid at
+the pool shape is the HANDOVER's MPS measurement of the *host* path: 32 processes
+on one 4090, 37 672 steps/s aggregate against a CPU node's ~67 000, **0.56x a
+node**.  That is the bar.  **The device loop's pool-shape figure has not been
+measured** -- it needs the MPS recipe in HANDOVER section 4 -- and it is the first
+thing any session resuming this should run.
+
+So the line stops for the reason that is established, and not for speed: the
+kernel needs an open-ended robustness pass on the engine -- five guards so far,
+each revealing the next -- because its trajectory *must* differ from the host's
+and the engine is undefined on the configurations that opens up.  That is
+unbounded work in what is supposed to be a port, and what it buys is a path whose
+production number nobody has taken.  Whoever resumes: measure it with MPS first;
+if it beats 0.56x a node by a useful margin, the guards are already written.
 
 So the device-resident line stops here, on measurement rather than on effort.  The
 kernel, the mirror, the RNG buffer and the diagnostics stay in the tree: the
