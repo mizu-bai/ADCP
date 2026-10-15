@@ -443,35 +443,89 @@ Beyond A1: simulate() and the swap pool stay in metropolis.c -- phase A2/A3.
 What the kernel wrapper needs (the piece after A1, measured 2026-10-15)
 ---------------------------------------------------------------------
 
-A1 is done: every machine function, the energy graph and adcp_mc_loop are in
-energy_device.h, no live g_sim reference is left in it, and all three gates pass
-(make check's golden, devcheck, devgate).  What does not exist yet is anything
-that runs on a device.  These are the concrete things it needs, each found by
-looking rather than assuming:
+A1 put every machine function, the energy graph and adcp_mc_loop() in
+energy_device.h, and all three gates pass (make check's golden, devcheck,
+devgate).  What does not exist yet is anything that runs on a device.  The first
+version of this list was wrong in three places; each correction came from
+reading the code, not from a gate:
 
-  * _Chain is pointer-heavy: AA *aa, triplet *xaa, triplet *xaa_prev, double *erg,
-    FLEX_data *flex_data.  It cannot be copied to a device as bytes; each array
-    needs its own USM allocation and a deep copy, and the kernel needs the device
-    addresses in its Chain.  Nothing in the tree does this yet.
-  * _Chain already has an "unsigned rng; /* device RNG stream; unused on the
-    host */" field, left by the earlier phase-B sketch.  It is not the buffer
-    cursor.
-  * ADCP_RAND() has five call sites, all inside moved bodies: two in bias(),
-    two in randvector(), one in sidechain_dihedral().  Its device branch reads
-    g_randbuf[g_randidx++] -- a single global cursor -- which a kernel cannot
-    use with more than one work-item.  The cursor has to become per-chain or
-    per-replica.  Those three functions do not all have a chain in scope (bias
-    takes a Biasmap, an AA pair and mod_params), so this is a small version of
-    the threading problem that step 82 avoided for g_sim.
-  * g_randbuf and g_randidx are defined (sycl_score.cpp, step 79) and compiled
-    (devgate passes), but nothing fills the buffer.  The fill is host code: draw
-    rand() into the buffer in the order the host engine would take it.  The size
-    is known -- 21.3 draws per step on average, so 85 KB per 1,000-step batch.
+  * the two RNG macros did not read one stream.  ADCP_RAND() (vec3.h) read the
+    host-filled buffer while adcp_rand() (peptide.h) was still the phase-B
+    per-chain xorshift -- and the machinery uses both, 7 live adcp_rand sites
+    against 5 ADCP_RAND sites in energy_device.h.  A device run would have
+    diverged at the first draw with every gate green, because each macro is
+    right in isolation.  Both read g_randbuf under ADCP_DEVICE now (428211f).
+  * "no live g_sim reference is left in it" was true of allowed() after step 82,
+    but never of adcp_mc_loop(): step 81 moved the loop's state to the replica,
+    moved the golden hash, and was reverted (90a34a8), leaving 35 live g_sim
+    references in the loop.  Under ADCP_DEVICE the name now maps to rep->sim
+    (448e6be) -- per-replica state, exact because adcp_mc_loop() is the only
+    device code that names g_sim and `rep` is in scope there.  The launcher
+    fills rep->sim from g_sim before the launch and reads it back after; the
+    earlier failure was reading a replica field main.c never initialises.
+  * g_randbuf and g_randidx are defined (sycl_score.cpp, step 79), compiled
+    (devgate passes) and now filled by adcp_rng_fill() (5410173, 12dca9a).  The
+    fill is host code: draw rand() into the buffer in the order the host engine
+    would take it.  The size is known -- 21.3 draws per step on average, so
+    85 KB per 1,000-step batch.  The *cursor* is still a single global: correct
+    for A1's one-work-item launch, wrong for A2's K, and left explicit rather
+    than guessed at.
   * the verification harness does not exist either.  A1's device gate is not a
     file hash: the same case must agree on every counter and every ATOM record,
     with energies to the last ULP (measured before A1: 7 of 2287 output lines
     differed in extE's last digit).  Something has to run the kernel and diff
     that against the host run.
+
+The memory plan, measured
+-------------------------
+
+What the kernel touches was extracted mechanically: strip comments and string
+literals from energy_device.h, collect every `X->field` for the five parameters,
+and intersect with the struct definitions.  The counts are distinct fields, not
+uses:
+
+    chain->         4 real    NAA aa xaa xaa_prev        (Erg is a macro)
+    chaint->        3 real    xaat xaat_prev aat         (ADCP_ERGT is a macro)
+    biasmap->       2         NAA distb
+    sim_params->    21        of which seq, sequence are char *
+    protein_model.  7         of which sidechain_properties is a pointer
+    mod_params->    93        of which two are pointers (below)
+    rep->           17        of which swapChains is 11 Chains
+
+So the upload is three layers:
+
+  * read-only, identical for every chain, uploaded once: simulation_params by
+    value with seq and sequence copied; protein_model.sidechain_properties
+    (31 entries, indexed by convert_to_index() = id - 'A' + 1);
+    protein_model.vdw_gamma_gamma_cutoff and vdw_gamma_nongamma_cutoff (702
+    doubles each, index (a->id - '@') * 26 + (b->id - '@') - 1, and NULL when
+    use_gamma_atoms == NO_GAMMA -- the mirror has to keep them NULL, not
+    allocate zeroes); plus the grid maps and rotamer libraries that are already
+    resident.  simulation_params is ~20 KB (MC_lookup_table is 4096 ints), past
+    the 4 KB kernel-argument limit, so it is passed as a pointer into device
+    memory whose pointer fields already hold device addresses.
+  * per-chain mutable state: Chain's four arrays -- aa[NAA], xaa[NAA],
+    xaa_prev[Nchains+1], erg[NAA*NAA] -- and Chaint's four -- xaat[NAA],
+    xaat_prev[Nchains+1], aat[NAA], ergt[NAA*NAA].  AA is flat (eight vec3, two
+    doubles, three ints, a char; no pointers) and triplet is double[3][3], so
+    both arrays are byte-copyable.  Sizes from allocmem_chain() and main.c:752.
+  * per-replica: the 17 scalar fields, swapEnergy[11], and swapChains[11] --
+    each a full Chain needing the per-chain treatment.
+
+Two things the first list got wrong in the other direction:
+
+  * protein_model.vdw_function is a function pointer, and it is NULL and never
+    called: params.c sets it NULL, probe.c builds its own local pointer, and
+    step 46's dispatch rewrite turned the call sites into a branch.  Nothing to
+    upload -- and the upload must not try.
+  * Chain.flex_data is a pointer the machinery never reads (four fields above),
+    so NMA's per-residue flex data does not travel.
+
+A1 uses USM *shared* memory for the per-chain and per-replica arrays: the host
+builds the mirror in place, the kernel dereferences the same addresses, and the
+host reads the result back with no explicit copy.  Slower than device memory,
+and irrelevant for one work-item -- correctness first, and the pointer fields
+inside the structs mean "copy the struct as bytes" was never on the table.
 
 Order that avoids the trap this project has hit twice: settle the cursor and the
 memory plan first, then write the kernel.  A kernel that compiles and runs with
