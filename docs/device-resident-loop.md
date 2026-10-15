@@ -632,19 +632,27 @@ bug that had silently invalidated every device number taken so far:
     measurement above.  Each guard revealed the next, and there is no reason to
     think the last one has been found.
 
-Then the number that settles it.  The resident kernel was the entire performance
-argument for this line, and it is slower than the path it would replace:
+Then the number that settles it.  Single-process figures are *misleading* here,
+and the first version of this paragraph drew the wrong conclusion from them: a
+resident kernel runs one work-item, so one process leaves the card idle and looks
+slow, while twenty of them co-reside.  Measured on the same nodes, at the shape a
+pool actually has (twenty replicas, one process each):
 
-    device loop, one process              833 steps/s
-    device loop, four concurrent         1600 steps/s aggregate
-    SYCL host loop, same binary      2500-3330 steps/s
-    CPU pool, one node                20 x 1e6 steps in ~300 s
+    path                               1 process   20 processes
+    native CPU engine (node01, 20 cores)  7 692       27 397 steps/s
+    SYCL host loop (GPU node, 20 cores)   2 000        1 058 steps/s
+    SYCL device loop (GPU node)             625        5 128 steps/s
 
-A single work-item cannot use the card, and the GPU's dispatch saturates around
-5,000 steps/s aggregate however many processes share it (mps_throughput.sh),
-against ~66,000 steps/s on one CPU node.  By the protocol's own worked example --
-level 1a, "no drift, and no speed either, so it was rejected" -- an arm that is
-neutral and slower is rejected regardless of what the pools say.
+So the device loop is the *best* GPU path -- 4.8x the host loop, which
+anti-scales with concurrency -- and it is still 5.3x slower than one CPU node
+doing the same work.  The resident kernel was the entire performance argument for
+this line, and against the machine it would replace it loses by a factor of five,
+on a node that costs more.  By the protocol's own worked example -- level 1a,
+"no drift, and no speed either, so it was rejected" -- an arm that is neutral and
+slower is rejected regardless of what the pools say.
+
+(The Track-B run would have been cheaper than first estimated: at 5 128 steps/s a
+30-pool arm is ~33 GPU-hours, not 60-100.  The verdict does not change.)
 
 So the device-resident line stops here, on measurement rather than on effort.  The
 kernel, the mirror, the RNG buffer and the diagnostics stay in the tree: the
