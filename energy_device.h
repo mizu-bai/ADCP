@@ -1055,6 +1055,14 @@ ADCP_DEV_INLINE double hydrophobic_low(double distance /* distance of the 2 atom
 		return 0.0;
 	if (distance < contact_cutoff)
 		return 1.0;
+#ifdef ADCP_HYDRO_GUARD
+	/* With a zero cutoff range, a pair sitting exactly at the contact radius is
+	   0/0 = NaN -- and one NaN poisons the whole energy matrix.  The continuous
+	   limit as distance -> contact_cutoff from above is 0.  Build switch: the
+	   control arm stays byte-identical to the baseline. */
+	if (!(mod_params->hydrophobic_cutoff_range > 0.0))
+		return 0.0;
+#endif
 	return (distance - contact_cutoff) / mod_params->hydrophobic_cutoff_range;
 }
 
@@ -2791,16 +2799,20 @@ ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod
 
 	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
 		retval += bias(biasmap, a, b, mod_params);
+		ADCP_CKPT_IF_NAN(1201, retval);
 	//fprintf(stderr,"e21 %g\n",retval);
 
 	retval += hydrophobic(biasmap, a, b, mod_params);
+		ADCP_CKPT_IF_NAN(1202, retval);
 	//fprintf(stderr,"e22 %d %d %g\n",a->num,b->num,hydrophobic(biasmap,a,b, mod_params));
 	if (mod_params->use_gamma_atoms != NO_GAMMA) {
 		retval += electrostatic(biasmap, a, b, mod_params);
+		ADCP_CKPT_IF_NAN(1203, retval);
 		//if (electrostatic(biasmap,a,b, mod_params)>0.02) {
 		//	fprintf(stderr,"e23 %d %d %g\n",a->num,b->num,electrostatic(biasmap,a,b, mod_params));
 		//}
 		retval += sidechain_hbond(biasmap, a, b, mod_params);
+		ADCP_CKPT_IF_NAN(1204, retval);
 		//fprintf(stderr,"e24 %g\n",retval);
 	}
 
@@ -2813,11 +2825,13 @@ ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod
 	switch (seqdist) {
 	case 1:
 		retval += exclude_neighbor(a, b, mod_params) + hbond(biasmap, a, b, mod_params) + proline(a, b);
+		ADCP_CKPT_IF_NAN(1205, retval);
 		//fprintf(stderr,"e25a %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
 		//fprintf(stderr,"e25a %g\n",retval);
 		break;
 	case -1:
 		retval += exclude_neighbor(b, a, mod_params) + hbond(biasmap, b, a, mod_params) + proline(b, a);
+		ADCP_CKPT_IF_NAN(1206, retval);
 		//fprintf(stderr,"e25b %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
 		//fprintf(stderr,"e25b %g\n",retval);
 		break;
@@ -2825,8 +2839,10 @@ ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod
 		d2 = distance(a->ca, b->ca);
 		if (d2 < mod_params->vdw_extended_cutoff) {
 			retval += exclude(a, b, d2, mod_params);
+		ADCP_CKPT_IF_NAN(1207, retval);
 			if (d2 < hbond_cutoff) {
 				retval += hbond(biasmap, a, b, mod_params);
+		ADCP_CKPT_IF_NAN(1208, retval);
 				//fprintf(stderr,"e25c %d %d %g\n",a->num,b->num,hbond(biasmap,a, b, mod_params));
 			}
 		}

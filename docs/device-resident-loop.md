@@ -597,3 +597,58 @@ out-of-bounds rama read), not of the port.  The options are the ones
 docs/precision-protocol.md exists for: licence a Track-B device run and compare
 pools rather than bytes, or keep the moves on the host and put only the energy on
 the device -- which is what the flat path already does.
+
+Where this stops: the device loop is valid, and slower than what it replaces
+----------------------------------------------------------------------------
+
+The A1 kernel runs.  Getting there took the fixes above plus five more that only
+showed up once the loop executed a real trajectory, and one of them was a port
+bug that had silently invalidated every device number taken so far:
+
+  * **RAND_MAX is 0 in the device translation unit.**  AdaptiveCpp's device
+    <cstdlib> does not define it the way the host does, so `discrete = 2.0 /
+    RAND_MAX` was inf -- and so was every `adcp_rand(chain) / RAND_MAX` in the
+    machinery.  The acceptance tests were comparing against infinity.  Measured
+    before the fix: discrete inf, 35 of 64 energy-matrix entries NaN.  Pinned to
+    the host's 2147483647 under ADCP_DEVICE; it now measures 9.3132257504915938e-10,
+    the host's value.
+  * four engine edge cases, each a build switch so the control arm of a Track-B
+    licence stays byte-identical to the stored baseline:
+      - ADCP_RAMA_CLAMP: ramabias() indexes a 32400-entry table with
+        segphi * 180 + segpsi, which reaches 32580 for a dihedral at exactly
+        +-pi.  The host reads heap there; the device read past its table.
+      - ADCP_AMP_CLAMP: the amplitude is clamped only in the negative direction
+        and only inside move()'s changeamp block, so a positive amplitude can
+        reach inf, and alpha = inf * (0 - 1) is inf, sin(inf) is NaN.
+      - ADCP_AXIS_GUARD: normalize() divides by the axis length with no guard; a
+        zero-length axis (two CA atoms coincident) makes the rotation matrix NaN.
+      - ADCP_VDW_GUARD: vdw_lj()'s p6 = Rmin2/dis2 is 0/0 when two atoms coincide
+        exactly and Rmin is 0 (49 of 64 matrix entries NaN before, 28 after).
+      - ADCP_HYDRO_GUARD: hydrophobic_low() divides by a cutoff range that can be
+        zero.
+
+    They are all pre-existing fragilities.  The host's trajectory misses them;
+    the device's does not, because it *must* differ -- see the transcendental
+    measurement above.  Each guard revealed the next, and there is no reason to
+    think the last one has been found.
+
+Then the number that settles it.  The resident kernel was the entire performance
+argument for this line, and it is slower than the path it would replace:
+
+    device loop, one process              833 steps/s
+    device loop, four concurrent         1600 steps/s aggregate
+    SYCL host loop, same binary      2500-3330 steps/s
+    CPU pool, one node                20 x 1e6 steps in ~300 s
+
+A single work-item cannot use the card, and the GPU's dispatch saturates around
+5,000 steps/s aggregate however many processes share it (mps_throughput.sh),
+against ~66,000 steps/s on one CPU node.  By the protocol's own worked example --
+level 1a, "no drift, and no speed either, so it was rejected" -- an arm that is
+neutral and slower is rejected regardless of what the pools say.
+
+So the device-resident line stops here, on measurement rather than on effort.  The
+kernel, the mirror, the RNG buffer and the diagnostics stay in the tree: the
+RAND_MAX fix is a real port bug, the guards make the engine defined where it was
+not, and scripts/sycl/test_math.sh is the measurement any future device work has
+to start from.  The Track-B arm tooling (scripts/analysis/install_suite_arm.sh,
+submit_a1_pools.sh) is ready if the licence is ever wanted for something else.
