@@ -70,6 +70,18 @@ unsigned *g_randidx = nullptr;
    launcher reads the final cursor to tell a complete run from a truncated one. */
 unsigned *g_randcap = nullptr;
 
+/* The same three pointers, on the *host* side.  The three globals above are
+   device globals: a namespace-scope variable in device code lives on the
+   device, and the host writing it does nothing the kernel can see.  (g_map_dev
+   works only because a *kernel* fills it.)  So the launcher keeps the host
+   values here and the kernel is handed them as arguments and assigns them to
+   the globals at its start.  Without this the first adcp_rand() dereferenced a
+   null cursor and the kernel died before its first draw -- rng taken 0, every
+   post-loop diagnostic still at its sentinel. */
+static unsigned *g_rng_buf_h = nullptr;
+static unsigned *g_rng_cursor_h = nullptr;
+static unsigned *g_rng_cap_h = nullptr;
+
 
 #ifdef ADCP_DEVICE
 /* Defined here rather than in energy.c: this is the translation unit the device
@@ -1754,16 +1766,16 @@ void adcp_rng_fill(size_t n)
 
 	*cursor = 0;
 	*cap_p = (unsigned)n;
-	g_randbuf = buf;
-	g_randidx = cursor;
-	g_randcap = cap_p;
+	g_rng_buf_h = buf;
+	g_rng_cursor_h = cursor;
+	g_rng_cap_h = cap_p;
 }
 
 /* How many draws the kernel has taken since adcp_rng_fill().  The cursor is
    shared memory, so this is a plain read after the launch has completed. */
 size_t adcp_rng_taken(void)
 {
-	return g_randidx ? (size_t)*g_randidx : 0;
+	return g_rng_cursor_h ? (size_t)*g_rng_cursor_h : 0;
 }
 /* ======================================================================
    A1: the whole MC loop in one launch
@@ -2187,6 +2199,11 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	}
 
 	q.single_task([=]() {
+		/* Hand the kernel the RNG pointers.  These are device globals and the
+		   host cannot set them (see the note on g_rng_buf_h above). */
+		g_randbuf = g_rng_buf_h;
+		g_randidx = g_rng_cursor_h;
+		g_randcap = g_rng_cap_h;
 		if (diag) {
 			diag[0] = (double)rdev->stopSignal;
 			diag[1] = (double)spdev->stretch * (double)spdev->pace;
