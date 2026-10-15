@@ -2144,6 +2144,14 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	/* A1's diagnostics; declared here because the failure path is a goto and a
 	   jump may not cross an initialisation. */
 	double *diag = nullptr;
+	/* Locals, not the statics: a lambda cannot capture a variable with static
+	   storage duration, so a kernel body naming g_rng_*_h reads the device's
+	   own zeroed copy and hands itself a null cursor -- which is exactly how
+	   the first two attempts failed.  Locals are captured by value. */
+	unsigned *rbuf = nullptr;
+	unsigned *ridx = nullptr;
+	unsigned *rcap = nullptr;
+	const bool staged = getenv("ADCP_MC_DIAG") != nullptr;
 	const size_t steps = (size_t)sim_params->stretch * (size_t)sim_params->pace;
 	const size_t cap = steps * ADCP_MC_DRAWS_PER_STEP + 4096;
 	size_t taken, i;
@@ -2181,6 +2189,9 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	*bview = mbias.view(biasmap);
 
 	adcp_rng_fill(cap);
+	rbuf = g_rng_buf_h;
+	ridx = g_rng_cursor_h;
+	rcap = g_rng_cap_h;
 
 	/* Hoisted so the closure carries five pointers rather than the whole
 	   mirror struct (which would be copied into the kernel's argument block). */
@@ -2201,23 +2212,35 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
 		   host cannot set them (see the note on g_rng_buf_h above). */
-		g_randbuf = g_rng_buf_h;
-		g_randidx = g_rng_cursor_h;
-		g_randcap = g_rng_cap_h;
+		g_randbuf = rbuf;
+		g_randidx = ridx;
+		g_randcap = rcap;
 		if (diag) {
-			diag[0] = (double)rdev->stopSignal;
+			/* A marker per step, so a fault says where it happened rather
+			   than only that nothing came back. */
+			diag[0] = 10.0;			/* in the kernel */
 			diag[1] = (double)spdev->stretch * (double)spdev->pace;
-			diag[2] = (double)spdev->protein_model.opt_totE_weight;
+			diag[2] = (double)rdev->stopSignal;
+			diag[0] = 11.0;			/* the chain is readable */
+			diag[3] = (double)cview->NAA;
+			diag[0] = 12.0;			/* the energy graph */
+			diag[4] = totenergy(cview);
+			diag[0] = 13.0;			/* the grid maps */
+			diag[5] = extenergy(cview);
+			if (staged) {
+				/* Read the RNG state without taking a draw: a diagnostic that
+				   consumes one would shift the stream and make the very
+				   comparison the run exists for impossible. */
+				diag[0] = 14.0;
+				diag[6] = (double)ridx[0];
+			}
 		}
 		adcp_mc_loop(rdev, cview, tview, bview, spdev);
 		if (diag) {
-			diag[3] = (double)rdev->stopSignal;
-			diag[4] = (double)rdev->currIndex;
-			diag[5] = (double)rdev->stuckcount;
-			diag[6] = rdev->sim.targetBest;
-			diag[7] = rdev->sim.currTargetEnergy;
-			diag[8] = totenergy(cview);
-			diag[9] = extenergy(cview);
+			diag[0] = 20.0;			/* the loop returned */
+			diag[7] = (double)rdev->currIndex;
+			diag[8] = rdev->sim.targetBest;
+			diag[9] = totenergy(cview);
 		}
 	}).wait();
 
@@ -2243,11 +2266,10 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 
 	if (diag != nullptr) {
 		fprintf(stderr,
-			"SYCL A1: rng taken %zu of cap %zu | entry stopSignal %g stretch*pace %g w_totE %g\n"
-			"SYCL A1: dev  stopSignal %g currIndex %g stuckcount %g targetBest %g currTargetEnergy %g totE %g extE %g\n"
+			"SYCL A1: marker %g rng taken %zu of cap %zu | stretch*pace %g entry stopSignal %g\n"
+			"SYCL A1: dev  chain NAA %g totE %g extE %g one_draw %g currIndex %g targetBest %g post_totE %g\n"
 			"SYCL A1: host totE %g extE %g locE %g | host g_sim.targetBest %g currTargetEnergy %g\n",
-			taken, cap,
-			diag[0], diag[1], diag[2],
+			diag[0], taken, cap, diag[1], diag[2],
 			diag[3], diag[4], diag[5], diag[6], diag[7], diag[8], diag[9],
 			totenergy(chain), extenergy(chain), locenergy(chain),
 			rep->sim.targetBest, rep->sim.currTargetEnergy);

@@ -56,7 +56,8 @@ run() {	# $1 label, $2 binary, $3 env-assignment or "-"
 	if [ "$3" = "-" ]; then
 		"$2" -t 2 -s "$SEED" "$(cat seq.txt)" -r 1x"$STEPS" -p "$PARAMS" -o "$OUT/$1.pdb" >"$OUT/$1.log" 2>&1
 	else
-		env "$3" "$2" -t 2 -s "$SEED" "$(cat seq.txt)" -r 1x"$STEPS" -p "$PARAMS" -o "$OUT/$1.pdb" >"$OUT/$1.log" 2>&1
+		# unquoted: $3 may carry several assignments
+		env $3 "$2" -t 2 -s "$SEED" "$(cat seq.txt)" -r 1x"$STEPS" -p "$PARAMS" -o "$OUT/$1.pdb" >"$OUT/$1.log" 2>&1
 	fi
 	local rc=$?
 	t1=$(date +%s)
@@ -84,7 +85,7 @@ run hostchain "$BIN_SYCL" -
 HC=$(hash "$OUT/hostchain.pdb"); echo "  hash $HC"
 
 echo "=== sycl device loop, one launch ==="
-run device "$BIN_SYCL" ADCP_MC_DEVICE=1
+run device "$BIN_SYCL" "ADCP_MC_DEVICE=1 ADCP_MC_DIAG=1"
 HD=$(hash "$OUT/device.pdb"); echo "  hash $HD"
 
 echo "=== verdict ==="
