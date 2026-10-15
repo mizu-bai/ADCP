@@ -111,6 +111,49 @@ static inline void stop(char *error_string) { (void)error_string; }
 #define atan2(y, x) sycl::atan2((y), (x))
 #endif
 
+#ifdef ADCP_DEVICE
+/* The rotamer libraries are `static` arrays *defined in canonicalAA.h*, so the
+   device translation unit's copy of ILE and friends is a host object:
+   `ILE.nbRot` in device code loads from a host address.  The first A1 kernel
+   died exactly there -- before its first random draw (rng taken 0, every
+   post-loop diagnostic still at its sentinel).
+
+   The device already has the libraries resident: sycl_score.cpp uploads them
+   once for the flat and chain kernels, and this file's scoreSideChain() takes
+   them as pointers anyway.  So under ADCP_DEVICE each library name maps onto
+   that table, whose 26 entries are published by adcp_libs_publish().  The host
+   keeps canonicalAA.h's globals untouched, and sycl_score.cpp #undefs these
+   names after including this header, because its own sycl_libs_init() has to
+   keep naming the host arrays in order to upload them. */
+struct adcp_lib_view {
+	int nbRot;
+	int nbAtoms;
+	int *atypes;
+	double *charges;
+	double *coords;
+};
+extern struct adcp_lib_view adcp_lib_dev[26];
+#define ADCP_LIB(code) (adcp_lib_dev[(code) - 'A'])
+#define ARG ADCP_LIB('R')
+#define ASN ADCP_LIB('N')
+#define ASP ADCP_LIB('D')
+#define CYS ADCP_LIB('C')
+#define GLN ADCP_LIB('Q')
+#define GLU ADCP_LIB('E')
+#define HIS ADCP_LIB('H')
+#define ILE ADCP_LIB('I')
+#define LEU ADCP_LIB('L')
+#define LYS ADCP_LIB('K')
+#define MET ADCP_LIB('M')
+#define PHE ADCP_LIB('F')
+#define PRO ADCP_LIB('P')
+#define SER ADCP_LIB('S')
+#define THR ADCP_LIB('T')
+#define TRP ADCP_LIB('W')
+#define TYR ADCP_LIB('Y')
+#define VAL ADCP_LIB('V')
+#endif
+
 
 
 #ifdef USE_SYCL

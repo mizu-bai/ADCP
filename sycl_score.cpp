@@ -31,6 +31,28 @@
 #include "canonicalAA.h"
 #include "energy_device.h"
 
+/* energy_device.h aliases the eighteen library names to the device-resident
+   table under ADCP_DEVICE; sycl_libs_init() below names the host arrays to
+   upload them, so the aliases have to come off here. */
+#undef ARG
+#undef ASN
+#undef ASP
+#undef CYS
+#undef GLN
+#undef GLU
+#undef HIS
+#undef ILE
+#undef LEU
+#undef LYS
+#undef MET
+#undef PHE
+#undef PRO
+#undef SER
+#undef THR
+#undef TRP
+#undef TYR
+#undef VAL
+
 /* Phase A1's RNG buffer.  energy_device.h declares these two under ADCP_DEVICE
    and ADCP_RAND's device branch reads them; the host fills the buffer with the
    rand() sequence the host engine would take, in order, and the kernel consumes
@@ -54,6 +76,10 @@ unsigned *g_randcap = nullptr;
    pass compiles, and a kernel cannot reach another unit's globals on this
    target (see the SYCL_EXTERNAL note in docs/device-chain.h). */
 struct map_state g_map_dev;
+/* The rotamer libraries, as energy_device.h's ADCP_LIB() reads them on the
+   device: device pointers, published once by adcp_libs_publish().  The 26 is
+   ADCP_LIB_N, spelled out because that define lives further down this file. */
+struct adcp_lib_view adcp_lib_dev[26];
 #endif
 
 namespace {
@@ -849,6 +875,42 @@ void sycl_libs_init(void)
 	g_shared.lib_tbl = sycl::malloc_device<AdcpLib>(ADCP_LIB_N, q);
 	q.memcpy(g_shared.lib_tbl, tbl, sizeof(tbl)).wait();
 	g_shared.lib_ready = true;
+}
+
+/* Publish the rotamer libraries as the table energy_device.h's ADCP_LIB()
+   reads.  g_lib_host already holds the *device* pointers sycl_libs_init()
+   uploaded, so this is a 1 KB copy into a device global -- the same shape as
+   g_map_dev, and for the same reason: a kernel cannot reach the host's
+   canonicalAA.h arrays, and the machinery needs the libraries by name. */
+void adcp_libs_publish(void)
+{
+	struct adcp_lib_view h[ADCP_LIB_N];
+	struct adcp_lib_view *stage;
+	sycl::queue &q = dev_queue();
+	int i;
+
+	if (!g_shared.lib_ready)
+		sycl_libs_init();
+
+	memset(h, 0, sizeof(h));
+	for (i = 0; i < ADCP_LIB_N; i++) {
+		h[i].nbRot = g_lib_host[i].nbRot;
+		h[i].nbAtoms = g_lib_host[i].nbAtoms;
+		h[i].atypes = const_cast<int *>(g_lib_host[i].atypes);
+		h[i].charges = const_cast<double *>(g_lib_host[i].charges);
+		h[i].coords = const_cast<double *>(g_lib_host[i].coords);
+	}
+	stage = sycl::malloc_shared<struct adcp_lib_view>(ADCP_LIB_N, q);
+	if (stage == nullptr) {
+		fprintf(stderr, "SYCL: cannot stage the rotamer library table\n");
+		return;
+	}
+	memcpy(stage, h, sizeof(h));
+	q.single_task([=]() {
+		for (int k = 0; k < ADCP_LIB_N; k++)
+			adcp_lib_dev[k] = stage[k];
+	}).wait();
+	sycl::free(stage, q);
 }
 
 int sycl_lib_index(const void *coords, const int *atypes, const double *charges)
@@ -2067,6 +2129,9 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	   initialisation, and the failure path is a goto. */
 	adcp_replica *rdev = nullptr;
 	simulation_params *spdev = nullptr;
+	/* A1's diagnostics; declared here because the failure path is a goto and a
+	   jump may not cross an initialisation. */
+	double *diag = nullptr;
 	const size_t steps = (size_t)sim_params->stretch * (size_t)sim_params->pace;
 	const size_t cap = steps * ADCP_MC_DRAWS_PER_STEP + 4096;
 	size_t taken, i;
@@ -2080,6 +2145,10 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			chain->NAA, ADCP_MAX_NAA);
 		return -1;
 	}
+	/* The machinery reads the rotamer libraries by name (energy_device.h's
+	   ADCP_LIB), so the device table has to be published before the launch. */
+	adcp_libs_publish();
+
 	if (!mpar.alloc(q, sim_params))
 		goto fail;
 	if (!mbias.alloc(q, biasmap))
@@ -2106,8 +2175,33 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	rdev = mrep.rep;
 	spdev = mpar.sp;
 
+	/* A1's own diagnostics.  A device loop that does nothing looks exactly like
+	   a device loop that works: the pool keeps the states simulate() put there
+	   and the run finishes quietly.  So the launcher records the loop's entry
+	   state, the energies of the state it ended with, and its counters, and
+	   prints them next to the host's own numbers for the same final chain. */
+	diag = sycl::malloc_shared<double>(10, q);
+	if (diag != nullptr) {
+		for (int d = 0; d < 10; d++)
+			diag[d] = -12345.0;
+	}
+
 	q.single_task([=]() {
+		if (diag) {
+			diag[0] = (double)rdev->stopSignal;
+			diag[1] = (double)spdev->stretch * (double)spdev->pace;
+			diag[2] = (double)spdev->protein_model.opt_totE_weight;
+		}
 		adcp_mc_loop(rdev, cview, tview, bview, spdev);
+		if (diag) {
+			diag[3] = (double)rdev->stopSignal;
+			diag[4] = (double)rdev->currIndex;
+			diag[5] = (double)rdev->stuckcount;
+			diag[6] = rdev->sim.targetBest;
+			diag[7] = rdev->sim.currTargetEnergy;
+			diag[8] = totenergy(cview);
+			diag[9] = extenergy(cview);
+		}
 	}).wait();
 
 	taken = adcp_rng_taken();
@@ -2129,6 +2223,19 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	mpar.store(sim_params);
 	mrep.own.store(chain);
 	mrep.ownc.store(chaint);
+
+	if (diag != nullptr) {
+		fprintf(stderr,
+			"SYCL A1: rng taken %zu of cap %zu | entry stopSignal %g stretch*pace %g w_totE %g\n"
+			"SYCL A1: dev  stopSignal %g currIndex %g stuckcount %g targetBest %g currTargetEnergy %g totE %g extE %g\n"
+			"SYCL A1: host totE %g extE %g locE %g | host g_sim.targetBest %g currTargetEnergy %g\n",
+			taken, cap,
+			diag[0], diag[1], diag[2],
+			diag[3], diag[4], diag[5], diag[6], diag[7], diag[8], diag[9],
+			totenergy(chain), extenergy(chain), locenergy(chain),
+			rep->sim.targetBest, rep->sim.currTargetEnergy);
+		sycl::free(diag, q);
+	}
 
 	if (cview) sycl::free(cview, q);
 	if (tview) sycl::free(tview, q);

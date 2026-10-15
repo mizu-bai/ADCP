@@ -66,35 +66,45 @@ hash()  { grep -v '^outfile_name' "$1" | sha256sum | cut -d' ' -f1; }
 # the last MODEL block and everything after it: written by main(), not a probe
 lastmodel() { awk '/^MODEL/{last=NR} {l[NR]=$0} END{for(i=last;i<=NR;i++) print l[i]}' "$1"; }
 
+# The clean A1 comparison is native against device: the device kernel runs the
+# scalar algorithm (the chain, flat and coop paths are all compiled out under
+# ADCP_DEVICE), so it is the same algorithm as the C99 build, in a kernel.  The
+# SYCL host leg is kept as a third point because the port's own claim lives
+# there -- but its default is the stage-3 chain kernel, which is a different
+# implementation, so native != syclhost is stage 3's question, not A1's.  A
+# "scalar host" leg was tried and abandoned: ADCP_CHAIN=0 does not give the
+# scalar algorithm, it gives the flat path, which took minutes for 300 steps.
+
 echo "=== native (C99 reference) ==="
 run native "$BIN_NATIVE" -
 HN=$(hash "$OUT/native.pdb"); echo "  hash $HN"
 
-echo "=== sycl host loop ==="
-run host "$BIN_SYCL" -
-HH=$(hash "$OUT/host.pdb"); echo "  hash $HH"
+echo "=== sycl host loop (default: stage-3 chain kernel) ==="
+run hostchain "$BIN_SYCL" -
+HC=$(hash "$OUT/hostchain.pdb"); echo "  hash $HC"
 
 echo "=== sycl device loop, one launch ==="
 run device "$BIN_SYCL" ADCP_MC_DEVICE=1
 HD=$(hash "$OUT/device.pdb"); echo "  hash $HD"
 
 echo "=== verdict ==="
-[ "$HN" = "$HH" ] && echo "  native == syclhost      : YES" || echo "  native == syclhost      : NO"
-[ "$HH" = "$HD" ] && echo "  syclhost == sycldevice  : YES" || echo "  syclhost == sycldevice  : NO  (in-loop probe snapshots are expected to differ)"
-for p in native host device; do
+[ "$HN" = "$HD" ] && echo "  native == device            : YES   <- the A1 property" || echo "  native == device            : NO    <- the A1 property"
+[ "$HN" = "$HC" ] && echo "  native == syclhost(default) : YES" || echo "  native == syclhost(default) : NO    (stage 3's question, not A1's)"
+for p in native hostchain device; do
 	lastmodel "$OUT/$p.pdb" > "$OUT/$p.final"
 	echo "  $p final model: $(wc -l < "$OUT/$p.final") lines  hash $(sha256sum < "$OUT/$p.final" | cut -c1-16)"
 done
-if cmp -s "$OUT/host.final" "$OUT/device.final"; then
-	echo "  host and device FINAL MODEL identical: YES"
-else
-	echo "  host and device FINAL MODEL identical: NO"
-	echo "  differing final-model lines: $(diff "$OUT/host.final" "$OUT/device.final" | grep -c '^[<>]')"
-	diff "$OUT/host.final" "$OUT/device.final" | head -20
-fi
+for pair in "native device" "hostchain device"; do
+	set -- $pair
+	if cmp -s "$OUT/$1.final" "$OUT/$2.final"; then
+		echo "  $1 and $2 FINAL MODEL identical: YES"
+	else
+		echo "  $1 and $2 FINAL MODEL identical: NO  ($(diff "$OUT/$1.final" "$OUT/$2.final" | grep -c '^[<>]') differing lines)"
+	fi
+done
 echo "  --- log: the trajectory-determined lines ---"
-for p in native host device; do
-	printf "  %-7s best: %s\n" "$p" "$(grep -m1 'best target energy' "$OUT/$p.log" || echo '(none)')"
+for p in native hostchain device; do
+	printf "  %-9s best: %s\n" "$p" "$(grep -m1 'best target energy' "$OUT/$p.log" || echo '(none)')"
 done
 
 if [ "$STEPS" = "$GOLD_STEPS" ]; then
