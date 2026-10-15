@@ -21,6 +21,44 @@
    over; identical redefinitions are legal C, so nothing complained. */
 #define MAX_RGY_RES 32
 
+/* Scratch extents for the machinery's per-residue temporaries, and the rotamer
+   library bounds.
+
+   81/11 is canonicalAA.h's largest struct -- ARG, coords[81][11][3] -- and the
+   same two numbers sycl_score.cpp calls ADCP_MAX_ROT and (81*11) ADCP_MAX_PAIRS.
+   64 residues is the device path's chain limit; adcp_mc_run_device() refuses
+   anything longer, so the bound cannot be exceeded silently.
+
+   On the host these arrays stay exactly what they were -- sized by the live
+   chain -- so nothing about the golden hash can move.  On the device they are
+   fixed, because NVPTX cannot select a dynamic alloca: "Cannot select:
+   dynamic_stackalloc" stops the sm_89 build, and no gate saw it until a kernel
+   actually reached the machinery, since the functions were compiled but never
+   code-generated. */
+#define ADCP_MAX_NAA	   64
+#define ADCP_MAX_LIB_ROT   81
+#define ADCP_MAX_LIB_ATOMS 11
+#ifdef ADCP_DEVICE
+#define ADCP_SCRATCH_NAA   (ADCP_MAX_NAA)
+#define ADCP_SCRATCH_RANGE (ADCP_MAX_NAA)
+#define ADCP_SCRATCH_ROT   ADCP_MAX_LIB_ROT
+#define ADCP_SCRATCH_ATOMS ADCP_MAX_LIB_ATOMS
+#else
+#define ADCP_SCRATCH_NAA   (chain->NAA)
+#define ADCP_SCRATCH_RANGE (end - start + 1)
+#define ADCP_SCRATCH_ROT   nbRot
+#define ADCP_SCRATCH_ATOMS nbAtoms
+#endif
+
+/* Integer absolute value.  The device has no libc abs(): ptxas stops with
+   "Unresolved extern function 'abs'".  A macro rather than a static inline
+   function, because the device translation unit includes <cstdlib> first and a
+   static declaration after the non-static one is an error.  Every call site
+   passes a plain int expression with no side effects. */
+#ifndef ADCP_IABS
+#define ADCP_IABS(x) (((x) < 0) ? -(x) : (x))
+#endif
+
 extern const double hbond_cutoff;
 
 /* energy matrix and biasmap operations */
@@ -134,7 +172,12 @@ void gridmap_initialise(char *, int);
 int  gridmap_shm_init(int, int, int, int);
 void gridmap_shm_publish(void);
 
+/* The body is in energy_device.h, so the device translation unit must not see
+   this declaration: there it is a static inline adapter onto gridenergy_core().
+   Same guard as the totenergy() group above, for the same reason. */
+#ifndef ADCP_DEVICE
 double gridenergy(double X, double Y, double Z, int i, double charge);
+#endif
 
 #ifdef SCORE_TERMS
 /* Diagnostic only (-DSCORE_TERMS): the three components of gridenergy()'s

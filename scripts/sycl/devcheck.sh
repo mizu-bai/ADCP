@@ -23,12 +23,27 @@ trap 'rm -rf "$TMP"' EXIT
 
 # The include order and the defines sycl_score.cpp uses, minus SYCL itself; the
 # C++ headers stand in for what <sycl/sycl.hpp> pulls in (sqrt, RAND_MAX, NULL).
+#
+# USE_SYCL is defined even though there is no SYCL here, so that the device-only
+# mappings guarded by it are exercised: energy_device.h routes sin/cos/exp/atan2
+# to sycl:: on the device, and a proxy that skipped that would pass on a header
+# the sm_89 build rejects -- which is exactly what happened (an f64
+# transcendental reached the NVPTX backend: "Cannot select: f64 = fsin").
 cat > "$TMP/devcheck.cpp" <<'EOF'
 #define ADCP_DEVICE 1
+#define USE_SYCL 1
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+/* Declarations only: this check is -fsyntax-only.  They stand in for the
+   libdevice-lowered functions sycl_score.cpp gets from <sycl/sycl.hpp>. */
+namespace sycl {
+double sin(double);
+double cos(double);
+double exp(double);
+double atan2(double, double);
+}
 #include "vec3.h"
 #include "rotation.h"
 #include "params.h"

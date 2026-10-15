@@ -93,6 +93,24 @@ void tests(Chain *chain, Biasmap *biasmap, unsigned int, simulation_params *sim_
 static inline void stop(char *error_string) { (void)error_string; }
 #endif
 
+#if defined(ADCP_DEVICE) && defined(USE_SYCL)
+/* The device has no libm, and NVPTX has no f64 instruction for these: clang
+   emits llvm.sin.f64 / llvm.cos.f64 / llvm.exp.f64 and the backend stops with
+   "Cannot select: f64 = fsin".  Nothing caught this until a kernel actually
+   reached the machinery -- the functions were compiled but never code-generated,
+   so devcheck and devgate both passed on a header that could not run.
+
+   SYCL's math functions are the ones that lower to the backend's libdevice
+   (__nv_sin and friends).  Only the four names the machinery uses are mapped,
+   and only for the device translation unit: the host keeps libm, which is what
+   the golden hash is about.  sqrt/fabs/floor need no mapping (NVPTX has f64
+   instructions for those) and are deliberately left alone. */
+#define sin(x)	   sycl::sin(x)
+#define cos(x)	   sycl::cos(x)
+#define exp(x)	   sycl::exp(x)
+#define atan2(y, x) sycl::atan2((y), (x))
+#endif
+
 
 
 #ifdef USE_SYCL
@@ -424,7 +442,7 @@ ADCP_DEV_INLINE double electrostatic(Biasmap *biasmap, AA *a, AA *b, model_param
 
 		/* ignore if they are too close in the sequence */
 		/* works for multi-chain proteins */
-		if ((abs(a->num - b->num) < mod_params->electrostatic_min_separation) && (a->chainid == b->chainid))
+		if ((ADCP_IABS(a->num - b->num) < mod_params->electrostatic_min_separation) && (a->chainid == b->chainid))
 			return 0.0;
 
 		/* ignore if either is not charged */
@@ -500,6 +518,39 @@ ADCP_DEV_INLINE int hbond_acceptor(char id, int atom, sidechain_properties_ *sid
 	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
 #endif
 	return 0;
+}
+
+/* The donor and acceptor radii from the sidechain_properties library, keyed the
+   same way.  These two were missed when the rest of aadict.c's helpers moved:
+   nothing noticed, because a host build links aadict.o and a device build only
+   *compiled* the calls -- ptxas found them the first time a kernel reached the
+   machinery ("Unresolved extern function '_Z29sidechain_hbond_donor_radiuscP20sidechain_properties_'"). */
+ADCP_DEV_INLINE double sidechain_hbond_donor_radius(char id, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		return sidechain_properties[i].hydrogen_bond_donor_radius;
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
+}
+
+ADCP_DEV_INLINE double sidechain_hbond_acceptor_radius(char id, sidechain_properties_ *sidechain_properties)
+{
+	int i;
+
+	if ((i = convert_to_index(id)) != -1) {
+		return sidechain_properties[i].hydrogen_bond_acceptor_radius;
+	}
+
+#ifndef ADCP_DEVICE
+	fprintf(stderr, "invalid amino acid character %c%d%d\n", id, isalpha(id), isupper(id));
+#endif
+	return 0.0;
 }
 
 /* The side chain's vdW radius, keyed through convert_to_index(): clash(),
@@ -625,9 +676,9 @@ ADCP_DEV_INLINE double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_p
 	double fact = 1.0;
 	int i	    = a->num;
 	int j	    = b->num;
-	if (abs(i - j) == 4)
+	if (ADCP_IABS(i - j) == 4)
 		fact = 1.0;
-	else if (abs(i - j) == 3)
+	else if (ADCP_IABS(i - j) == 3)
 		fact = 1.0;
 	else
 		fact = 1.0;
@@ -717,7 +768,7 @@ ADCP_DEV_INLINE double sidechain_hbond(Biasmap *biasmap, AA *a, AA *b, model_par
 
 	/* only from i, i+X */
 	/* works for multi-chain proteins */
-	if ((abs(a->num - b->num) < mod_params->sidechain_hbond_min_separation) && (a->chainid == b->chainid))
+	if ((ADCP_IABS(a->num - b->num) < mod_params->sidechain_hbond_min_separation) && (a->chainid == b->chainid))
 		return 0.0;
 
 	/* side chain donor - backbone acceptor */
@@ -937,7 +988,7 @@ ADCP_DEV_INLINE double hydrophobic_contact_radius(char id, int atom, sidechain_p
 ADCP_DEV_INLINE int hydrophobic_interaction_intensity(AA *a, AA *b, model_params *mod_params)
 {
 	/* works for multi-chain proteins */
-	if ((abs(a->num - b->num) < mod_params->hydrophobic_min_separation) && (a->chainid == b->chainid))
+	if ((ADCP_IABS(a->num - b->num) < mod_params->hydrophobic_min_separation) && (a->chainid == b->chainid))
 		return 0;
 
 	/* hydrophobic -- hydrophobic */
@@ -2290,7 +2341,7 @@ ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_pa
 	}
 
 	/* works for multi-chain proteins */
-	switch (max(abs(i - j), 1000 * abs(a->chainid - b->chainid))) {
+	switch (max(ADCP_IABS(i - j), 1000 * ADCP_IABS(a->chainid - b->chainid))) {
 	case 0:
 		return 0.0;
 	case 1:
@@ -2346,7 +2397,7 @@ ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_pa
 	}
 
 	/* works for multi-chain proteins */
-	if (max(abs(i - j), 1000 * abs(a->chainid - b->chainid)) > 1) {
+	if (max(ADCP_IABS(i - j), 1000 * ADCP_IABS(a->chainid - b->chainid)) > 1) {
 		vec3 x, y;
 		lincomb(x, 1. - mod_params->prt, a->ca, mod_params->prt, a->cb);
 		lincomb(y, 1. - mod_params->prt, b->ca, mod_params->prt, b->cb);
@@ -2564,7 +2615,7 @@ ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod
 	if (a->chainid == b->chainid)
 		seqdist = b->num - a->num;
 	else
-		seqdist = 1000 * abs(b->chainid - a->chainid);
+		seqdist = 1000 * ADCP_IABS(b->chainid - a->chainid);
 
 	switch (seqdist) {
 	case 1:
@@ -2726,6 +2777,19 @@ ADCP_DEV_INLINE int indMoved(int ind, int start, int end)
 
 /* forward: ADenergyNoClash calls these and they are defined further down */
 ADCP_DEV_INLINE int checkClash(double, double, double, double *, int);
+/* The machinery calls gridenergy() by the name energy.c uses, but energy.c is
+   not linked into a kernel and its version reads the global g_map.  On the
+   device, gridenergy() is the two-line adapter onto gridenergy_core(), which
+   takes the map explicitly.  Declared here because its definition is far below
+   and ADenergyNoClash calls it in between. */
+ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
+				       double X, double Y, double Z, int i, double charge);
+#ifdef ADCP_DEVICE
+ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double charge)
+{
+	return gridenergy_core(&g_map, X, Y, Z, i, charge);
+}
+#endif
 ADCP_DEV_INLINE float scoreSideChain(int, int, double *, int *, void *, AA *, int, struct _Chain *);
 ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, const double *, const int *, void *, AA *, double *, int, int, struct _Chain *);
 
@@ -2749,7 +2813,7 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 	//gridmap_initialise();
 
 	// MS that limits the size of peptide to 30*NAA atoms
-	double coordsSet[30 * chain->NAA];
+	double coordsSet[30 * ADCP_SCRATCH_NAA];
 	//double *currgridmapvalues = malloc(g_map.NX*g_map.NY*g_map.NZ * sizeof(double));
 
 	//double *coordsSet = malloc(21 * chain->NAA * sizeof(double));
@@ -2840,8 +2904,8 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 	//for (int i =0; i< ind; i++) fprintf(stderr, "count C %g \n", coordsSet[i]);
 	//double *energiesforward = malloc((end-start+1) * sizeof(double));
 	//double *energiesbackward = malloc((end-start+1) * sizeof(double));
-	double energiesforward[end - start + 1];
-	double energiesbackward[end - start + 1];
+	double energiesforward[ADCP_SCRATCH_RANGE];
+	double energiesbackward[ADCP_SCRATCH_RANGE];
 	for (m = start; m <= end; m++) {
 		energiesforward[m - start]  = 99999.0;
 		energiesbackward[m - start] = 99999.0;
@@ -3185,13 +3249,13 @@ ADCP_DEV_INLINE int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, do
 			if (length > 0.4) {
 				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
 			} else {
-				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
+				movement[i] = transvec[i] * length / ADCP_IABS(vecind2 - vecind1);
 			}
 		} else {
 			if (length > 0.4) {
 				movement[i] = 2. * adcp_rand(chain) / RAND_MAX - 1;
 			} else {
-				movement[i] = transvec[i] * length / abs(vecind2 - vecind1);
+				movement[i] = transvec[i] * length / ADCP_IABS(vecind2 - vecind1);
 			}
 		}
 		for (j = 1; j < chain->NAA; j++) {
@@ -3215,7 +3279,7 @@ ADCP_DEV_INLINE int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, do
 		}
 	}
 
-	double ADEnergy_Chaint[chain->NAA - 1];
+	double ADEnergy_Chaint[ADCP_SCRATCH_NAA - 1];
 	//double* ADEnergy_Chaint;
 
 	double externalloss = 0.0;
@@ -3576,7 +3640,7 @@ ADCP_DEV_INLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, in
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordiantes from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordiantes from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
-	float tc[nbRot][nbAtoms][3];		      /* list of transformed coordinates */
+	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
 						      /*
 					   #ifndef ADCP_DEVICE
 printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
@@ -3756,7 +3820,7 @@ ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const doubl
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordinates from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
-	float tc[nbRot][nbAtoms][3];		      /* list of transformed coordinates */
+	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
 						      /*
 					   #ifndef ADCP_DEVICE
 printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
@@ -3864,7 +3928,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		/* suffix[j] = sum of the lower bounds of atoms j..nbAtoms-1.  A rotamer
 		   whose running score already exceeds bestScore minus that remainder
 		   cannot win, so the scan can stop early without changing any result. */
-		double suffix[nbAtoms + 1];
+		double suffix[ADCP_SCRATCH_ATOMS + 1];
 		suffix[nbAtoms] = 0.0;
 		for (int nn = nbAtoms - 1; nn >= 0; nn--)
 			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
@@ -4216,7 +4280,7 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	int linked = 0;
 	//get the AD energy first as it will set position for gamma atoms
 	double externalloss = 0.0;
-	double ADEnergy_Chaint[end - start + 1];
+	double ADEnergy_Chaint[ADCP_SCRATCH_RANGE];
 	//double* ADEnergy_Chaint;
 	if (sim_params->protein_model.external_potential_type == 5) { // AD potential enabled
 		ADenergyNoClash(ADEnergy_Chaint, start, end, chain, chaint, &(sim_params->protein_model), 0);
@@ -4481,7 +4545,7 @@ ADCP_DEV_INLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap,
 	}
 
 	//score the external energy, the internal energy stays the same
-	double ADEnergy_Chaint[chain->NAA - 1];
+	double ADEnergy_Chaint[ADCP_SCRATCH_NAA - 1];
 	//double* ADEnergy_Chaint;
 	ADenergyNoClash(ADEnergy_Chaint, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 0);
 
@@ -4572,7 +4636,7 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 	double movement[3];
 	int noImprovStep = 0;
 	double currExtE	 = 0.0;
-	double currADEnergy[chain->NAA - 1], ADEnergy_Chaint[chain->NAA - 1];
+	double currADEnergy[ADCP_SCRATCH_NAA - 1], ADEnergy_Chaint[ADCP_SCRATCH_NAA - 1];
 	double extE	    = chain->Erg(0, 0); //This is the current best E and will be updated
 	int step	    = 0;
 	/* The mod == 1 branch here used to re-declare maxStep and
@@ -4958,7 +5022,7 @@ ADCP_DEV_INLINE int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, do
 	//fprintf(stderr, "after flip %g \n", chain->Erg(0,0));
 	//sim_params->protein_model.external_k[0] = eK;
 
-	double ADEnergy_Chaint[chain->NAA - 1];
+	double ADEnergy_Chaint[ADCP_SCRATCH_NAA - 1];
 	//double* ADEnergy_Chaint;
 	ADenergyNoClash(ADEnergy_Chaint, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 0);
 

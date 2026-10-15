@@ -85,5 +85,9 @@ int hbond_donor(char id, int atom, sidechain_properties_ *sidechain_properties);
 #ifndef ADCP_DEVICE
 int hbond_acceptor(char id, int atom, sidechain_properties_ *sidechain_properties);
 #endif
+#ifndef ADCP_DEVICE
 double sidechain_hbond_donor_radius(char id, sidechain_properties_ *sidechain_properties);
+#endif
+#ifndef ADCP_DEVICE
 double sidechain_hbond_acceptor_radius(char id, sidechain_properties_ *sidechain_properties);
+#endif
