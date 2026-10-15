@@ -112,6 +112,19 @@ void tests(Chain *chain, Biasmap *biasmap, unsigned int, simulation_params *sim_
 static inline void stop(char *error_string) { (void)error_string; }
 #endif
 
+#ifdef ADCP_DEVICE
+/* RAND_MAX is the host's 2147483647; the device translation unit's <cstdlib>
+   does not have to define it that way (AdaptiveCpp's device headers can leave it
+   0), and `2.0 / RAND_MAX` is then inf -- so every `adcp_rand(chain) / RAND_MAX`
+   in the machinery is inf and the first rotation matrix is NaN.  Measured
+   before the fix: discrete came out inf, the rotation matrix NaN, 35 of 64
+   energy-matrix entries NaN.  Pin it to the host's value. */
+#ifdef RAND_MAX
+#undef RAND_MAX
+#endif
+#define RAND_MAX 2147483647
+#endif
+
 #if defined(ADCP_DEVICE) && defined(USE_SYCL)
 /* The device has no libm, and NVPTX has no f64 instruction for these: clang
    emits llvm.sin.f64 / llvm.cos.f64 / llvm.exp.f64 and the backend stops with
@@ -138,14 +151,19 @@ static inline void stop(char *error_string) { (void)error_string; }
 #ifdef ADCP_DEVICE
 extern int *adcp_ckpt;
 #define ADCP_CKPT(n) do { if (adcp_ckpt != NULL) *adcp_ckpt = (n); } while (0)
-#define ADCP_CKPT_IF_NAN(n, x) do { if (adcp_ckpt != NULL && ((x) != (x))) *adcp_ckpt = (n); } while (0)
+/* Its own cell: phase markers are written later in the same call and would
+   otherwise overwrite the specific answer. */
+extern int *adcp_nan;
+/* And one double, so the machinery can hand back the value that was bad. */
+extern double *adcp_val;
+/* First writer wins: the cell names the *earliest* check to see a NaN, which is
+   the one worth knowing about. */
+#define ADCP_CKPT_IF_NAN(n, x) do { if (adcp_nan != NULL && *adcp_nan < 0 && ((x) != (x))) *adcp_nan = (n); } while (0)
 /* For the coarse checks: a specific one (11xx) that already fired is worth more
    than the outer "this whole call returned NaN", so do not overwrite it. */
-#define ADCP_CKPT_IF_NAN_KEEP(n, x) do { if (adcp_ckpt != NULL && *adcp_ckpt < 1160 && ((x) != (x))) *adcp_ckpt = (n); } while (0)
 #else
 #define ADCP_CKPT(n) do { } while (0)
 #define ADCP_CKPT_IF_NAN(n, x) do { } while (0)
-#define ADCP_CKPT_IF_NAN_KEEP(n, x) do { } while (0)
 #endif
 #endif
 
@@ -1719,6 +1737,19 @@ ADCP_DEV_INLINE double vdw_lj(vec3 r1, vec3 r2, double Rmin, double depth, doubl
 	int clashing = 0;
 	dis2	     = distance(r1, r2);
 	double Rmin2 = Rmin * Rmin;
+#ifdef ADCP_VDW_GUARD
+	/* Two atoms can end up exactly coincident -- the engine parks atoms at FAR
+	   with the same multiplier, and a degenerate move puts them together -- and
+	   Rmin can be 0 when a library radius cancels mod_params->ro.  Then
+	   p6 = Rmin2/dis2 is 0/0 = NaN and every energy after it is NaN.  Measured:
+	   the device reached it and 49 of 64 energy-matrix entries went NaN; the
+	   host's trajectory does not.  Give the denominator a floor.  A build
+	   switch, so the control arm stays byte-identical to the baseline. */
+	if (!(dis2 > 0.0))
+		dis2 = 1e-12;
+	if (!(Rmin2 > 0.0))
+		Rmin2 = 1e-12;
+#endif
 	// apply cutoff
 	//fprintf(stderr,"vdw_rel_cutoff: %g",vdw_rel_cutoff);
 	//fprintf(stderr,"Rmin2: %g",Rmin2);
@@ -2543,9 +2574,25 @@ ADCP_DEV_INLINE void vectortriplet(vec3 x, vec3 y, triplet t)
 
 ADCP_DEV_INLINE double normalize(vec3 a)
 {
-	double inva;
+	double inva, len2;
 
-	inva = 1.0 / sqrt(square(a));
+	len2 = square(a);
+#ifdef ADCP_AXIS_GUARD
+	/* A rotation axis of zero length -- two CA atoms that coincide, which a
+	   crankshaft move can produce once the trajectory has moved -- makes
+	   inva = 1/0 = inf and scale() writes inf*0 = NaN into the axis, so the
+	   rotation matrix and every energy after it are NaN.  The engine has no
+	   guard; the host happens not to reach it, the device does.  Pick an
+	   arbitrary axis instead of a NaN one.  A build switch: the control arm of
+	   the Track-B licence stays byte-identical to the baseline. */
+	if (!(len2 > 0.0)) {
+		a[0] = 1.0;
+		a[1] = 0.0;
+		a[2] = 0.0;
+		return 1.0;
+	}
+#endif
+	inva = 1.0 / sqrt(len2);
 	scale(a, inva, a);
 
 	return inva;
@@ -2662,6 +2709,26 @@ ADCP_DEV_INLINE double ramabias(AA *prevaa, AA *a, AA *nextaa)
 
 	segphi = (int)((phi + M_PI) / (2 * M_PI_180));
 	segpsi = (int)((psi + M_PI) / (2 * M_PI_180));
+
+#ifdef ADCP_RAMA_CLAMP
+	/* ramaprob_initialise() allocates 180 x 180 = 32400 doubles, but segphi and
+	   segpsi are each computed in [0, 180], so ind reaches 32580 -- 181 doubles
+	   past the end.  On the host that reads heap (measured: it does not happen in
+	   300 steps of the check case, but the pools run 1e6); on the device it reads
+	   past the device table, the energies go NaN and the kernel dies on its
+	   first move.  Clamping the two bins to the table is the well-defined reading
+	   of a dihedral at exactly +-pi.
+	   A build switch on purpose: the control arm of the Track-B licence must stay
+	   byte-identical to the stored baseline, and this changes the host too. */
+	if (segphi < 0)
+		segphi = 0;
+	else if (segphi > 179)
+		segphi = 179;
+	if (segpsi < 0)
+		segpsi = 0;
+	else if (segpsi > 179)
+		segpsi = 179;
+#endif
 
 	int ind = segphi * 180 + segpsi;
 
@@ -4489,6 +4556,7 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	}
 	/*Also take into account the global_energy term */
 	double SSEnergy = global_energy(start, end, chain, chaint, biasmap, &(sim_params->protein_model));
+	ADCP_CKPT_IF_NAN(1123, SSEnergy);
 	double SSloss	= 0.0;
 	SSloss		= chain->Erg(chain->NAA - 1, 0) - SSEnergy;
 	//loss += (chain->Erg(0, 0) - q);
@@ -4497,6 +4565,7 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 
 	(void)0; /* was: g_sim.currTargetEnergy = ...; the replica owns this state now */
 
+	ADCP_CKPT_IF_NAN(1122, loss);
 	double internalloss = loss;
 	double external_k   = 1.0;
 	if (sim_params->protein_model.external_potential_type == 5 || sim_params->protein_model.external_potential_type2 == 4)
@@ -5499,6 +5568,20 @@ ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *bias
 	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
+#ifdef ADCP_DEVICE
+	if (adcp_val != NULL && *adcp_val == 0.0)
+		*adcp_val = discrete;	/* measured once: inf means RAND_MAX was 0 */
+#endif
+#ifdef ADCP_AMP_CLAMP
+	/* The engine clamps the amplitude only in the negative direction, and only
+	   inside move()'s changeamp block, so a positive amplitude can reach inf --
+	   and then alpha = inf * (0 - 1) is inf, sin(inf) is NaN, and the rotation
+	   matrix poisons every energy the run computes.  Clamp where it is used. */
+	if (ampl > M_PI)
+		ampl = M_PI;
+	else if (ampl < -M_PI)
+		ampl = -M_PI;
+#endif
 
 	//if(sim_params->NS){
 	for (int j = 1; j < chain->NAA; j++) {
@@ -5572,7 +5655,16 @@ ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *bias
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
 	//ampl = ampl/5;
-	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
+	{
+		/* Same expression, one draw; the diagnostic only runs on the device
+		   (A1), and a device printf is the one way to see the value. */
+		int dr = adcp_rand(chain);
+		alpha = ampl * (discrete * dr - 1.0);
+#ifdef ADCP_DEVICE
+		if (adcp_val != NULL && adcp_nan != NULL && *adcp_nan < 0 && alpha != alpha)
+			*adcp_val = discrete;	/* 2.0/RAND_MAX: inf means RAND_MAX is 0 */
+#endif
+	}
 
 	/* axis of rotation */
 	/* CA_start->CA_end vec3 for internal crankshaft */
@@ -5581,6 +5673,7 @@ ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *bias
 
 	/* rotation matrix */
 	rotmatrix(t, a, alpha);
+	ADCP_CKPT_IF_NAN(1081, t[0][0]);
 
 	/* rotating the CA_i->CA_i+1 vectors */
 	for (int i = start; i < end; i++) {
@@ -5631,6 +5724,20 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 	vec3 a;
 	matrix t;
 	const double discrete = 2.0 / RAND_MAX;
+#ifdef ADCP_DEVICE
+	if (adcp_val != NULL && *adcp_val == 0.0)
+		*adcp_val = discrete;	/* measured once: inf means RAND_MAX was 0 */
+#endif
+#ifdef ADCP_AMP_CLAMP
+	/* The engine clamps the amplitude only in the negative direction, and only
+	   inside move()'s changeamp block, so a positive amplitude can reach inf --
+	   and then alpha = inf * (0 - 1) is inf, sin(inf) is NaN, and the rotation
+	   matrix poisons every energy the run computes.  Clamp where it is used. */
+	if (ampl > M_PI)
+		ampl = M_PI;
+	else if (ampl < -M_PI)
+		ampl = -M_PI;
+#endif
 
 	//if(sim_params->NS){
 	for (int i = 1; i < chain->NAA; i++) {
@@ -5639,6 +5746,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		chaint->aat[i].id      = chain->aa[i].id;
 		chaint->aat[i].chainid = chain->aa[i].chainid;
 		chaint->aat[i].SCRot   = chain->aa[i].SCRot;
+	ADCP_CKPT_IF_NAN(1071, ampl);
 	ADCP_CKPT(100);
 	}
 	//}
@@ -5924,8 +6032,12 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 	ADCP_CKPT(106);
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
-	ADCP_CKPT_IF_NAN(1072, alpha);
 	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
+	ADCP_CKPT_IF_NAN(1072, alpha);
+#ifdef ADCP_DEVICE
+	if (adcp_val != NULL && adcp_nan != NULL && *adcp_nan == 1072)
+		*adcp_val = alpha;
+#endif
 
 	ADCP_CKPT(107);
 	/* axis of rotation */
@@ -5939,7 +6051,6 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 	ADCP_CKPT_IF_NAN(1073, a[0]);
 
 	/* rotation matrix */
-	ADCP_CKPT_IF_NAN(1081, t[0][0]);
 	rotmatrix(t, a, alpha);
 
 	ADCP_CKPT(108);
@@ -6112,6 +6223,14 @@ ADCP_DEV_INLINE int move(Chain *chain, Chaint *chaint, Biasmap *biasmap, double 
 				sim_params->amplitude /= sim_params->amplitude_changing_factor;
 			if (sim_params->amplitude < -M_PI)
 				sim_params->amplitude = -M_PI;
+#ifdef ADCP_AMP_CLAMP
+			/* Only the negative direction is bounded, so a positive amplitude
+			   grows without limit -- and once it is inf, alpha = ampl * 0 is
+			   NaN and the whole run is void.  A build switch: the control arm
+			   of the Track-B licence stays byte-identical to the baseline. */
+			if (sim_params->amplitude > M_PI)
+				sim_params->amplitude = M_PI;
+#endif
 		}
 		sim_params->accept_counter = 0;
 		sim_params->reject_counter = 0;
@@ -6153,6 +6272,10 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 		for (i = 1; i < sim_params->stretch * sim_params->pace; i++) {
 			if (rep->stopSignal)
 				break;
+			ADCP_CKPT_IF_NAN(1184, sim_params->amplitude);
+			ADCP_CKPT_IF_NAN(1185, sim_params->amplitude_changing_factor);
+			ADCP_CKPT_IF_NAN(1186, sim_params->acceptance);
+			ADCP_CKPT_IF_NAN(1187, sim_params->acceptance_rate);
 			//rep->targetBestTemp = g_sim.targetBest;
 			if (!sim_params->keep_amplitude_fixed) { // potentially alter amplitude
 				if ((i % 1000000 == 1 && i < 10000000) || (i % 10000000 == 1)) {
@@ -6174,7 +6297,17 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 
 			rep->inCache		       = 0;
 			rep->currIndex	       = i;
-			g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
+			{
+				/* Same expression, same order; the split only says which term
+				   went non-finite first (A1 diagnosis). */
+				double tt = totenergy(chain);
+				double ee = extenergy(chain);
+				double ll = locenergy(chain);
+				ADCP_CKPT_IF_NAN(1181, tt);
+				ADCP_CKPT_IF_NAN(1182, ee);
+				ADCP_CKPT_IF_NAN(1183, ll);
+				g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * tt + sim_params->protein_model.opt_extE_weight * ee + sim_params->protein_model.opt_firstlastE_weight * ll;
+			}
 			ADCP_CKPT_IF_NAN(1131, g_sim.currTargetEnergy);
 
 			//do a hard minimization if energy is good
@@ -6182,7 +6315,17 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				// also do a hard minimization
 				transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 1);
 				// update the energy
-				g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
+				{
+					/* Same expression, same order; the split only says which term
+					   went non-finite first (A1 diagnosis). */
+					double tt = totenergy(chain);
+					double ee = extenergy(chain);
+					double ll = locenergy(chain);
+					ADCP_CKPT_IF_NAN(1181, tt);
+					ADCP_CKPT_IF_NAN(1182, ee);
+					ADCP_CKPT_IF_NAN(1183, ll);
+					g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * tt + sim_params->protein_model.opt_extE_weight * ee + sim_params->protein_model.opt_firstlastE_weight * ll;
+				}
 			}
 
 			if (sim_params->protein_model.external_k[0] < rep->external_k && rep->currIndex % annealSteps == 0) {

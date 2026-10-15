@@ -95,6 +95,8 @@ struct adcp_lib_view adcp_lib_dev[26];
 /* A1's checkpoint cell: device global, set by the kernel from a shared int the
    launcher can read even when the kernel never returns. */
 int *adcp_ckpt = nullptr;
+int *adcp_nan = nullptr;
+double *adcp_val = nullptr;
 #endif
 
 namespace {
@@ -2223,6 +2225,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	unsigned *rcap = nullptr;
 	const bool staged = getenv("ADCP_MC_DIAG") != nullptr;
 	int *ckpt = nullptr;
+	int *nan = nullptr;
+	double *val = nullptr;
 	const size_t steps = (size_t)sim_params->stretch * (size_t)sim_params->pace;
 	const size_t cap = steps * ADCP_MC_DRAWS_PER_STEP + 4096;
 	size_t taken, i;
@@ -2259,6 +2263,16 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	*tview = mrep.ownc.view(chaint);
 	*bview = mbias.view(biasmap);
 
+	/* How many entries of the energy matrix are already non-finite, before and
+	   after the launch: tells a bad upload from a bad write (A1 diagnosis). */
+	{
+		long bad = 0;
+		size_t k, n = (size_t)chain->NAA * (size_t)chain->NAA;
+		for (k = 0; k < n; k++)
+			if (chain->erg[k] != chain->erg[k])
+				bad++;
+		fprintf(stderr, "SYCL A1: erg NaN before launch: %ld of %zu\n", bad, n);
+	}
 	adcp_rng_fill(cap);
 	rbuf = g_rng_buf_h;
 	ridx = g_rng_cursor_h;
@@ -2277,6 +2291,12 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	ckpt = sycl::malloc_shared<int>(1, q);
 	if (ckpt != nullptr)
 		*ckpt = -1;
+	nan = sycl::malloc_shared<int>(1, q);
+	if (nan != nullptr)
+		*nan = -1;
+	val = sycl::malloc_shared<double>(1, q);
+	if (val != nullptr)
+		*val = 0.0;	/* the machinery overwrites this with what it measured */
 	diag = sycl::malloc_shared<double>(10, q);
 	if (diag != nullptr) {
 		for (int d = 0; d < 10; d++)
@@ -2290,6 +2310,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		g_randidx = ridx;
 		g_randcap = rcap;
 		adcp_ckpt = ckpt;
+		adcp_nan = nan;
+		adcp_val = val;
 		if (diag) {
 			/* A marker per step, so a fault says where it happened rather
 			   than only that nothing came back. */
@@ -2353,7 +2375,19 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	mrep.ownc.store(chaint);
 
 	if (ckpt != nullptr)
-		fprintf(stderr, "SYCL A1: crankshaft checkpoint %d (-1 = never entered)\n", *ckpt);
+		fprintf(stderr, "SYCL A1: checkpoint %d, first NaN at %d (-1 = none)\n", *ckpt,
+			nan != nullptr ? *nan : -1);
+	if (val != nullptr)
+		fprintf(stderr, "SYCL A1: value at that point: %.17g (host RAND_MAX %d, 2/RAND_MAX %.17g)\n",
+			*val, RAND_MAX, 2.0 / (double)RAND_MAX);
+	{
+		long bad = 0;
+		size_t k, n = (size_t)chain->NAA * (size_t)chain->NAA;
+		for (k = 0; k < n; k++)
+			if (chain->erg[k] != chain->erg[k])
+				bad++;
+		fprintf(stderr, "SYCL A1: erg NaN after launch: %ld of %zu\n", bad, n);
+	}
 	if (diag != nullptr) {
 		fprintf(stderr,
 			"SYCL A1: marker %g rng taken %zu of cap %zu | stretch*pace %g entry stopSignal %g\n"
@@ -2367,6 +2401,10 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	}
 	if (ckpt != nullptr)
 		sycl::free(ckpt, q);
+	if (nan != nullptr)
+		sycl::free(nan, q);
+	if (val != nullptr)
+		sycl::free(val, q);
 
 	if (cview) sycl::free(cview, q);
 	if (tview) sycl::free(tview, q);
