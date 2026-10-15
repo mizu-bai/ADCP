@@ -71,6 +71,14 @@ int sycl_score_rotamers_coop(int nbRot, int nbAtoms,
                              const double *rnd, int useClash, double *best_out,
                              float *tc_all, float *score_all, float *ctr_all);
 
+/* The rama probability tables and the translation-point list live in
+   map_state, and sycl_maps_upload does not carry them: without this the
+   device's copy of map_state holds *host* pointers for ramaprob/alaprob/
+   glyprob and Xpts/Ypts/Zpts, and ramabias() faults the first time a kernel
+   reads one.  Call after ramaprob_initialise(). */
+void sycl_rama_upload(const double *ramaprob, const double *alaprob, const double *glyprob,
+		      int transPtsCount, const double *Xpts, const double *Ypts, const double *Zpts);
+
 /* Print where the work ran and how much of the time was data movement. */
 void sycl_report(void);
 

@@ -85,7 +85,12 @@ run hostchain "$BIN_SYCL" -
 HC=$(hash "$OUT/hostchain.pdb"); echo "  hash $HC"
 
 echo "=== sycl device loop, one launch ==="
-run device "$BIN_SYCL" "ADCP_MC_DEVICE=1 ADCP_MC_DIAG=1"
+run device "$BIN_SYCL" "ADCP_MC_DEVICE=1"
+
+echo "=== sycl device loop, with the staged diagnostics (markers only) ==="
+# The staged leg calls crankshaft before the loop, so it mutates the chain: its
+# hash is meaningless, its markers are not.
+run devicediag "$BIN_SYCL" "ADCP_MC_DEVICE=1 ADCP_MC_DIAG=1"
 HD=$(hash "$OUT/device.pdb"); echo "  hash $HD"
 
 echo "=== verdict ==="
@@ -116,6 +121,8 @@ if [ "$STEPS" = "$GOLD_STEPS" ]; then
 else
 	echo "  (golden not checked: it is the $GOLD_STEPS-step case, this ran $STEPS)"
 fi
+echo "--- staged diagnostic leg ---"
+grep -E "SYCL A1" "$OUT/devicediag.log" | head -6
 echo "--- device leg: the lines that matter ---"
 grep -iE "sycl|device|exhaust|A1|backend" "$OUT/device.log" | head -12
 echo "--- device leg tail ---"

@@ -23,7 +23,26 @@
    (I - start) -- so a moved body compiled into energy.c's translation unit
    would silently pick up the wrong indexing.  Unconditional: both the host
    translation units and the device one have to see it. */
+#ifdef ADCP_DEVICE
 #define ADCP_ERGT(I, J) ergt[(I - start) * chain->NAA + (J)]
+#else
+/* Temporary A1 diagnostic.  The machinery addresses this matrix by
+   (I - start) * NAA + J, which is negative whenever I < start -- i.e. *before*
+   the allocation.  The host gets away with it; a device will not, so count it
+   here first rather than guess. */
+static long adcp_rama_oob = 0;
+static long adcp_ergt_neg = 0;
+static int adcp_ergt_neg_reported = 0;
+/* Returns the index unchanged: the macro must still expand to `ergt[...]` so
+   that `chaint->ADCP_ERGT(...)` keeps working. */
+static inline int adcp_ergt_count(int k)
+{
+	if (k < 0)
+		adcp_ergt_neg++;
+	return k;
+}
+#define ADCP_ERGT(I, J) ergt[adcp_ergt_count((I - start) * chain->NAA + (J))]
+#endif
 
 /* main.c defines the logging, probe and matrix-print names for whoever compiles
    it, but a body moved into this header is compiled in whichever unit includes
@@ -109,6 +128,25 @@ static inline void stop(char *error_string) { (void)error_string; }
 #define cos(x)	   sycl::cos(x)
 #define exp(x)	   sycl::exp(x)
 #define atan2(y, x) sycl::atan2((y), (x))
+#endif
+
+/* A1 debug checkpoints.  A kernel that faults says nothing about where; the
+   machinery records how far it got in a shared int the launcher can read after
+   the launch.  adcp_ckpt is null unless a launcher hands one in, and on the host
+   this is a no-op.  Delete once A1 is verified. */
+#ifndef ADCP_CKPT
+#ifdef ADCP_DEVICE
+extern int *adcp_ckpt;
+#define ADCP_CKPT(n) do { if (adcp_ckpt != NULL) *adcp_ckpt = (n); } while (0)
+#define ADCP_CKPT_IF_NAN(n, x) do { if (adcp_ckpt != NULL && ((x) != (x))) *adcp_ckpt = (n); } while (0)
+/* For the coarse checks: a specific one (11xx) that already fired is worth more
+   than the outer "this whole call returned NaN", so do not overwrite it. */
+#define ADCP_CKPT_IF_NAN_KEEP(n, x) do { if (adcp_ckpt != NULL && *adcp_ckpt < 1160 && ((x) != (x))) *adcp_ckpt = (n); } while (0)
+#else
+#define ADCP_CKPT(n) do { } while (0)
+#define ADCP_CKPT_IF_NAN(n, x) do { } while (0)
+#define ADCP_CKPT_IF_NAN_KEEP(n, x) do { } while (0)
+#endif
 #endif
 
 #ifdef ADCP_DEVICE
@@ -2553,12 +2591,23 @@ ADCP_DEV_INLINE double stress(AA *a, model_params *mod_params)
 	vec3 nca, cac; /* N-Ca and Ca-C bonds */
 	double beta, erg = 0.0;
 
+	/* A1 diagnosis: stress() returned NaN on the device and it is four lines
+	   long, so say which input was not finite.  Params first, so a coordinate
+	   overwrites them. */
+	ADCP_CKPT_IF_NAN(1163, mod_params->stress_angle);
+	ADCP_CKPT_IF_NAN(1164, mod_params->stress_k);
+	ADCP_CKPT_IF_NAN(1165, a->n[0]);
+	ADCP_CKPT_IF_NAN(1166, a->ca[0]);
+	ADCP_CKPT_IF_NAN(1167, a->c[0]);
+
 	subtract(nca, a->ca, a->n);
 	subtract(cac, a->c, a->ca);
 
 	/* ground-state angle is 180 - 111 = 69 (EH2001) */
 	beta = angle(nca, cac) - mod_params->stress_angle; //1.20427718387608740808;
+	ADCP_CKPT_IF_NAN(1168, beta);
 	erg += mod_params->stress_k * beta * beta;	   /* softer than Engh and Huber (2001) */
+	ADCP_CKPT_IF_NAN(1169, erg);
 	//if (a->id == 1) erg = erg * 200;
 	return erg;
 }
@@ -2569,7 +2618,16 @@ ADCP_DEV_INLINE double energy1(AA *a, model_params *mod_params)
 	double retval = 0.0;
 
 	/* internal potential */
-	retval += stress(a, mod_params) + clash(a, mod_params);
+	{
+		/* Split, so a NaN says which half produced it (A1 diagnosis).  The sum
+		   is the same expression, and both are pure. */
+		double s1 = stress(a, mod_params);
+		double c1;
+		ADCP_CKPT_IF_NAN(1161, s1);
+		c1 = clash(a, mod_params);
+		ADCP_CKPT_IF_NAN(1162, c1);
+		retval += s1 + c1;
+	}
 
 	//MOVED TO GLOBAL_ENERGY
 	///* external potential */
@@ -2607,6 +2665,23 @@ ADCP_DEV_INLINE double ramabias(AA *prevaa, AA *a, AA *nextaa)
 
 	int ind = segphi * 180 + segpsi;
 
+	/* A1 diagnosis.  The table is 32400 doubles (ramaprob_initialise); segphi
+	   and segpsi are each in [0,180] when the dihedrals are in [-pi,pi], so
+	   ind can reach 32580 -- 181 doubles past the end.  The host reads heap
+	   there and gets a finite number; a device read gets whatever is mapped. */
+	ADCP_CKPT_IF_NAN(1171, phi);
+	ADCP_CKPT_IF_NAN(1172, psi);
+	if (ind < 0 || ind >= 32400) {
+		ADCP_CKPT(1173);
+#ifndef ADCP_DEVICE
+		/* Same count on the host: is the golden itself reading past the table? */
+		adcp_rama_oob++;
+		if (adcp_rama_oob == 1)
+			fprintf(stderr, "A1 diag: rama index out of range, ind %d (segphi %d segpsi %d)\n",
+				ind, segphi, segpsi);
+#endif
+	}
+
 	switch (a->id) {
 	case 'A':
 		energy = g_map.alaprob[ind];
@@ -2618,6 +2693,7 @@ ADCP_DEV_INLINE double ramabias(AA *prevaa, AA *a, AA *nextaa)
 		energy = g_map.ramaprob[ind];
 		break;
 	}
+	ADCP_CKPT_IF_NAN(1174, energy);
 
 	//fprintf(stderr,"aaa num %d id %c ind %d energy %g segphi %d segpsi %d phi %g psi %g \n",a->num, a->id, ind, -energy, segphi, segpsi, anglephi, anglepsi);
 	//energy = energy < -3.91 ? energy + 3.91 : 0.0;
@@ -2864,6 +2940,7 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 
 	// MS that limits the size of peptide to 30*NAA atoms
 	double coordsSet[30 * ADCP_SCRATCH_NAA];
+	ADCP_CKPT(123);
 	//double *currgridmapvalues = malloc(g_map.NX*g_map.NY*g_map.NZ * sizeof(double));
 
 	//double *coordsSet = malloc(21 * chain->NAA * sizeof(double));
@@ -3055,7 +3132,9 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 				switch (a->id) {
 				case 'I':
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 0, 0.012) + gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.012);
+	ADCP_CKPT(124);
 					sideChainEnergy = scoreSideChainNoClash(ILE.nbRot, ILE.nbAtoms, ILE.charges, ILE.atypes, ILE.coords, a, coordsSet, ind, numRand, chain);
+	ADCP_CKPT(125);
 					break;
 				case 'L':
 					sideChainEnergy = scoreSideChainNoClash(LEU.nbRot, LEU.nbAtoms, LEU.charges, LEU.atypes, LEU.coords, a, coordsSet, ind, numRand, chain);
@@ -4331,11 +4410,15 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	//get the AD energy first as it will set position for gamma atoms
 	double externalloss = 0.0;
 	double ADEnergy_Chaint[ADCP_SCRATCH_RANGE];
+	ADCP_CKPT(120);
 	//double* ADEnergy_Chaint;
 	if (sim_params->protein_model.external_potential_type == 5) { // AD potential enabled
+	ADCP_CKPT(121);
 		ADenergyNoClash(ADEnergy_Chaint, start, end, chain, chaint, &(sim_params->protein_model), 0);
+	ADCP_CKPT(122);
 		//ADEnergy_Chaint = ADenergyNoClash(start,end,chain,chaint,&(sim_params->protein_model), 0);
 		for (i = start; i <= end; i++) {
+		ADCP_CKPT(1141);
 			//ADEnergy_Chaint[i-start] = chaint->Ergt(0, i);
 			externalloss += chain->Erg(0, reModNum(i, chain->NAA - 1)) - ADEnergy_Chaint[i - start];
 		}
@@ -4344,8 +4427,10 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 		linked = 1;
 	for (i = start; i <= end; i++) {
 		for (j = 1; j < chain->NAA; j++) {
+			ADCP_CKPT(1142);
 			if (j == reModNum(i, chain->NAA - 1)) {
 				q = energy1(chaint->aat + j, &(sim_params->protein_model));
+				ADCP_CKPT(1143);
 				if ((j == 1 || j == chain->NAA - 1)) {
 					if (sim_params->protein_model.external_potential_type2 != 4)
 						q += 0;
@@ -4395,8 +4480,10 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 					q = energy2(biasmap, chaint->aat + reModNum(i, chain->NAA - 1), (chain->aa) + j, &(sim_params->protein_model));
 			}
 
+			ADCP_CKPT(1144);
 			chaint->ADCP_ERGT(i, j) = q;
 			loss += (chain->Erg(reModNum(i, chain->NAA - 1), j) - q);
+			ADCP_CKPT(1145);
 			//fprintf(stderr,"MC move i = %d, j = %d, %g\n",i,j,loss);
 		}
 	}
@@ -4508,6 +4595,12 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	*currE -= internalloss + externalloss;
 	//free(ADEnergy_Chaint);
 	return 1;
+#ifndef ADCP_DEVICE
+	if (adcp_ergt_neg != 0 && !adcp_ergt_neg_reported) {
+		adcp_ergt_neg_reported = 1;
+		fprintf(stderr, "A1 diag: ergt slots before the array: %ld\n", adcp_ergt_neg);
+	}
+#endif
 }
 
 
@@ -4646,9 +4739,12 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 			return 0;
 	}
 
+	ADCP_CKPT(1200);
 	if (sim_params->protein_model.external_potential_type != 5) {
 		return 0;
 	}
+	ADCP_CKPT(1201);
+	ADCP_CKPT_IF_NAN(1207, chain->aa[1].ca[0]);
 	/*translational optimization*/
 	//
 	//double transvec[3][chain->NAA - 1];
@@ -4710,6 +4806,7 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 	adcp_stat_transopt_calls++;
 #endif
 	for (step = 0; step < maxStep; step++) {
+		ADCP_CKPT(1202);
 #ifdef ADCP_STATS
 		adcp_stat_transopt_steps++;
 #endif
@@ -4739,13 +4836,18 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 				}
 			}
 		}
+		ADCP_CKPT(1203);
+		ADCP_CKPT_IF_NAN(1208, chain->aa[1].ca[0]);
 		ADenergyNoClash(currADEnergy, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 1);
+		ADCP_CKPT(1204);
+		ADCP_CKPT_IF_NAN(1209, currADEnergy[0]);
 		currExtE = 0.0;
 		for (i = 1; i <= chain->NAA - 1; i++) {
 			currExtE += currADEnergy[i - 1];
 			//fprintf(stderr,"%g !!!", currADEnergy[i-1]);
 		}
 		//fprintf(stderr,"transopt %g \n!!!", currExtE);
+	ADCP_CKPT(1205);
 		if (currExtE < extE) {
 			//find better energy
 			extE = currExtE;
@@ -4815,6 +4917,7 @@ ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, dou
 	}
 	//copybetween(chain, chaint);
 	return step;
+	ADCP_CKPT(1206);
 }
 
 
@@ -5536,9 +5639,11 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		chaint->aat[i].id      = chain->aa[i].id;
 		chaint->aat[i].chainid = chain->aa[i].chainid;
 		chaint->aat[i].SCRot   = chain->aa[i].SCRot;
+	ADCP_CKPT(100);
 	}
 	//}
 
+	ADCP_CKPT(101);
 	/* setup sidechain dihedral angles */
 	/* They change with P = 1/4 (unless fixed) */
 	if ((sim_params->protein_model).use_gamma_atoms != NO_GAMMA) {
@@ -5565,6 +5670,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		}
 	}
 
+	ADCP_CKPT(102);
 	// Calculate the look-up table of allowed MC moves on the 1st call.
 	// This will avoid moves involving residues on more than 1 chain
 	//            TODO:                     and fixed atoms.
@@ -5686,6 +5792,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		}
 	}
 
+	ADCP_CKPT(103);
 	//stop("Everything is OK.");
 
 	//TODO multi-chain protein
@@ -5726,6 +5833,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 			stop("crankshaft: tried to move fixed amino acid.\n");
 		}
 	}
+	ADCP_CKPT(104);
 	int swappp = 0;
 	//for cyclic peptide Gary Hack
 	while (sim_params->protein_model.external_potential_type2 == 4 && (start == 0 || end == chain->NAA) && ((toss % 50) > chain->Erg(1, 0))) {
@@ -5785,6 +5893,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		//(void)0;
 	}
 
+	ADCP_CKPT(105);
 	/* setup fixed ends for crankshaft or pivot */
 	if (pivot_around_end != 1) {				     // there is a fixed start site
 		casttriplet(chaint->xaat[start], chain->xaa[start]); //TODO: use start - 1 ??
@@ -5812,10 +5921,13 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		castvec(chaint->aat[end].ca, chain->aa[end].ca);
 	}
 
+	ADCP_CKPT(106);
 	/* magnitude of rotation */
 	/* rotate triplets, alpha in [-ampl; +ampl] */
+	ADCP_CKPT_IF_NAN(1072, alpha);
 	alpha = ampl * (discrete * adcp_rand(chain) - 1.0);
 
+	ADCP_CKPT(107);
 	/* axis of rotation */
 	if (pivot_around_start != 1 && pivot_around_end != 1) {
 		/* CA_start->CA_end vec3 for internal crankshaft */
@@ -5824,10 +5936,13 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 	} else
 		/* random vec3 for pivot at chain end */
 		randvector(a);
+	ADCP_CKPT_IF_NAN(1073, a[0]);
 
 	/* rotation matrix */
+	ADCP_CKPT_IF_NAN(1081, t[0][0]);
 	rotmatrix(t, a, alpha);
 
+	ADCP_CKPT(108);
 	/* rotating the CA_i->CA_i+1 vectors */
 	for (int i = start; i < end; i++) {
 		if (pivot_around_end == 1 && i == start) {
@@ -5837,6 +5952,8 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 			rotation(chaint->xaat[i], t, chain->xaa[i]);
 		}
 	}
+	ADCP_CKPT(109);
+	ADCP_CKPT_IF_NAN(1091, chaint->xaat[start][0][0]);
 	/* build trial amino acid CAs using the CA-CA vectors */
 	if (pivot_around_end != 1) {			// start rotation from the start site
 		for (int i = start; i < end - 1; i++) { //moving residues start+1 to end-1
@@ -5853,6 +5970,8 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 
 	//if (swappp == 1) (void)0;
 
+	ADCP_CKPT(110);
+	ADCP_CKPT_IF_NAN(1101, chaint->aat[end].ca[0]);
 	//building the peptide bonds of the amino acids
 	//by now start and end have been adjusted if pivoting
 	for (int i = start; i <= end; i++) {
@@ -5878,9 +5997,12 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		}
 	}
 
+	ADCP_CKPT(111);
+	ADCP_CKPT_IF_NAN(1111, chain->aa[start].ca[0]);
 	/* testing if move is allowed */
 	if (!allowed(chain, chaint, biasmap, start, end, logLstar, currE, sim_params))
 		return 0; /* disregard rejected changes */
+	ADCP_CKPT(112);
 	//if (swappp == 1) (void)0;
 
 	/* commit accepted changes */
@@ -5901,6 +6023,7 @@ ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, d
 		chain->aa[i] = chaint->aat[i];
 	}
 
+	ADCP_CKPT(113);
 	return 1;
 }
 
@@ -6052,6 +6175,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 			rep->inCache		       = 0;
 			rep->currIndex	       = i;
 			g_sim.currTargetEnergy = sim_params->protein_model.opt_totE_weight * totenergy(chain) + sim_params->protein_model.opt_extE_weight * extenergy(chain) + sim_params->protein_model.opt_firstlastE_weight * locenergy(chain);
+			ADCP_CKPT_IF_NAN(1131, g_sim.currTargetEnergy);
 
 			//do a hard minimization if energy is good
 			if (g_sim.currTargetEnergy - g_sim.targetBest <= goodEnergyDiff) {

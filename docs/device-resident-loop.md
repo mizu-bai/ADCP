@@ -531,3 +531,69 @@ Order that avoids the trap this project has hit twice: settle the cursor and the
 memory plan first, then write the kernel.  A kernel that compiles and runs with
 a shared cursor, or with half-copied chains, does not fail loudly -- it drifts,
 and drift looks like a numerics problem.
+
+The first device launch: what it took, and where bit-identity stops
+------------------------------------------------------------------
+
+A1's kernel exists now: adcp_mc_run_device() mirrors the host objects into USM
+shared memory, launches adcp_mc_loop() once, and copies the results back, with
+the RNG drawn from a host-filled buffer in host order.  scripts/sycl/
+a1_mcdevice.slurm is the gate: native (C99) versus the device launch, same seed,
+same step count, artifacts kept under ~/MetaNovas/a1mc_<jobid>/.
+
+Getting the kernel to *run at all* took eight fixes, none of which any existing
+gate could see, because a kernel that faults in this setup does not fail loudly:
+the launch returns, the host writes its output, rc=0, and the GPU is idle.
+
+  1. canonicalAA.h defines the eighteen rotamer libraries as `static` arrays *in
+     the header*, so the device translation unit's ILE/LEU/ARG are host objects.
+     `ILE.nbRot` in device code loads from a host address: the first
+     ADenergyNoClash() faulted there.  Under ADCP_DEVICE the names now map to the
+     table sycl_score.cpp already uploads (adcp_lib_dev, published by
+     adcp_libs_publish()).
+  2. g_randbuf/g_randidx/g_randcap are *device* globals; the host writing them is
+     invisible to a kernel, so the first adcp_rand() dereferenced a null cursor.
+     The launcher passes the three shared pointers as kernel arguments and the
+     kernel assigns them.  (g_map_dev works only because a kernel fills it.)
+  3. map_state's ramaprob/alaprob/glyprob and Xpts/Ypts/Zpts are host pointers;
+     ramabias() read one and faulted.  sycl_rama_upload() uploads 3 x 32400
+     doubles and the transpoint list -- and it has to be called from AD_init(),
+     not from main() after ramaprob_initialise(), or the transpoints are still 0.
+  4. `abs` is not in libdevice (ADCP_IABS), NVPTX has no f64 sin/cos/exp/atan2
+     (mapped to sycl:: under ADCP_DEVICE), variable-length arrays cannot exist on
+     the device (energy.h's ADCP_SCRATCH_* bounds, host keeps its VLAs),
+     gridenergy() is energy.c's and not linked into a kernel (a two-line adapter
+     onto gridenergy_core()), vdw_hard_cutoff()/vdw_lj() were plain definitions
+     and clashed at link time (ADCP_DEV_INLINE), and
+     sidechain_hbond_donor_radius()/sidechain_hbond_acceptor_radius() were still
+     in aadict.c.
+
+Then the *trajectory*: the device's energies are exact -- totE and extE for the
+same chain agree with the host to the last digit -- but the sampling path
+diverges, and the reason is measurable:
+
+    scripts/sycl/test_math.sh, 200 000 inputs over [-50, 50], bit for bit:
+        sin   differs in 15.8%    cos   15.7%
+        exp   differs in  6.2%    atan2 27.9%
+
+The device's sin/cos/exp/atan2 are libdevice's (__nv_*), the host's are glibc's,
+and they round differently in the last place.  The energy path is unaffected
+(+ - * / and sqrt only, which is why the port's rotamer work was bit-identical);
+the move path is not: sidechain_dihedral() and randvector() draw through
+sin_cos(), the dihedral geometry goes through atan2(), and the acceptance test
+through exp().  One ULP anywhere in those flips an accept/reject and the
+trajectories separate.
+
+What that costs in practice: ramabias() indexes its 32400-entry table with
+segphi * 180 + segpsi, which reaches 32580 for a dihedral at exactly +-pi.  On the
+host that reads past the allocation and gets heap (measured: never happens on the
+host in 300 steps).  On the device the same bin, reached because a dihedral
+landed one ULP the other side of the boundary, reads past the *device* table,
+and from there the energies go NaN and the kernel dies.
+
+So A1's "byte-identical" goal is reachable for the energy path and not for the
+move path, and that is a property of the engine (glibc's transcendentals and an
+out-of-bounds rama read), not of the port.  The options are the ones
+docs/precision-protocol.md exists for: licence a Track-B device run and compare
+pools rather than bytes, or keep the moves on the host and put only the energy on
+the device -- which is what the flat path already does.

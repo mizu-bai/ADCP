@@ -707,6 +707,14 @@ void AD_init(Chain *chain, simulation_params *sim_params)
 		gridmap_initialise("rigidReceptor.d.map", 8);
 		gridmap_shm_publish();
 #ifdef USE_SYCL
+		/* The rama tables and the transpoint list live in map_state and are read
+		   on the device (ramabias(), the transpoint moves), so they go up with
+		   the maps.  This is the right place for both: ramaprob_initialise()
+		   has run (main() calls it before AD_init) and transpts_initialise()
+		   is a few lines above.  Doing it from main() instead uploaded 0
+		   transpoints, because transpts_initialise() had not run yet. */
+		sycl_rama_upload(g_map.ramaprob, g_map.alaprob, g_map.glyprob,
+				 g_map.transPtsCount, g_map.Xpts, g_map.Ypts, g_map.Zpts);
 		sycl_maps_upload(g_map.gridmapvalues, g_map.NX, g_map.NY, g_map.NZ,
 				 g_map.centerX, g_map.centerY, g_map.centerZ, g_map.spacing);
 #endif

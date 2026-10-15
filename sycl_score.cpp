@@ -92,6 +92,9 @@ struct map_state g_map_dev;
    device: device pointers, published once by adcp_libs_publish().  The 26 is
    ADCP_LIB_N, spelled out because that define lives further down this file. */
 struct adcp_lib_view adcp_lib_dev[26];
+/* A1's checkpoint cell: device global, set by the kernel from a shared int the
+   launcher can read even when the kernel never returns. */
+int *adcp_ckpt = nullptr;
 #endif
 
 namespace {
@@ -305,6 +308,57 @@ void sycl_maps_upload(adcp_map_t **maps, int NX, int NY, int NZ,
 	g_shared.maps_ready = true;
 	fprintf(stderr, "SYCL: %d grid maps resident on device (%.1f MB)\n",
 		9, 9.0 * n * sizeof(double) / (1024 * 1024));
+}
+
+/* See sycl_score.h.  32400 doubles per table is ramaprob_initialise()'s size. */
+void sycl_rama_upload(const double *ramaprob, const double *alaprob, const double *glyprob,
+		      int transPtsCount, const double *Xpts, const double *Ypts, const double *Zpts)
+{
+	sycl::queue &q = dev_queue();
+	double *dr, *da, *dg, *dx = nullptr, *dy = nullptr, *dz = nullptr;
+
+	/* No maps_ready requirement: main() calls ramaprob_initialise() before
+	   AD_init(), and AD_init() is what calls sycl_maps_upload() -- so the
+	   usual order is rama first.  The fields are set in g_shared.grid either
+	   way, and the map upload's publish carries them when it runs; if the maps
+	   are already up, this publishes them itself. */
+	dr = sycl::malloc_device<double>(32400, q);
+	da = sycl::malloc_device<double>(32400, q);
+	dg = sycl::malloc_device<double>(32400, q);
+	if (!dr || !da || !dg) {
+		fprintf(stderr, "SYCL: cannot allocate the rama tables\n");
+		return;
+	}
+	q.memcpy(dr, ramaprob, 32400 * sizeof(double));
+	q.memcpy(da, alaprob, 32400 * sizeof(double));
+	q.memcpy(dg, glyprob, 32400 * sizeof(double));
+	g_shared.grid.ramaprob = dr;
+	g_shared.grid.alaprob = da;
+	g_shared.grid.glyprob = dg;
+
+	if (transPtsCount > 0 && Xpts != nullptr && Ypts != nullptr && Zpts != nullptr) {
+		dx = sycl::malloc_device<double>((size_t)transPtsCount, q);
+		dy = sycl::malloc_device<double>((size_t)transPtsCount, q);
+		dz = sycl::malloc_device<double>((size_t)transPtsCount, q);
+		if (dx && dy && dz) {
+			q.memcpy(dx, Xpts, (size_t)transPtsCount * sizeof(double));
+			q.memcpy(dy, Ypts, (size_t)transPtsCount * sizeof(double));
+			q.memcpy(dz, Zpts, (size_t)transPtsCount * sizeof(double));
+			g_shared.grid.Xpts = dx;
+			g_shared.grid.Ypts = dy;
+			g_shared.grid.Zpts = dz;
+			g_shared.grid.transPtsCount = transPtsCount;
+		} else {
+			fprintf(stderr, "SYCL: cannot allocate the transpoint list\n");
+		}
+	}
+	q.wait();
+	if (g_shared.maps_ready) {
+		struct map_state ms = g_shared.grid;
+		q.single_task([ms]() { g_map_dev = ms; }).wait();
+	}
+	fprintf(stderr, "SYCL: rama tables resident (32400 x 3 doubles) and %d transpoints%s\n",
+		g_shared.grid.transPtsCount, g_shared.maps_ready ? "" : " (published with the maps)");
 }
 
 void sycl_score_rotamers(int nbRot, int nbAtoms,
@@ -923,6 +977,9 @@ void adcp_libs_publish(void)
 			adcp_lib_dev[k] = stage[k];
 	}).wait();
 	sycl::free(stage, q);
+	fprintf(stderr, "SYCL: rotamer table published -- ILE nbRot %d nbAtoms %d coords %p\n",
+		g_lib_host['I' - 'A'].nbRot, g_lib_host['I' - 'A'].nbAtoms,
+		(void *)g_lib_host['I' - 'A'].coords);
 }
 
 int sycl_lib_index(const void *coords, const int *atypes, const double *charges)
@@ -1820,6 +1877,7 @@ namespace {
    asking malloc_shared for an array type. */
 struct McChain {
 	AA *aa = nullptr;
+	AA *aa_base = nullptr;	/* the allocation; aa is aa_base + 1 */
 	double *xaa = nullptr, *xaa_prev = nullptr;
 	double *erg = nullptr;
 	int naa = 0, nchains = 0;
@@ -1828,7 +1886,15 @@ struct McChain {
 	{
 		naa = NAA;
 		nchains = Nchains;
-		aa = sycl::malloc_shared<AA>((size_t)naa, q);
+		/* One AA *before* the array, with aa pointing at index 1: the
+		   machinery reads chain->aa[j - i] with j - i == -1 (crankshaft's
+		   lookup-table fill, the "chainID differs from previous" branch) and
+		   the host reads whatever precedes its allocation.  A mirror that
+		   started at aa[0] would either fault there or read different bytes,
+		   and a different byte there is a different move table, which is a
+		   different trajectory. */
+		aa_base = sycl::malloc_shared<AA>((size_t)naa + 1, q);
+		aa = aa_base + 1;
 		xaa = sycl::malloc_shared<double>((size_t)naa * 9, q);
 		xaa_prev = sycl::malloc_shared<double>((size_t)(nchains + 1) * 9, q);
 		erg = sycl::malloc_shared<double>((size_t)naa * (size_t)naa, q);
@@ -1836,7 +1902,9 @@ struct McChain {
 	}
 	void load(const Chain *c) const
 	{
-		memcpy(aa, c->aa, (size_t)naa * sizeof(AA));
+		/* naa + 1 entries: the machinery's one read before the array included,
+		   so the device sees the same bytes the host does. */
+		memcpy(aa_base, ((const AA *)c->aa) - 1, (size_t)(naa + 1) * sizeof(AA));
 		memcpy(xaa, c->xaa, (size_t)naa * 9 * sizeof(double));
 		memcpy(xaa_prev, c->xaa_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
 		memcpy(erg, c->erg, (size_t)naa * (size_t)naa * sizeof(double));
@@ -1860,7 +1928,9 @@ struct McChain {
 	}
 	void release(sycl::queue &q)
 	{
-		if (aa) sycl::free(aa, q);
+		if (aa_base) sycl::free(aa_base, q);
+		aa_base = nullptr;
+		aa = nullptr;
 		if (xaa) sycl::free(xaa, q);
 		if (xaa_prev) sycl::free(xaa_prev, q);
 		if (erg) sycl::free(erg, q);
@@ -2152,6 +2222,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	unsigned *ridx = nullptr;
 	unsigned *rcap = nullptr;
 	const bool staged = getenv("ADCP_MC_DIAG") != nullptr;
+	int *ckpt = nullptr;
 	const size_t steps = (size_t)sim_params->stretch * (size_t)sim_params->pace;
 	const size_t cap = steps * ADCP_MC_DRAWS_PER_STEP + 4096;
 	size_t taken, i;
@@ -2203,6 +2274,9 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	   and the run finishes quietly.  So the launcher records the loop's entry
 	   state, the energies of the state it ended with, and its counters, and
 	   prints them next to the host's own numbers for the same final chain. */
+	ckpt = sycl::malloc_shared<int>(1, q);
+	if (ckpt != nullptr)
+		*ckpt = -1;
 	diag = sycl::malloc_shared<double>(10, q);
 	if (diag != nullptr) {
 		for (int d = 0; d < 10; d++)
@@ -2215,6 +2289,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		g_randbuf = rbuf;
 		g_randidx = ridx;
 		g_randcap = rcap;
+		adcp_ckpt = ckpt;
 		if (diag) {
 			/* A marker per step, so a fault says where it happened rather
 			   than only that nothing came back. */
@@ -2233,6 +2308,19 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				   comparison the run exists for impossible. */
 				diag[0] = 14.0;
 				diag[6] = (double)ridx[0];
+				/* The byte before the array, which the fill block reads. */
+				diag[0] = 15.0;
+				diag[6] = (double)cview->aa[-1].etc;
+				diag[0] = 16.0;
+				{
+					double e0 = 0.0;
+					diag[6] = (double)crankshaft(cview, tview, bview,
+								     spdev->amplitude, 0.0, &e0, spdev);
+				}
+				diag[0] = 17.0;		/* a whole crankshaft returned */
+				diag[0] = 18.0;		/* the library table the kernel sees */
+				diag[6] = (double)adcp_lib_dev['I' - 'A'].nbRot;
+				diag[7] = (double)(adcp_lib_dev['I' - 'A'].coords != NULL);
 			}
 		}
 		adcp_mc_loop(rdev, cview, tview, bview, spdev);
@@ -2264,6 +2352,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	mrep.own.store(chain);
 	mrep.ownc.store(chaint);
 
+	if (ckpt != nullptr)
+		fprintf(stderr, "SYCL A1: crankshaft checkpoint %d (-1 = never entered)\n", *ckpt);
 	if (diag != nullptr) {
 		fprintf(stderr,
 			"SYCL A1: marker %g rng taken %zu of cap %zu | stretch*pace %g entry stopSignal %g\n"
@@ -2275,6 +2365,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			rep->sim.targetBest, rep->sim.currTargetEnergy);
 		sycl::free(diag, q);
 	}
+	if (ckpt != nullptr)
+		sycl::free(ckpt, q);
 
 	if (cview) sycl::free(cview, q);
 	if (tview) sycl::free(tview, q);
