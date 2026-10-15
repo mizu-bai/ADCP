@@ -81,3 +81,8 @@ void sycl_report(void);
    launch.  Declared with size_t, not std::size_t -- this header is included by
    C translation units (energy.c, main.c) as well as the device one. */
 void adcp_rng_fill(size_t n);
+
+/* How many draws the kernel took, read from the shared cursor after the launch.
+   The launcher discards (n - taken) more values from the host stream, which is
+   what leaves it exactly where the host loop would have left it. */
+size_t adcp_rng_taken(void);

@@ -38,7 +38,12 @@
    and the host-side fill do not exist yet -- this is where their storage lives,
    and until then the definitions only make the device translation unit link. */
 unsigned *g_randbuf = nullptr;
-unsigned  g_randidx = 0;
+/* The cursor is a pointer for the same reason the buffer is: it has to be in
+   shared memory, where the kernel can advance it and the host can read how far
+   it got.  A plain global would be a device global, as g_map_dev is, and the
+   launcher would never see the count -- which it needs to restore the host
+   rand() stream to the position the loop left it at. */
+unsigned *g_randidx = nullptr;
 
 
 #ifdef ADCP_DEVICE
@@ -1654,9 +1659,6 @@ void sycl_report(void)
 		fprintf(stderr, "SYCL report: %ld chain launches\n", g_dev.chain_calls);
 }
 
-#endif /* USE_SYCL */
-
-
 /* Fill the buffer ADCP_RAND's device branch reads.  The host draws rand() into
    it in the order the host engine would take it -- the kernel runs the same
    code, so the same values land on the same draws -- and the kernel consumes
@@ -1668,6 +1670,7 @@ void sycl_report(void)
 void adcp_rng_fill(size_t n)
 {
 	static unsigned *buf = nullptr;
+	static unsigned *cursor = nullptr;
 	static size_t cap = 0;
 
 	if (n > cap) {
@@ -1676,9 +1679,20 @@ void adcp_rng_fill(size_t n)
 		buf = sycl::malloc_shared<unsigned>(n, dev_queue());
 		cap = n;
 	}
+	if (!cursor)
+		cursor = sycl::malloc_shared<unsigned>(1, dev_queue());
 	for (size_t i = 0; i < n; ++i)
 		buf[i] = (unsigned)rand();
 
+	*cursor = 0;
 	g_randbuf = buf;
-	g_randidx = 0;
+	g_randidx = cursor;
 }
+
+/* How many draws the kernel has taken since adcp_rng_fill().  The cursor is
+   shared memory, so this is a plain read after the launch has completed. */
+size_t adcp_rng_taken(void)
+{
+	return g_randidx ? (size_t)*g_randidx : 0;
+}
+#endif /* USE_SYCL */

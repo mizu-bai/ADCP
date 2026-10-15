@@ -156,8 +156,13 @@ double costridihedral(vec3, vec3, vec3);
    rotation.c and aadict.c need it and this is the header they all include. */
 #ifdef ADCP_DEVICE
 extern unsigned *g_randbuf;
-extern unsigned g_randidx;
-#define ADCP_RAND()	   ((int)(g_randbuf[g_randidx++]))
+/* A pointer to the cursor rather than the cursor itself: it has to live in
+   shared memory, so that the kernel advances it and the host can read back how
+   many draws were taken.  A plain global would be a device global (the way
+   g_map_dev is), invisible to the host -- and the launcher needs the count to
+   put the host rand() stream back exactly where the loop left it. */
+extern unsigned *g_randidx;
+#define ADCP_RAND()	   ((int)(g_randbuf[(*g_randidx)++]))
 #else
 #define ADCP_RAND()	   rand()
 #endif
