@@ -4527,12 +4527,15 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	   at its initial value.  Snapshot both matrices at entry (sanitised) and
 	   restore any entry that came out non-finite once the verdict is in.  Build
 	   switch: the control arm stays byte-identical to the stored baseline. */
-	double erg_snap[ADCP_SCRATCH_NAA * ADCP_SCRATCH_NAA];
-	double ergt_snap[5 * ADCP_SCRATCH_NAA * ADCP_SCRATCH_NAA];
-	for (int k = 0; k < chain->NAA * chain->NAA; k++)
-		erg_snap[k] = (chain->erg[k] == chain->erg[k]) ? chain->erg[k] : 0.0;
-	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
-		ergt_snap[k] = (chaint->ergt[k] == chaint->ergt[k]) ? chaint->ergt[k] : 0.0;
+	/* v2: no snapshot arrays.  The first version snapshotted both matrices into
+	   196 KB of locals (ergt alone was 160 KB), which -- on top of coordsSet,
+	   tc and the rest -- grew the inlined kernel frame to STACK:244648 bytes.
+	   CUDA reserves local-memory backing per potential resident thread, and the
+	   reservation no longer fit 24 GB of VRAM: cudaLaunchKernel failed and the
+	   kernel silently never ran (diag all -12345, rng taken 0, rc=0).  The
+	   restore is now a sanitising sweep: a non-finite entry left by a rejected
+	   degenerate proposal is set to 0 (= no interaction), which is what the next
+	   evaluation of that pair would compute anyway. */
 #endif
 	//double* ADEnergy_Chaint;
 	if (sim_params->protein_model.external_potential_type == 5) { // AD potential enabled
@@ -4549,10 +4552,10 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 #ifdef ADCP_ERG_RESTORE
 	for (int k = 0; k < chain->NAA * chain->NAA; k++)
 		if (!(chain->erg[k] == chain->erg[k]))
-			chain->erg[k] = erg_snap[k];
+			chain->erg[k] = 0.0;
 	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
 		if (!(chaint->ergt[k] == chaint->ergt[k]))
-			chaint->ergt[k] = ergt_snap[k];
+			chaint->ergt[k] = 0.0;
 #endif
 	if (end > chain->NAA - 1)
 		linked = 1;
