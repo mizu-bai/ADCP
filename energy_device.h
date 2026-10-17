@@ -1144,6 +1144,30 @@ ADCP_DEV_INLINE double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params 
 	if (b->etc & G2_)
 		r_g2_b = hydrophobic_contact_radius(b->id, G2_, mod_params->sidechain_properties);
 
+#ifdef ADCP_DEVICE
+	/* A1 diagnosis: hydrophobic() returned NaN with the range guard in place, and
+	   every input it has is either these sixteen atoms or the radii above.  The
+	   sidechain atoms are rebuilt by gammalate/carbonate_* during the move and
+	   are not covered by any other checkpoint.  Codes: a 1210+k, b 1220+k
+	   (k = h n ca c o cb g g2); 1230 = the accumulated energy. */
+	if (adcp_nan != NULL && *adcp_nan < 0) {
+		const vec3 *av[8] = {&a->h, &a->n, &a->ca, &a->c, &a->o, &a->cb, &a->g, &a->g2};
+		const vec3 *bv[8] = {&b->h, &b->n, &b->ca, &b->c, &b->o, &b->cb, &b->g, &b->g2};
+		for (int k = 0; k < 8; k++) {
+			if (!((*av[k])[0] == (*av[k])[0]) || !((*av[k])[1] == (*av[k])[1]) || !((*av[k])[2] == (*av[k])[2]))
+				*adcp_nan = 1210 + k;
+			if (!((*bv[k])[0] == (*bv[k])[0]) || !((*bv[k])[1] == (*bv[k])[1]) || !((*bv[k])[2] == (*bv[k])[2]))
+				*adcp_nan = 1220 + k;
+		}
+		if (!(r_cb_a == r_cb_a)) *adcp_nan = 1240;
+		if (!(r_g_a == r_g_a)) *adcp_nan = 1241;
+		if (!(r_g2_a == r_g2_a)) *adcp_nan = 1242;
+		if (!(r_cb_b == r_cb_b)) *adcp_nan = 1243;
+		if (!(r_g_b == r_g_b)) *adcp_nan = 1244;
+		if (!(r_g2_b == r_g2_b)) *adcp_nan = 1245;
+	}
+#endif
+
 	double energy = 0;
 	if (mod_params->use_gamma_atoms != NO_GAMMA) {
 		/* all side chain contributions */
@@ -1178,6 +1202,7 @@ ADCP_DEV_INLINE double hydrophobic(Biasmap *biasmap, AA *a, AA *b, model_params 
 #ifndef ADCP_DEVICE
 		//fprintf(stderr,"%d %d %f ",a->num,b->num, energy);
 #endif
+		ADCP_CKPT_IF_NAN(1230, energy);
 		return -mod_params->kauzmann_param * energy * (double)intensity;
 
 	} else {
@@ -4494,6 +4519,21 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	double externalloss = 0.0;
 	double ADEnergy_Chaint[ADCP_SCRATCH_RANGE];
 	ADCP_CKPT(120);
+#ifdef ADCP_ERG_RESTORE
+	/* Track-B containment.  A degenerate proposal makes q NaN, and q is written
+	   into the energy matrix *before* accept/reject is decided -- so one rejected
+	   NaN proposal poisons erg, every later totenergy() sums the NaN, and every
+	   following proposal is rejected too: the run freezes with targetBest frozen
+	   at its initial value.  Snapshot both matrices at entry (sanitised) and
+	   restore any entry that came out non-finite once the verdict is in.  Build
+	   switch: the control arm stays byte-identical to the stored baseline. */
+	double erg_snap[ADCP_SCRATCH_NAA * ADCP_SCRATCH_NAA];
+	double ergt_snap[5 * ADCP_SCRATCH_NAA * ADCP_SCRATCH_NAA];
+	for (int k = 0; k < chain->NAA * chain->NAA; k++)
+		erg_snap[k] = (chain->erg[k] == chain->erg[k]) ? chain->erg[k] : 0.0;
+	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
+		ergt_snap[k] = (chaint->ergt[k] == chaint->ergt[k]) ? chaint->ergt[k] : 0.0;
+#endif
 	//double* ADEnergy_Chaint;
 	if (sim_params->protein_model.external_potential_type == 5) { // AD potential enabled
 	ADCP_CKPT(121);
@@ -4506,6 +4546,14 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 			externalloss += chain->Erg(0, reModNum(i, chain->NAA - 1)) - ADEnergy_Chaint[i - start];
 		}
 	}
+#ifdef ADCP_ERG_RESTORE
+	for (int k = 0; k < chain->NAA * chain->NAA; k++)
+		if (!(chain->erg[k] == chain->erg[k]))
+			chain->erg[k] = erg_snap[k];
+	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
+		if (!(chaint->ergt[k] == chaint->ergt[k]))
+			chaint->ergt[k] = ergt_snap[k];
+#endif
 	if (end > chain->NAA - 1)
 		linked = 1;
 	for (i = start; i <= end; i++) {
@@ -4581,6 +4629,28 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 
 	(void)0; /* was: g_sim.currTargetEnergy = ...; the replica owns this state now */
 
+			/* A1: sweep at the end of allowed() -- are the atoms themselves
+			   non-finite here (transient, mid-proposal), or is only the
+			   energy?  Codes 3000 + res*8 + atom; current chain +100000. */
+#ifdef ADCP_DEVICE
+			if (adcp_nan != NULL && *adcp_nan < 0) {
+				const AA *chains[2] = { chaint->aat, chain->aa };
+				for (int cc = 0; cc < 2 && *adcp_nan < 0; cc++) {
+					const AA *arr = chains[cc];
+					for (int r = 1; r < chain->NAA; r++) {
+						const vec3 *vv[8] = {&arr[r].h, &arr[r].n, &arr[r].ca, &arr[r].c, &arr[r].o, &arr[r].cb, &arr[r].g, &arr[r].g2};
+						for (int at = 0; at < 8; at++)
+							if (!((*vv[at])[0] == (*vv[at])[0]) || !((*vv[at])[1] == (*vv[at])[1]) || !((*vv[at])[2] == (*vv[at])[2])) {
+								*adcp_nan = 3000 + r * 8 + at + cc * 100000;
+								break;
+							}
+						if (*adcp_nan >= 0)
+							break;
+					}
+				}
+			}
+#endif
+			/* (the sweep above runs first; loss only records if the atoms were finite) */
 	ADCP_CKPT_IF_NAN(1122, loss);
 	double internalloss = loss;
 	double external_k   = 1.0;
@@ -5066,6 +5136,7 @@ ADCP_DEV_INLINE void gammalate(AA *a, double chi, int which_gamma, model_params 
 
 	if (chi == DBL_MAX)
 		return;
+	ADCP_CKPT_IF_NAN(1251, chi);
 
 	/* set the CB-G distance and CA-CB-G angle from the dictionary */
 	if (beta_gamma_dist(a->id, which_gamma, &r, &theta, mod_params->sidechain_properties) != 0) {
@@ -5085,13 +5156,34 @@ ADCP_DEV_INLINE void gammalate(AA *a, double chi, int which_gamma, model_params 
 	normalize(x[0]);
 	crossprod(x[1], x[2], x[0]);
 
+	ADCP_CKPT_IF_NAN(1252, r);
+	ADCP_CKPT_IF_NAN(1253, theta);
 	/* spherical coordinates */
 	/* in the Euler coordintes PI-(ca-cb-g)angle is the theta angle */
 	sphereframe(b, x, r, M_PI - theta, chi);
+	ADCP_CKPT_IF_NAN(1250, b[0]);
 	if (which_gamma == 1) {
 		add(a->g, a->cb, b);
 	} else if (which_gamma == 2) {
 		add(a->g2, a->cb, b);
+#ifdef ADCP_SIDECHAIN_GUARD
+		/* gammalate() can be reached with a chi whose frame is degenerate, and
+		   then the constructed gamma atom is NaN -- which poisons hydrophobic(),
+		   electrostatic() and every energy that reads the atom, i.e. the whole
+		   energy matrix.  The engine's own idiom for a meaningless atom is
+		   parking it at FAR (see carbonate_*), so do exactly that.  Build switch:
+		   the control arm stays byte-identical to the stored baseline. */
+		if (!(a->g2[0] == a->g2[0]) || !(a->g2[1] == a->g2[1]) || !(a->g2[2] == a->g2[2])) {
+			a->g2[0] = FAR * a->num;
+			a->g2[1] = 0.0;
+			a->g2[2] = 0.0;
+		}
+		if (!(a->g[0] == a->g[0]) || !(a->g[1] == a->g[1]) || !(a->g[2] == a->g[2])) {
+			a->g[0] = FAR * a->num;
+			a->g[1] = 0.0;
+			a->g[2] = 0.0;
+		}
+#endif
 	} else {
 #ifndef ADCP_DEVICE
 		sprintf(error_string, "%s: invalid value for which gamma (%d).", routine_name, which_gamma);
@@ -6308,6 +6400,27 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				}
 			}
 
+			/* A1: after any move, sweep the trial and current chains for the
+			   first non-finite coordinate.  Code 2000 + res*8 + atom
+			   (atom order: h n ca c o cb g g2; trial +100000). */
+#ifdef ADCP_DEVICE
+			if (adcp_nan != NULL && *adcp_nan < 0) {
+				const AA *chains[2] = { chaint->aat, chain->aa };
+				for (int cc = 0; cc < 2 && *adcp_nan < 0; cc++) {
+					const AA *arr = chains[cc];
+					for (int r = 1; r < chain->NAA; r++) {
+						const vec3 *vv[8] = {&arr[r].h, &arr[r].n, &arr[r].ca, &arr[r].c, &arr[r].o, &arr[r].cb, &arr[r].g, &arr[r].g2};
+						for (int at = 0; at < 8; at++)
+							if (!((*vv[at])[0] == (*vv[at])[0]) || !((*vv[at])[1] == (*vv[at])[1]) || !((*vv[at])[2] == (*vv[at])[2])) {
+								*adcp_nan = 2000 + r * 8 + at + cc * 100000;
+								break;
+							}
+						if (*adcp_nan >= 0)
+							break;
+					}
+				}
+			}
+#endif
 			if (rep->moved && adcp_rand(chain) % 1000 < 10)
 				transopt(chain, chaint, biasmap, 0, 0, &temp, sim_params, 0);
 

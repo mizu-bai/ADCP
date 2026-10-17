@@ -2352,7 +2352,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			diag[8] = rdev->sim.targetBest;
 			diag[9] = totenergy(cview);
 		}
-	}).wait();
+	}).wait_and_throw();
 
 	taken = adcp_rng_taken();
 	if (taken > cap) {

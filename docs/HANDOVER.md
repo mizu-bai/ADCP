@@ -278,6 +278,34 @@ times a default that had never been measured was treated as optimal.  One of the
 the tunables first; it takes hours where an algorithmic change takes weeks and an
 ensemble.
 
+**Never place runtime scripts or scratch files in /tmp across machines.**  /tmp is
+node-local and is not on the NFS home: a script staged in /tmp on the login node
+does not exist on the compute nodes, and a diagnostic that lives only in /tmp is
+lost when the job ends and cannot be archived.  Runtime scripts belong in the
+repository (`scripts/sycl/`), staged data in `$HOME` (which is shared).
+
+**A change must be compiled and smoke-tested where it was made, before it is
+pushed anywhere.**  The device arm was rebuilt on master from a tree that had
+drifted from wsl2 (two headers were never pushed), and three device runs were
+spent diagnosing a binary that did not exist on the machine that gated it.
+`scripts/sycl/a1_push_build.sh` (or `a1_fastbuild.sh` for iterating) pushes, then
+verifies every file of both trees with md5, and only then builds.  The verification
+runs *after* the push, so a failure stops the chain before anything is built.
+
+**Build switches that define an arm must be written down with the binary.**  The
+Track-B device arm is built with seven `-D` switches (RAMA/AMP/AXIS/VDW/HYDRO/
+SIDECHAIN/ERG_RESTORE, see `docs/precision-protocol.md` section 2 and
+`/tmp/buildclamp.sh` on master).  Rewriting the build script from memory dropped
+one, and a run was spent on an arm that silently lacked a guard.  The switches are
+part of the arm's identity, like the engine md5.
+
+**Async device errors are invisible without an async_handler.**  A kernel that
+faults at launch does not fail the host: `queue::wait()` does not rethrow
+asynchronous exceptions, the launcher prints rc=0, and the GPU sits idle while the
+run "completes".  The A1 queue is therefore created with an async_handler and the
+kernel is followed by `wait_and_throw()` (see `dev_queue()` in sycl_score.cpp).
+Any new SYCL submission that matters must do the same.
+
 ## 6. What is next: the MC loop inside one kernel
 
 Everything in section 3's GPU part points the same way.  The ceilings are charged
