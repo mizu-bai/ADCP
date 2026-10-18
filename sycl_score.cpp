@@ -60,6 +60,11 @@
    and the host-side fill do not exist yet -- this is where their storage lives,
    and until then the definitions only make the device translation unit link. */
 unsigned *g_randbuf = nullptr;
+/* Zero-stack scratchpad (see energy_device.h): handed to the kernel, which
+   publishes it through these device globals; the per-call temporaries take
+   fixed offsets.  malloc_device, not shared -- the host never touches it. */
+double *adcp_scratch_f64 = nullptr;
+float *adcp_scratch_f32 = nullptr;
 /* The cursor is a pointer for the same reason the buffer is: it has to be in
    shared memory, where the kernel can advance it and the host can read how far
    it got.  A plain global would be a device global, as g_map_dev is, and the
@@ -2216,6 +2221,10 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	/* A1's diagnostics; declared here because the failure path is a goto and a
 	   jump may not cross an initialisation. */
 	double *diag = nullptr;
+	/* The zero-stack scratchpad; declared here for the same goto reason, and a
+	   local so the kernel captures it by value. */
+	double *scratch_f64 = nullptr;
+	float *scratch_f32 = nullptr;
 	/* Locals, not the statics: a lambda cannot capture a variable with static
 	   storage duration, so a kernel body naming g_rng_*_h reads the device's
 	   own zeroed copy and hands itself a null cursor -- which is exactly how
@@ -2303,12 +2312,24 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			diag[d] = -12345.0;
 	}
 
+	/* The zero-stack scratchpad: device memory, one region, fixed offsets.  If
+	   this allocation fails the kernel would read through null -- abort the run
+	   with a message instead of failing silently. */
+	scratch_f64 = sycl::malloc_device<double>(ADCP_SCRATCH_TOTAL, q);
+	scratch_f32 = sycl::malloc_device<float>(ADCP_SCRATCH_TOTAL_F32, q);
+	if (scratch_f64 == nullptr || scratch_f32 == nullptr) {
+		fprintf(stderr, "SYCL A1: scratchpad allocation failed -- no run.\n");
+		return -1;
+	}
+
 	q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
 		   host cannot set them (see the note on g_rng_buf_h above). */
 		g_randbuf = rbuf;
 		g_randidx = ridx;
 		g_randcap = rcap;
+		adcp_scratch_f64 = scratch_f64;
+		adcp_scratch_f32 = scratch_f32;
 		adcp_ckpt = ckpt;
 		adcp_nan = nan;
 		adcp_val = val;

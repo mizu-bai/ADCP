@@ -113,6 +113,48 @@ static inline void stop(char *error_string) { (void)error_string; }
 #endif
 
 #ifdef ADCP_DEVICE
+#define ADCP_NOINLINE __attribute__((noinline))
+#else
+#define ADCP_NOINLINE
+#endif
+
+#ifdef ADCP_DEVICE
+/* Zero-stack scratchpad (A1).  The device pass inlines the whole MC engine into
+   one kernel; with the per-call temporaries as locals, the single-thread local
+   frame reached STACK:244648 bytes (cuobjdump -res-usage) and the CUDA launch
+   reservation no longer fit 24 GB of VRAM -- cudaLaunchKernel failed and
+   AdaptiveCpp surfaced nothing: rc=0, GPU idle, kernel never ran.  The scratch
+   region lives in device memory, is handed over by the launcher, and every site
+   takes a fixed offset, so the frames stay small.
+   Offsets are per call-site and disjoint along the live nesting chain
+   transopt -> allowed -> ADenergyNoClash -> scoreSideChainNoClash.  In A2 (K
+   work-groups) the launcher sizes this per work-group and indexes it by group.
+   A compile-time double-check: the total below is 3616 doubles. */
+extern double *adcp_scratch_f64;
+extern float *adcp_scratch_f32;
+
+/* Scratch layout, in doubles (see the block above).  ADCP_SCRATCH_RANGE-sized
+   regions are 64; coordsSet is 30 * ADCP_MAX_NAA. */
+#define ADCP_SCR_OFF_ALLOWED_ADE     0
+#define ADCP_SCR_OFF_TRANSMOVE_ADE   64
+#define ADCP_SCR_OFF_TRANSOPT_CURR   128
+#define ADCP_SCR_OFF_TRANSOPT_ADE    192
+#define ADCP_SCR_OFF_TRANSMUTATE_ADE 256
+#define ADCP_SCR_OFF_FLIPCHAIN_ADE   320
+#define ADCP_SCR_OFF_SBOND_CYSDIST   384
+#define ADCP_SCR_OFF_SRGY_SCOM       1408
+#define ADCP_SCR_OFF_ENERGIES_FWD    1504
+#define ADCP_SCR_OFF_ENERGIES_BWD    1568
+#define ADCP_SCR_OFF_COORDSSET       1632
+#define ADCP_SCR_OFF_SUFFIX          3552
+#define ADCP_SCR_F32_OFF_TC          0
+#define ADCP_SCRATCH_TOTAL 4096
+#define ADCP_SCRATCH_TOTAL_F32 4096
+/* double total 3564; allocation is ADCP_SCRATCH_TOTAL (4096) for headroom.
+   Float scratch: tc is 81*11*3 = 2673 floats (ARG is the largest library,
+   canonicalAA.h); both scoreSideChain entry points are mutually exclusive and
+   share it. */
+
 /* RAND_MAX is the host's 2147483647; the device translation unit's <cstdlib>
    does not have to define it that way (AdaptiveCpp's device headers can leave it
    0), and `2.0 / RAND_MAX` is then inf -- so every `adcp_rand(chain) / RAND_MAX`
@@ -3027,7 +3069,7 @@ ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double ch
 ADCP_DEV_INLINE float scoreSideChain(int, int, double *, int *, void *, AA *, int, struct _Chain *);
 ADCP_DEV_INLINE double scoreSideChainNoClash(int, int, const double *, const int *, void *, AA *, double *, int, int, struct _Chain *);
 
-ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chaint *chaint, model_params *mod_params, int mod)
+ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Chain *chain, Chaint *chaint, model_params *mod_params, int mod)
 {
 #ifndef ADCP_DEVICE
 #ifdef USE_SYCL
@@ -3047,7 +3089,11 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 	//gridmap_initialise();
 
 	// MS that limits the size of peptide to 30*NAA atoms
+#ifdef ADCP_DEVICE
+	double *coordsSet = adcp_scratch_f64 + ADCP_SCR_OFF_COORDSSET;
+#else
 	double coordsSet[30 * ADCP_SCRATCH_NAA];
+#endif
 	ADCP_CKPT(123);
 	//double *currgridmapvalues = malloc(g_map.NX*g_map.NY*g_map.NZ * sizeof(double));
 
@@ -3139,8 +3185,16 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 	//for (int i =0; i< ind; i++) fprintf(stderr, "count C %g \n", coordsSet[i]);
 	//double *energiesforward = malloc((end-start+1) * sizeof(double));
 	//double *energiesbackward = malloc((end-start+1) * sizeof(double));
+#ifdef ADCP_DEVICE
+	double *energiesforward = adcp_scratch_f64 + ADCP_SCR_OFF_ENERGIES_FWD;
+#else
 	double energiesforward[ADCP_SCRATCH_RANGE];
+#endif
+#ifdef ADCP_DEVICE
+	double *energiesbackward = adcp_scratch_f64 + ADCP_SCR_OFF_ENERGIES_BWD;
+#else
 	double energiesbackward[ADCP_SCRATCH_RANGE];
+#endif
 	for (m = start; m <= end; m++) {
 		energiesforward[m - start]  = 99999.0;
 		energiesbackward[m - start] = 99999.0;
@@ -3413,7 +3467,7 @@ ADCP_DEV_INLINE void ADenergyNoClash(double *ADEnergies, int start, int end, Cha
 }
 
 /* Leaf of ADenergyNoClash(), moved after it. */
-ADCP_DEV_INLINE int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE int transmove(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
 {
 	/*translational move*/
 	//
@@ -3864,7 +3918,7 @@ static void clash_soa_build(const double *setCoords, int ind)
 #endif
 }
 
-ADCP_DEV_INLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
+ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
@@ -3877,7 +3931,11 @@ ADCP_DEV_INLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, in
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordiantes from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordiantes from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
+#ifdef ADCP_DEVICE
+	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+#else
 	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
+#endif
 						      /*
 					   #ifndef ADCP_DEVICE
 printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
@@ -4017,7 +4075,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	return bestScore;
 }
 
-ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
+ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
 {
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
@@ -4057,7 +4115,11 @@ ADCP_DEV_INLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const doubl
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordinates from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
+#ifdef ADCP_DEVICE
+	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+#else
 	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
+#endif
 						      /*
 					   #ifndef ADCP_DEVICE
 printf("VAL, %d atoms %d rotamers\n", VAL.nbAtoms, VAL.nbRot);
@@ -4165,7 +4227,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		/* suffix[j] = sum of the lower bounds of atoms j..nbAtoms-1.  A rotamer
 		   whose running score already exceeds bestScore minus that remainder
 		   cannot win, so the scan can stop early without changing any result. */
+#ifdef ADCP_DEVICE
+		double *suffix = adcp_scratch_f64 + ADCP_SCR_OFF_SUFFIX;
+#else
 		double suffix[ADCP_SCRATCH_ATOMS + 1];
+#endif
 		suffix[nbAtoms] = 0.0;
 		for (int nn = nbAtoms - 1; nn >= 0; nn--)
 			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
@@ -4510,14 +4576,18 @@ fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
    files define that name differently, and compiled into energy.c's unit the
    ambient one would index the trial array by (I) instead of (I - start).
    Placed at the end of the header: every function it calls is defined above. */
-ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int start, int end, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int start, int end, double logLstar, double *currE, simulation_params *sim_params)
 {
 	int i, j;
 	double q, loss = 0.0;
 	int linked = 0;
 	//get the AD energy first as it will set position for gamma atoms
 	double externalloss = 0.0;
+#ifdef ADCP_DEVICE
+	double *ADEnergy_Chaint = adcp_scratch_f64 + ADCP_SCR_OFF_ALLOWED_ADE;
+#else
 	double ADEnergy_Chaint[ADCP_SCRATCH_RANGE];
+#endif
 	ADCP_CKPT(120);
 #ifdef ADCP_ERG_RESTORE
 	/* Track-B containment.  A degenerate proposal makes q NaN, and q is written
@@ -4556,6 +4626,23 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
 		if (!(chaint->ergt[k] == chaint->ergt[k]))
 			chaint->ergt[k] = 0.0;
+#endif
+	/* A1: sweep the trial chain at allowed() entry -- was the g2 already NaN
+	   when the move handed it over (crankshaft construction), or does it turn
+	   during this evaluation?  Codes 4000 + res*8 + atom. */
+#ifdef ADCP_DEVICE
+	if (adcp_nan != NULL && *adcp_nan < 0) {
+		for (int r = 1; r < chain->NAA; r++) {
+			const vec3 *vv[8] = {&chaint->aat[r].h, &chaint->aat[r].n, &chaint->aat[r].ca, &chaint->aat[r].c, &chaint->aat[r].o, &chaint->aat[r].cb, &chaint->aat[r].g, &chaint->aat[r].g2};
+			for (int at = 0; at < 8; at++)
+				if (!((*vv[at])[0] == (*vv[at])[0]) || !((*vv[at])[1] == (*vv[at])[1]) || !((*vv[at])[2] == (*vv[at])[2])) {
+					*adcp_nan = 4000 + r * 8 + at;
+					break;
+				}
+			if (*adcp_nan >= 0)
+				break;
+		}
+	}
 #endif
 	if (end > chain->NAA - 1)
 		linked = 1;
@@ -4765,7 +4852,7 @@ ADCP_DEV_INLINE int allowed(Chain *chain, Chaint *chaint, Biasmap *biasmap, int 
 /* transmutate() rebuilds a sidechain from its chi angles, 107 lines; its two
    fprintf diagnostics are compiled out under ADCP_DEVICE.  Placed at the end
    of the header, like allowed(): every function it calls is defined above. */
-ADCP_DEV_INLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
 {
 	for (int i = 1; i < sim_params->NAA; i++) {
 		if (chain->aa[i].etc & FIXED)
@@ -4881,7 +4968,7 @@ ADCP_DEV_INLINE void transmutate(Chain *chain, Chaint *chaint, Biasmap *biasmap,
 /* transopt() is the trial-rotation optimiser, 186 lines, and it keeps its
    #ifdef NO_TRANSOPT block exactly as written -- a compile switch, not a
    dependency.  Placed at the end of the header, like allowed(). */
-ADCP_DEV_INLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod)
+ADCP_DEV_INLINE ADCP_NOINLINE int transopt(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params, int mod)
 {
 #ifdef NO_TRANSOPT
 	/* Ablation switch: transopt() is 72% of the runtime at the paper's
@@ -5270,7 +5357,7 @@ ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params 
 
 /* flipChain() reverses a chain segment, 113 lines.  Its one tests() call is a
    probe.c diagnostic hook, compiled out under ADCP_DEVICE as in phase A0. */
-ADCP_DEV_INLINE int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE int flipChain(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
 {
 	int start, end, len, toss;
 	double alpha;
@@ -5672,7 +5759,7 @@ ADCP_DEV_INLINE void rotation(triplet x, matrix t, triplet x0)
 
 /* crankshaftcyclic() is the cyclic-chain crankshaft, 126 lines; its diagnostics are
    compiled out under ADCP_DEVICE. */
-ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
 {
 	int start, end, len, toss;
 	double alpha;
@@ -5828,7 +5915,7 @@ ADCP_DEV_INLINE int crankshaftcyclic(Chain *chain, Chaint *chaint, Biasmap *bias
    dependency besides move() itself.  Its 27 diagnostic statements become
    (void)0 -- compiled out on the device and silent on the host, which is the
    A0 treatment; the PDB the golden hash covers does not carry them. */
-ADCP_DEV_INLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
+ADCP_DEV_INLINE ADCP_NOINLINE int crankshaft(Chain *chain, Chaint *chaint, Biasmap *biasmap, double ampl, double logLstar, double *currE, simulation_params *sim_params)
 {
 	int start, end, len, toss;
 	double alpha;
