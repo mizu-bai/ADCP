@@ -3941,6 +3941,15 @@ static void clash_soa_build(const double *setCoords, int ind)
 
 ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, double *charges, int *atypes, void *coords_, AA *a, int numRand, struct _Chain *chain_rng)
 {
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+	/* The 0-slot dummy (aat[0]: id 0, num 0) and any non-residue must not be
+	   scored: an empty library view and an out-of-range SCRot read unwritten
+	   scratch floats as sNaN and poison the gamma atom. */
+	if (a->num <= 0 || a->id < 'A' || a->id > 'Z')
+		return 0.0f;
+#endif
+#endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;
@@ -4187,6 +4196,13 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 
 ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtoms, const double *charges, const int *atypes, void *coords_, AA *a, double *setCoords, int ind, int numRand, struct _Chain *chain_rng)
 {
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+	/* Same 0-slot guard as scoreSideChain above. */
+	if (a->num <= 0 || a->id < 'A' || a->id > 'Z')
+		return 0.0;
+#endif
+#endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;

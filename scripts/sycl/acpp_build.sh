@@ -36,7 +36,7 @@ EXTRA=${ADCP_EXTRA:-}
 # without the define prints a different number in the output PDB, so no hash
 # comparison against the golden can pass.  (The value happens to agree when
 # extE is exactly 0, which is why a short run hides it.)
-COMMON="-std=c++17 -O3 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing -DENGINE_RANK_WEIGHT=${RANKW:-0.25} $EXTRA"
+COMMON="-std=c++17 -O2 -mavx2 -ffp-contract=off -fno-fast-math -Wno-c++11-narrowing -DENGINE_RANK_WEIGHT=${RANKW:-0.25} $EXTRA"
 
 # The fingerprint must carry the arm's defines (so two arms cannot claim the
 # same identity) and must contain NO SPACES: it is passed as
