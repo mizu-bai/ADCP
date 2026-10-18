@@ -1,163 +1,145 @@
 # A1 设备臂 NaN 调查 —— 交接文档
 
-> 状态：调查暂停于"最后一层"，基础设施全部就绪。
-> 本文取代此前所有的口头/聊天结论。最后更新：见 git log。
+> 状态:**已解决(RESOLVED)**。RTX 4090 上 10k 步四项验收全绿,根因修复已提交。
+> 本文取代此前所有的口头/聊天结论。最后更新:见 git log(b7af0d3)。
 
-## 1. 现状一句话
-
-**Kernel 已能在 RTX 4090 上稳定跑完 10k 步（13–20 秒），能量矩阵残余 12–16/64 NaN，
-来源锁定为"ADenergyNoClash 内部的 gamma 位置写入链路"，写入者是 float→double 提升的
-sNaN `0x7FFFFFFF`（nanbits 实验确认：此工具栈上 `sqrt(负数)` 铸造该模式）。**
-
-## 2. 已解决并提交的问题
-
-| 问题 | 修复 | commit |
-|---|---|---|
-| kernel 静默不启动（栈帧 244,648 B 撑爆 launch） | 零栈 scratchpad 重构（STACK→9112）| `dcaf93d` |
-| 能量矩阵 NaN 中毒后永久冻结 | erg-restore v2（出口消毒扫描，无快照数组）| `21774f4` |
-| 方向表（h/n/c/o/ca/…）设备端全零 → 重建原子全部坍缩到 CA | 帧表上传（44 doubles，含 ican/icac/skew）| 本轮 |
-| 探针体系不可信（-O3 折叠 NaN 探针；槽位互踩） | volatile + 位级判定 + 哨兵填充 + 写入普查 + 槽位重映射 | `5100b41` + 本轮 |
-
-golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` 全程未动。
-
-## 3. 当前事实链（全部有探针/实测证据）
-
-1. **kernel 启动与运行正常**：10k 步 13–20 s，`marker 20`，draws 79,480–133,017。
-2. **首次 NaN = 4014**：`chaint->aat[1].g`（残基1 PRO 的 gamma）在 `allowed()` 的
-   4000-series sweep 处非有限。
-3. **volatile 探针（allowed 顶端，ADenergyNoClash 之后）读到同一个地址 = NaN**
-   → NaN 是被 `ADenergyNoClash` 执行期间的真实写入放进 aat[1].g 的。
-4. **crankshaft 末尾探针（ADenergyNoClash 之前）读到 g[0] = 0**——这是正常停车值
-   （`scale(a->g, FAR*num, h)`，`h[0]=0.0` 是 Engh-Huber 常量的第一个分量），
-   说明 crankshaft 的 acidate 重建本身正常。
-5. **帧矩阵有限且正常**（旋转前后逐位对照，均为真实旋转矩阵值 ✓）。
-6. **nanbits 实验**：此设备栈上 `sqrt(负数)` → float `0x7FFFFFFF`；
-   `0.0f/0.0f` → `0x7FC00000`（不是我们的模式）；float→double 提升
-   `0x7FFFFFFF → 0x7FFFFFFFE0000000`（与我们观察到的毒值位模式精确吻合）。
-7. **最优嫌疑**：ADenergyNoClash → scoreSideChainNoClash 的 transform 写循环
-   `tc[i][j][k] = mat[·][·] × coords + mat[·][3]`（float 存储）在帧/矩阵退化时
-   铸出 float sNaN → 提升写进 `aat[1].g` → gamma 毒化。
-8. **compute-sanitizer memcheck：0 errors**——所有访问合法（in-bounds 读未写区域
-   不被 memcheck 标记 ✓）。
-9. **omp 后端（同一源码）10k 步完全干净**（first NaN=-1、0/64、best 8.61953 ✓）
-   ——NaN 仅出现在 CUDA 后端。
-
-## 4. 已排除的假设（均有实验证据）
-
-| 假设 | 排除方式 |
-|---|---|
-| 编译器幻影加载/重排 | -O0（零优化，20× 慢）依然复现 ✓ |
-| 越界写/内存踩踏 | compute-sanitizer memcheck 0 errors ✓ |
-| RAND_MAX=0 | 已固定 2147483647，实测 2/RAND_MAX=9.31e-10 ✓ |
-| sqrt(负数) 的 `distance()` 路径 | `distance()` 返回平方距离恒 ≥0 ✓ |
-| 除零（normalize/vdw/hydro range） | 三个 guard 已在，探针验证 range>0 ✓ |
-| 半径表/chi 概率表垃圾 | calloc+初始化+忠实 memcpy，显式兜底 ✓ |
-| erg/ergt 快照中毒 | v2 出口清零扫描 ✓ |
-| 上传了 26-mer 的数据 | 镜像只含 7-mer 链，NAA=8 边界正确 ✓ |
-| 数据路径指针错误（双 VA 问题） | kernel 侧视图重建后结果逐位一致 ✓；kernel-entry 探针透过设备 VA 读到正确种子值 ✓ |
-
-## 5. 下一步（按优先级）
-
-### 5.1 定位 ADenergyNoClash 内部的铸毒点
-
-在 `scoreSideChainNoClash` 的 transform 写循环（`tc[i][j][k] = mat × coords + …`）
-之后加位级探针：抓第一个非有限 float 的 (i, j, k) + 当时的 `mat[12]` + `coords` 行 +
-帧输入（`chaint->xaat[i-1]/xaat[i]` 各 9 doubles），dump 进 snapshot buffer。
-这将把病灶钉死到"rotamer 表 / 帧 / 变换公式 / mat 正交化"四者之一。
-
-### 5.2 检查 `scoreSideChainNoClash` 内部的正交化 sqrt
-
-变换矩阵 `mat` 由 v1/v2/v3 正交化构建（Gram-Schmidt 型）。单精度下
-`sqrt(v2² − dot²)` 类模式在 |dot| ≈ ‖v2‖ 时因 ULP 舍入产出负数——
-这正是 nanbits 观察到的 `0x7FFFFFFF` 的经典来源。
-若 5.1 的探针指向此处，修法是 `sqrt(fmax(0, v2² − dot²))`（设备分支内，控制臂不动）。
-
-### 5.3 复查 PRO（脯氨酸）的特殊路径
-
-残基 1 是 PRO。PRO 走 `scale(a->h, -FAR·num, h)` 停车分支（其 h 为 -0.0 ✓ 与
-snapshot 吻合）。PRO 的 chi1 由 chi 块重写（finite ✓），gammalate(P, chi, 1)
-读 `sidechain_properties['P']` 的 gamma 表——确认 PRO 行在已上传的
-sidechain_properties 表中是否有效（r/theta 非 0/非 NaN）。
-
-### 5.4 长期：scratchpad 站点审计
-
-零栈方案的 12 个固定偏移区域是手工核算的（总 3564/4096 doubles）。建议写一个
-编译期断言（或 host 端启动检查）验证每个站点的实际写入量不越过其区域。
-
-## 6. 诊断基础设施（全部就绪，可复用）
-
-| 工具 | 位置/用法 |
-|---|---|
-| 哨兵填充 + 写入普查 | launcher 自动（`snap` 全量 `-12345.0` 初始化；运行后 host 打印所有被写过的槽位及 hex）|
-| 帧探针 | `snap[218..262]`：xaat[1] 旋转前后、chain->xaa_prev[src]、chain->xaa[1] 各 9 doubles |
-| transform 探针 | `snap[130..152]`：i, j, mat[12], coords[3], minted tc |
-| chi1 探针 | `snap[190..196]`：host 源、镜像值、chi 块后、gammalate 前 |
-| SCRot 诊断 | `snap[170..175]`（independent first-wins，见 5100b41 之后的修正）|
-| nanbits | `snap[176..180]`：0/0、sqrt(-1)、溢出、(float)INT_MAX、毒 double→float 的位模式 |
-| 指针普查 | `snap[182..187]`：kernel 侧 aat/ergt/erg/&aat[1].g vs host 侧 |
-| 运行方式 | node-ada89x1-01 直接 ssh（无 Slurm 分配也能跑 CUDA ✓——已验证）|
-
-## 7. 验收标准（不变）
-
-修复后 10k 步：`first NaN = -1`、`erg NaN = 0/64`、RNG draws 恢复 ~49 万、
-best target energy 与 omp 腿（8.62）同数量级。
-
-## 8. 关键提交（wsl2, cpp-port）
-
-```
-10bc760  chi1 trace -- the NaN enters the mirror from the chain-kernel gamma writes
-5100b41  sentinel-filled snapshot + write census; probe slot remap (instrumentation reset)
-2d4c08a  kernel-side view rebuild from top-level base pointers; SCRot clamp; empty-lib guards
-541dbbd  transform-write NaN probe + in-kernel NaN provenance experiment
-cf9e82a  0-slot entry guards on the sidechain scorers; scratch paint; -O2 device TU
-dcaf93d  zero-stack scratchpad (STACK 244648 → 9112)
-21774f4  erg-restore v2
-80b83c8  (baseline: docs/golden-era state)
-```
-
-## 0. 环境、服务器与连接方式（先读这个）
+## 0. 环境、服务器与连接方式(先读这个)
 
 ### 机器拓扑
 
 | 机器 | 角色 | 地址/访问方式 |
 |---|---|---|
-| **Mac**（本机） | 开发工作区，仓库镜像 | `~/Documents/deepseek-harness/default-workspace/adcp-src-vibe` |
-| **wsl2** | 仓库母本（git 仓库、omp 开发、native 构建） | `ssh wsl2`（Mac 的 ~/.ssh/config 已配好别名）|
-| **master** | 登录节点（SLurm 提交、CUDA 构建） | `ssh master` —— **从 wsl2 跳**，需先 `export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`（agent 已加载 id_ed25519，passphrase `3SK144fet`）|
-| **node-ada89x1-01** | GPU 节点（RTX 4090, sm_89） | 从 master：`export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock; ssh node-ada89x1-01`（全称，无别名）|
-| **node-ada89x1-02** | GPU 节点（4090） | 同上 |
-| **node-ada89x4-01** | GPU 节点（4080 SUPER，sm_89 兼容） | 同上 |
+| **Mac**(本机) | 开发工作区,仓库镜像 | `~/Documents/deepseek-harness/default-workspace/adcp-src-vibe`(另有当轮工作副本 `a1-work/`) |
+| **wsl2** | 仓库母本(git 仓库、omp 开发、native 构建) | `ssh wsl2`(Mac 的 ~/.ssh/config 已配好别名)|
+| **master** | 登录节点(SLurm 提交、CUDA 构建) | `ssh master` —— **从 wsl2 跳**,需先 `export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`(agent 已加载 id_ed25519)|
+| **node-ada89x1-01** | GPU 节点(RTX 4090, sm_89) | 从 master:`export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock; ssh node-ada89x1-01`(全称,无别名)|
+| **node-ada89x1-02** | GPU 节点(4090) | 同上 |
+| **node-ada89x4-01** | GPU 节点(4080 SUPER,sm_89 兼容) | 同上 |
 
-**关键**：master → node 的 ssh 必须带 `SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`（agent 在 master 上，key 已加载）。agent 若失效，重新在 master 上执行一次 `ssh-add ~/.ssh/id_ed25519` 即可。
+**关键**:master → node 的 ssh 必须带 `SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`。agent 若失效,重新在 master 上执行一次 `ssh-add ~/.ssh/id_ed25519`。
 
 ### 路径
 
 | 内容 | 路径 |
 |---|---|
-| 仓库 | `/home/jhli/MetaNovas/ADCP-vibe`（master 和 node 共享 NFS home）|
-| GPU AOT 二进制 | `/home/jhli/MetaNovas/bench_aot/a1c/adcp_a1c`（sm_89）|
+| 仓库 | `/home/jhli/MetaNovas/ADCP-vibe`(master 和 node 共享 NFS home;wsl2 上是 `/home/jh-li/MetaNovas/ADCP-vibe`)|
+| **快构建二进制(当轮迭代用)** | `/home/jhli/MetaNovas/bench_aot/a1/adcp_a1` |
+| 全量构建二进制(正式) | `/home/jhli/MetaNovas/bench_aot/a1c/adcp_a1c`(sm_89)|
 | omp AOT 二进制 | `/home/jhli/MetaNovas/bench_aot/a1omp/adcp_a1omp` |
-| 测试目录 | `/home/jhli/adcp-test/3NJG`（含 `seq.txt`、`constrains`）|
-| 帧表常量 | `peptide.c:34-45`（`vec3 ca, h, n, c, o, ca_, h_, n_` + `n1, c1, n1_, cn1, cn1_` + `ican, icac, ican_, skew, skew_`）|
+| 测试目录 | `/home/jhli/adcp-test/3NJG`(含 `seq.txt`、`constrains`)|
+| 帧表常量 | `peptide.c:34-45`(`vec3 ca, h, n, c, o, ca_, h_, n_` + `n1, c1, n1_, cn1, cn1_` + `ican, icac, ican_, skew, skew_` + **`cacb, caca, caca_`**)|
 | 池结果 | `/home/jhli/MetaNovas/pa_a1omp_<seed>.out` |
-| 探针脚本 | `/home/jhli/MetaNovas/ADCP-vibe/scripts/sycl/a1_silent_diag.sh`（memcheck/initcheck 诊断模板）|
+| 探针脚本 | `/home/jhli/MetaNovas/ADCP-vibe/scripts/sycl/a1_silent_diag.sh` |
+| 当轮运行日志 | `/home/jhli/MetaNovas/a1_probe_run1..6.log`(master)|
 
-### 运行命令（完整、可直接粘贴）
+### 运行命令(完整、可直接粘贴;已含全部坑的修法)
 
 ```bash
-# 在 node-ada89x1-01 上（通过 salloc 分配，或 master 跳板）：
-cd /home/jhli/adcp-test/3NJG
-export LD_LIBRARY_PATH=/home/jhli/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64:${LD_LIBRARY_PATH:-}
-export ADCP_SYCL_DEVICE=gpu
-export ADCP_MC_DEVICE=1
-/home/jhli/MetaNovas/bench_aot/a1c/adcp_a1c -t 2 -s 424242 "$(cat seq.txt)" -r 1x10000 \
-  -p "Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0" -o /tmp/probe.pdb 2>&1 | grep -E "SYCL A1|best target"
+# 在 master 上(注意 slurm 不在默认 PATH;salloc 本地跑没有 libcuda,必须 srun 投节点):
+export PATH=/usr/local/slurm/bin:$PATH
+export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock
+salloc -p gworkq -w node-ada89x1-01 --gres=gpu:1 --time=00:20:00 srun -n1 bash -c "\
+  cd /home/jhli/adcp-test/3NJG && \
+  export LD_LIBRARY_PATH=/home/jhli/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64 && \
+  export ADCP_SYCL_DEVICE=gpu ADCP_MC_DEVICE=1 && \
+  /home/jhli/MetaNovas/bench_aot/a1/adcp_a1 -t 2 -s 424242 \"\$(cat seq.txt)\" -r 1x10000 \
+  -p 'Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0' -o /tmp/out.pdb" \
+  2>&1 | tail -3
 ```
 
-### 规矩（踩过的坑）
+### 规矩(踩过的坑)
 
-1. **不要把 sycl_score.cpp / energy_device.h 放进 /tmp 再 scp**——master → node 的 tar 推送曾因 NFS 锁失败；用 `tar xzf - -O <file> > file.new && mv` 绕过。
-2. **不要直接 ssh 到 node 跑 CUDA**——必须走 Slurm 分配（`salloc -p gworkq -w node-ada89x1-01 --gres=gpu:1 ...`），否则 cgroup 拦截 CUDA 上下文。
-3. **构建后必须删 `source.md5` 强制重编**：`rm -f ~/MetaNovas/bench_aot/a1c/source.md5`——指纹只哈希源码，不含编译 flag，-O2/-O3 切换不会自动触发重编。
-4. **不要缩写节点名**——用全称 `node-ada89x1-01`，缩写无法解析。
-5. **golden 校验**：`make check` 输出 `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` = 通过。任何改动后先 `make check` 再上节点。
+1. **不要把 sycl_score.cpp / energy_device.h 放进 /tmp 再 scp**——master → node 的 tar 推送曾因 NFS 锁失败;用 `tar xzf - -O <file> > file.new && mv` 绕过。
+2. **必须走 Slurm,且必须 `srun` 投到节点**——`salloc ... <命令>` 是在 master **本地**执行(没有 libcuda,报 "No matching device");要 `salloc ... srun -n1 bash -c '...'`。另外 master 非交互 shell 里 slurm 不在 PATH:`export PATH=/usr/local/slurm/bin:$PATH`。不要加 `--cpus-per-task=32`(srun 布局报 "Unable to layout tasks")。
+3. **二进制路径陷阱(本轮实际踩坑)**:`scripts/sycl/a1_fastbuild_inner.sh` 的 `LABEL=a1` → 产物是 **`bench_aot/a1/adcp_a1`**;而 `a1c/adcp_a1c` 只有全量 `acpp_build.sh cuda:sm_89 a1c` 才刷新。跑之前先核对 `md5sum` 与 fastbuild 打印的 `FAST BUILD OK <md5>` 一致,否则测的是旧二进制(run1/run2 就这么白跑的)。
+4. **fastbuild 复用旧串行对象**:`a1_fastbuild_inner.sh` 只重编 `energy.c` + `sycl_score.cpp`,链接复用上次全量构建的其余 `.o`。改了其他 `.c`/`.h` 后要跑全量 `acpp_build.sh`,或至少知道自己在测什么。
+5. **不要缩写节点名**——用全称 `node-ada89x1-01`。
+6. **golden 校验**:`make check`(wsl2)输出 `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` = 通过。任何改动后先 `make check` 再上节点。
+
+## 1. 结论(原"现状一句话")
+
+**根因:设备 TU 把 4 个命名空间级常量读成 BSS 零。`branch()` 里 `lincomb(zz, p*cacb, zz, q*cacb, xy)` 因 `cacb=0` 返回 (0,0,0),`add(a->cb, a->ca, zz)` 使 `cb` 与 `ca` 逐位相同;打分器的 `normalize(CA−CB=0)` 除零,`0×inf` 在此工具栈上铸出 float sNaN `0x7FFFFFFF`,提升为 double `0x7fffffffe0000000`,写进 `aat[1].g`。** 修复 = 把 `cacb/caca/caca_/hbond_cutoff` 加入帧表上传(44→48 doubles)+ 内核侧 repoint + 对这 4 个符号 de-const。修复后首 NaN 消失。
+
+## 2. 完整因果链(全部有探针/实测证据)
+
+1. acpp 的分离设备镜像模型:宿主 TU 里初始化的命名空间级全局,设备 TU 里只有 `extern` 声明 → 链接时合成为 **BSS 零**副本。上一轮的帧表修复上传了 44 个 double(ca/h/n/c/o/… + ican/icac/ican_/skew/skew_),**但漏了 `cacb`(CA–CB 键长 1.532)、`caca`(3.819)、`caca_`、`hbond_cutoff`(49)**。
+2. `acidate()` → `branch(zz, can, cac, lev)`:can/cac 归一化、叉乘、点乘都正常,但最后 `lincomb` 的两个标量系数都乘 `cacb=0` → `zz=(0,0,0)`。
+3. `cb = ca + 0 = ca`(**逐位相同,有限值,不触发任何 NaN 守卫** —— silent degenerate)。
+4. `scoreSideChain/scoreSideChainNoClash`:`normalizedVector(CA, CB, v3)` 中 `v=0`,`n=1/0=inf`,`v=0×inf=NaN`;此栈上铸出的是 **sNaN `0x7FFFFFFF`**(nanbits 实测 `sqrt(-1)→7fffffff`;毒 double→float cvt 不 quiet,`→7fffffff`)。
+5. mat 的 v2/v3 列变 sNaN → `tc[i][j] = mat×coords` 全 sNaN → PRO 路径 `a->g[0]=tc[SCRot][0][0]` 提升 `0x7fffffffe0000000` → `aat[1].g` 中毒 → `allowed()` 4014 步 sweep 首次抓到,erg 矩阵 12–16/64 NaN,RNG draws 塌到 79k–133k。
+6. NaN 只在 CUDA 后端出现、omp 干净,因为 omp 腿读的是宿主端的真值 1.532。
+
+**为什么 5.2 的 `sqrt(fmax(0,·))` 假设不对**:sqrt 的参数不是 ULP 负数,是精确 0(退化帧)——修帧才是正解,单独 clamp sqrt 治不了(且会把 NaN 变成静默的错误几何)。
+
+## 3. 修复内容(commit b7af0d3 + 5e2ada0)
+
+| 改动 | 文件 | 说明 |
+|---|---|---|
+| 帧表上传 44→48 doubles | `sycl_score.cpp` | 新增 `cacb/caca/caca_/hbond_cutoff` 上传 + 内核 repoint(`const_cast<double&>(::cacb) = d_frames[44]` 等)|
+| **`caca_` 不得 repoint** | `sycl_score.cpp` | 设备 TU 没人读它 → 设备镜像里**没有这个符号的存储**(cuobjdump 验证),repoint 写它直接 CUDA 700 |
+| 四常量 de-const | `peptide.h/peptide.c/energy.h/energy.c` | **const 全局在设备镜像里落只读节,repoint 写它 = CUDA 700**;`ican/skew` 当年能 repoint 成功正因为它们本来就非 const。宿主从不写它们,golden 不受影响(两次 make check ok)|
+| `peptide.c` 两处局部 `extern const double caca` | `peptide.c:1401,1596` | 与文件级非 const 声明冲突会编译错,同步去 const |
+| PRO 路径探针 | `energy_device.h` | scoreSideChain 是 ADenergyNoClash 窗口内**唯一**写 aat[1].g 的函数(残基1 PRO 走 scoreSideChain,不走 NoClash)——入口态/帧分类/铸毒点/g 写源四级捕获 |
+| snap 越界修复 | `energy_device.h` | `ADCP_SNAP_TOTAL 256→288`:帧探针写 snap[254..271] 越界 16 个 double(设备+宿主两侧都越界)|
+| NoClash mat dump 修复 | `energy_device.h` | 原来把 `float mat[3][4]` 当 `double[12]` 读——垃圾+越界读;逐 float 提升修复 |
+| latch 判据修复 | `energy_device.h` | 一等wins latch 必须判哨兵 `-12345.0`,**判 `==0` 永远不开火**(旧 SCRot 诊断就这么哑的)|
+
+## 4. 验收结果(验收标准全部达成)
+
+`node-ada89x1-01`,10k 步,seed 424242,build `d920d70959`(run6,2025-10-19):
+
+| 指标 | 验收标准 | NaN 时代 | 修复后 |
+|---|---|---|---|
+| first NaN | **-1** | 4014 | **-1** ✓ |
+| erg NaN | **0/64** | 12–16/64 | **0/64** ✓ |
+| RNG draws | **~49 万** | 79,480–133,017 | **491,739** ✓ |
+| best target energy | 与 omp 腿同数量级 | 2617.59 | **8.61953**(与 omp 8.61953 精确一致)✓ |
+| golden a52978d… | 不动 | — | make check ok(两次)✓ |
+
+## 5. 遗留与观察(不阻塞,接手者须知)
+
+1. **`ADCP_SIDECHAIN_GUARD` 从未被任何构建定义过**——scorer 入口守卫、SCRot clamp(5100b41/2d4c08a 那批)全是死代码。现在根因已修可以不管;若要启用,在构建里加 `-DADCP_SIDECHAIN_GUARD` 并重新验收。
+2. `snap[160]/[161]`(crankshaft/post-move 时间线)在设备单 launch 路径下不写(-12345)——这两个探针所在的函数不在该路径上,属探针覆盖面问题,非 bug。
+3. 修复后整跑 wall ~82 s(旧 NaN 跑 13–20 s 完成打点但结果错)。差异主要在启动/填充路径,不在内核;若在意可再剖析。
+4. `ADCP_SCRATCH_ROT/ATOMS` 在设备分支是常量 81/11(2673 floats ≤ 4096 池)✓;5.4 的站点审计可降级为"加一个编译期断言"的低优先项。
+5. 交接文档第 6 节的探针槽位图已更新:92–96/97–120/121–135/148–149/153–159/164–169/188–191/209–210/248–251/263–286 归新探针;263–287 是 SNAP_TOTAL=288 后的新空间。
+
+## 6. 诊断基础设施(全部就绪,可复用)
+
+| 工具 | 位置/用法 |
+|---|---|
+| 哨兵填充 + 写入普查 | launcher 自动(`snap` 全量 `-12345.0` 初始化;运行后 host 打印最多 96 个被写槽位及 hex)|
+| scoreSideChain 入口态 | `snap[92–96]`(id/num/nbRot/nbAtoms/入口坏原子标志)+ `snap[97–120]`(8 原子×3 原始 double)+ `snap[209/210/248–251]`(库首 charge/atype/首行/指针),last-wins,病灶 latch 触发后冻结 |
+| 帧分类器 | `snap[148]`(stage: 1=mat坏 2=coords坏 3=tc坏输入好 4/5/6=v1/v2/v3坏)、`snap[149]`(索引)、`snap[121–135+164–166]`(mat)、`snap[167–169]`(coords行)、`snap[263–268]`(tc 值+位)、`snap[269–286]`(v1/v2/v3/N/CA/CB)|
+| PRO g 写源 | `snap[153–158]`:raw SCRot(未 clamp)、nbRot、源 float 位、提升值、bestScore、score |
+| sqrt-arg 探针 | `snap[188–190]`:site 2/3、参数 double、参数 f32 位 |
+| 帧探针 | `snap[218..271]`(现已在界内):xaat[1] 旋转前后、chain->xaa_prev[src]、chain->xaa[1] 各 9 doubles |
+| transform 探针(NoClash) | `snap[130..152]`(mat dump 已修为逐 float 提升)|
+| nanbits | `snap[176..180]`:0/0→7fc00000、sqrt(-1)→**7fffffff**、溢出→7f800000、(bits)INT_MAX→7fffffff、毒 double→float→**7fffffff**(cvt 不 quiet)|
+| chi1 探针 | `snap[190–196]` |
+| 指针普查 | `snap[182–187]` |
+| 运行方式 | 见第 0 节命令;**认准 `bench_aot/a1/adcp_a1`(快构建)并核对 md5** |
+
+## 7. 验收标准(已全部达成,留档)
+
+修复后 10k 步:`first NaN = -1`、`erg NaN = 0/64`、RNG draws ~49 万、
+best target energy 与 omp 腿同数量级。—— 2025-10-19 run6 全部满足。
+
+## 8. 关键提交(wsl2, cpp-port)
+
+```
+b7af0d3  A1 ROOT CAUSE + FIX: device TU read cacb/caca/hbond_cutoff as BSS zeros
+5e2ada0  A1 5.1: PRO-path probes -- scoreSideChain is the only aat[1].g writer in the window
+e39d2b2  docs: add section 0 -- machines, paths, connection chain, run commands
+b0320a4  docs: device-resident NaN investigation handover
+5100b41  A1: sentinel-filled snapshot + write census; probe slot remap
+10bc760  A1: chi1 trace -- the NaN enters the mirror from the chain-kernel gamma writes
+2d4c08a  A1: kernel-side view rebuild from top-level base pointers; SCRot clamp; empty-lib guards
+541dbbd  A1: transform-write NaN probe + in-kernel NaN provenance experiment
+cf9e82a  A1: 0-slot entry guards on the sidechain scorers; scratch paint; -O2 device TU
+dcaf93d  Zero-stack scratchpad: the 244 KB kernel frame is gone
+21774f4  erg-restore v2
+80b83c8  (baseline: docs/golden-era state)
+```
+
+golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` 全程未动。
