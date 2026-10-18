@@ -2989,8 +2989,21 @@ ADCP_DEV_INLINE double cyclic_energy(AA *a, AA *b, int type)
 		NODistance = distance(a->n, b->o);
 		HCDistance = distance(a->h, b->c);
 
-		if (1 || CaDistance > 4.819)
+		if (1 || CaDistance > 4.819) {
+#ifdef ADCP_DEVICE
+			/* A1: sqrt(negative) mints float sNaN 0x7FFFFFFF on this stack (the
+			   nanbits experiment) -- record the first offender's input bits. */
+			if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+			    && adcp_bad_fp64(CaDistance)) {
+				unsigned long long ub;
+				__builtin_memcpy(&ub, &CaDistance, sizeof ub);
+				adcp_snap[213] = 7777.0;
+				__builtin_memcpy((void *)&adcp_snap[214], &CaDistance, sizeof CaDistance);
+				adcp_snap[215] = (double)ub;
+			}
+#endif
 			ans += 5 * (sqrt(CaDistance) - 3.819) * (sqrt(CaDistance) - 3.819);
+		}
 		//if (CaDistance < 5) ans += 50 * (sqrt(CaDistance) - 3.819)*(sqrt(CaDistance) - 3.819);
 		//if (1 || NCDistance > 1.5 || NCDistance < 1.2) ans += 50 * (sqrt(NCDistance) - 1.345)*(sqrt(NCDistance) - 1.345) / 0.59219;
 		//if (a->id != 'P') ans += 5 * (sqrt(HODistance) - 3.13)*(sqrt(HODistance) - 3.13);
@@ -3950,6 +3963,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 		return 0.0f;
 	if (nbRot <= 0 || nbAtoms <= 0)
 		return 0.0f;
+	{
+		const vec3 *av[8] = {&a->h, &a->n, &a->ca, &a->c, &a->o, &a->cb, &a->g, &a->g2};
+		for (int at = 0; at < 8; at++)
+			if (adcp_bad_fp64((*av[at])[0]) || adcp_bad_fp64((*av[at])[1]) || adcp_bad_fp64((*av[at])[2]))
+				return 0.0f;   /* a poisoned atom contributes nothing */
+	}
 #endif
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
@@ -4082,13 +4101,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4111,13 +4131,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4137,13 +4158,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4163,13 +4185,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4205,6 +4228,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 		return 0.0;
 	if (nbRot <= 0 || nbAtoms <= 0)
 		return 0.0;
+	{
+		const vec3 *av[8] = {&a->h, &a->n, &a->ca, &a->c, &a->o, &a->cb, &a->g, &a->g2};
+		for (int at = 0; at < 8; at++)
+			if (adcp_bad_fp64((*av[at])[0]) || adcp_bad_fp64((*av[at])[1]) || adcp_bad_fp64((*av[at])[2]))
+				return 0.0;   /* a poisoned atom contributes nothing */
+	}
 #endif
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
@@ -4440,13 +4469,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4469,13 +4499,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4495,13 +4526,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4537,13 +4569,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
-		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
 			adcp_snap[170] = a->SCRot;
 			adcp_snap[171] = nbRot;
 			adcp_snap[172] = nbAtoms;
 			adcp_snap[174] = (double)a->id;
 			adcp_snap[175] = (double)a->num;
+			adcp_snap[173] = 1;	/* first capture only; the nan cell is already taken */
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;

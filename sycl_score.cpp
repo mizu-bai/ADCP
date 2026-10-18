@@ -824,6 +824,23 @@ static inline void coop_pass_plain(sycl::nd_item<1> it, const Grp &grp, const Co
 /* The a->g / a->g2 switch, from the transform of the winning rotamer. */
 static inline void coop_set_gamma(AA *a, const CoopBuf &B, int nbAtoms, int rot, int plain)
 {
+	/* A1: the gamma writer -- float tc entries promoted into the double atom.
+	   A single non-finite float here lands in the chain mirror and poisons the
+	   energy matrix on the next evaluation.  First non-finite is printed. */
+#ifndef ADCP_DEVICE
+	for (int z = 0; z < nbAtoms * 3; z++) {
+		const float *t = B.tc + z;
+		unsigned u;
+		__builtin_memcpy(&u, t, sizeof u);
+		if ((u & 0x7f800000u) == 0x7f800000u) {
+			fprintf(stderr,
+				"COOPGAMMA non-finite float: rot=%d atom=%d comp=%d bits=0x%08x id=%c num=%d nbAtoms=%d\n",
+				rot, z / 3, z % 3, u,
+				a->id >= 32 && a->id < 127 ? a->id : '?', a->num, nbAtoms);
+			break;
+		}
+	}
+#endif
 	const float *t0 = B.tc + ((size_t)rot * nbAtoms + 0) * 3;
 	const float *t1 = B.tc + ((size_t)rot * nbAtoms + 1) * 3;
 	const float *t2 = B.tc + ((size_t)rot * nbAtoms + 2) * 3;
@@ -2380,7 +2397,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	snap = sycl::malloc_shared<double>(ADCP_SNAP_TOTAL, q);
 	if (snap != nullptr) {
 		for (int z = 0; z < ADCP_SNAP_TOTAL; z++)
-			snap[z] = 0;
+			snap[z] = -12345.0;	/* sentinel: unwritten slots identify themselves */
 		snap[90] = ((const double *)&mrep.ownc.aat[1].g)[0];	/* timeline: after seed */
 		snap[195] = ((const double *)&chain->aa[1].chi1)[0];	/* chi1 seed source */
 		snap[196] = ((const double *)&mrep.ownc.aat[1].chi1)[0];	/* chi1 in the mirror */
@@ -2597,6 +2614,22 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			snap[90], snap[91], snap[160], snap[162], snap[161], snap[163]);
 		fprintf(stderr, "SYCL A1: chi1 timeline: host-src=%.17g crank-after-chiblock=%.17g acidate-pre-gammalate=%.17g\n",
 			snap[195], snap[192], snap[193]);
+		{
+			/* which slots did the kernel actually write? */
+			int shown = 0;
+			for (int z = 0; z < ADCP_SNAP_TOTAL && shown < 48; z++) {
+				if (z == 164 || z == 195 || z == 196)
+					continue;	/* legitimately written host-side */
+				if (snap[z] != -12345.0) {
+					unsigned long long ub;
+					__builtin_memcpy(&ub, &snap[z], sizeof ub);
+					fprintf(stderr, "SYCL A1: snap[%d] = %.17g 0x%016llx\n", z, snap[z], ub);
+					shown++;
+				}
+			}
+			if (shown == 0)
+				fprintf(stderr, "SYCL A1: no snap slots were written by the kernel\n");
+		}
 		fprintf(stderr, "SYCL A1: SCRot diag: SCRot=%d nbRot=%d nbAtoms=%d clamp-fired=%d id='%c' num=%d\n",
 			(int)snap[170], (int)snap[171], (int)snap[172], (int)snap[173],
 			(int)snap[174] >= 32 && (int)snap[174] < 127 ? (int)snap[174] : '?', (int)snap[175]);
@@ -2617,6 +2650,27 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: nanbits: 0/0=%08x sqrt(-1)=%08x overflow=%08x (float)INT_MAX=%08x poison->float=%08x\n",
 			(unsigned)snap[176], (unsigned)snap[177], (unsigned)snap[178],
 			(unsigned)snap[179], (unsigned)snap[180]);
+		if ((int)snap[130] != 0 || (int)snap[131] != 0) {
+			/* the transform-write probe fired: mat (12), coords row (3), minted tc (1) */
+			for (int z = 0; z < 12; z++) {
+				double v = snap[132 + z];
+				unsigned long long ub;
+				__builtin_memcpy(&ub, &v, sizeof ub);
+				fprintf(stderr, "SYCL A1: tcmat[%d] = %.17g 0x%016llx\n", z, v, ub);
+			}
+			for (int z = 0; z < 3; z++) {
+				double v = snap[144 + z];
+				unsigned long long ub;
+				__builtin_memcpy(&ub, &v, sizeof ub);
+				fprintf(stderr, "SYCL A1: tccoords[%d] = %.17g 0x%016llx\n", z, v, ub);
+			}
+			{
+				double v = snap[150];
+				unsigned long long ub;
+				__builtin_memcpy(&ub, &v, sizeof ub);
+				fprintf(stderr, "SYCL A1: minted tc = %.17g 0x%016llx (i=%d j=%d)\n", v, ub, (int)snap[130], (int)snap[131]);
+			}
+		}
 		}
 	}
 	if (snap != nullptr && snap[0] == 4014) {
