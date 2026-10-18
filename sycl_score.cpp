@@ -99,9 +99,10 @@ struct map_state g_map_dev;
 struct adcp_lib_view adcp_lib_dev[26];
 /* A1's checkpoint cell: device global, set by the kernel from a shared int the
    launcher can read even when the kernel never returns. */
-int *adcp_ckpt = nullptr;
-int *adcp_nan = nullptr;
-double *adcp_val = nullptr;
+volatile int *adcp_ckpt = nullptr;
+volatile int *adcp_nan = nullptr;
+volatile double *adcp_val = nullptr;
+volatile double *adcp_snap = nullptr;
 #endif
 
 namespace {
@@ -2153,6 +2154,26 @@ struct McReplica {
 		rep->chain = own.view(chain);
 		ownc.load(chaint);
 		rep->chaint = ownc.view(chaint);
+		/* aat_init() copies only id/etc/num/chainid/SCRot, so the trial chain's
+		   coordinate fields are host-heap garbage until a move rebuilds them --
+		   the engine itself never reads an unmoved trial residue, but the
+		   device arm's diagnostics and any move that translates the whole chain
+		   do, and on the cluster the recycled heap carries pointer/NaN patterns
+		   that then poison the energy matrix (snapshot evidence: every atom of
+		   an unmoved residue holding one identical triple, g = 0x7fffffffe0000000,
+		   g2 = 0).  The first move assumes the trial starts as a copy of the
+		   current state anyway, so make that literal: seed the trial chain's
+		   coordinates from the current chain.  Launcher-side only; the control
+		   arm is untouched. */
+		for (int si = 1; si < chain->NAA; si++) {
+			const vec3 *src[8] = {&chain->aa[si].h, &chain->aa[si].n, &chain->aa[si].ca, &chain->aa[si].c,
+					      &chain->aa[si].o, &chain->aa[si].cb, &chain->aa[si].g, &chain->aa[si].g2};
+			vec3 *dst[8] = {&ownc.aat[si].h, &ownc.aat[si].n, &ownc.aat[si].ca, &ownc.aat[si].c,
+					&ownc.aat[si].o, &ownc.aat[si].cb, &ownc.aat[si].g, &ownc.aat[si].g2};
+				for (int at = 0; at < 8; at++)
+				memcpy(dst[at], src[at], sizeof(vec3));
+		}
+
 		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
 			swap[i].load(src->swapChains[i]);
 			swap_view[i] = swap[i].view(src->swapChains[i]);
@@ -2225,6 +2246,9 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	   local so the kernel captures it by value. */
 	double *scratch_f64 = nullptr;
 	float *scratch_f32 = nullptr;
+	/* Snapshot buffer for the allowed()-entry sweep: shared, the host prints
+	   the bits after the run. */
+	double *snap = nullptr;
 	/* Locals, not the statics: a lambda cannot capture a variable with static
 	   storage duration, so a kernel body naming g_rng_*_h reads the device's
 	   own zeroed copy and hands itself a null cursor -- which is exactly how
@@ -2267,6 +2291,22 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		goto fail;
 
 	mrep.load(rep, chain, chaint);
+	/* A1: what does the host actually hold for residue 1, and what landed in
+	   the mirror after the seed?  %.17g + hex, so a stomped double is obvious. */
+	{
+		const AA *hc = &chain->aa[1];
+		const AA *ht = &chaint->aat[1];
+		const AA *mc = &mrep.ownc.view(chaint).aat[1];
+		unsigned long long u;
+		__builtin_memcpy(&u, &hc->g[0], sizeof u);
+		fprintf(stderr, "SYCL A1: host chain.aa[1].ca = %.17g %.17g %.17g | .g[0] = %.17g 0x%016llx\n",
+			hc->ca[0], hc->ca[1], hc->ca[2], hc->g[0], u);
+		__builtin_memcpy(&u, &ht->g[0], sizeof u);
+		fprintf(stderr, "SYCL A1: host chaint.aat[1].g[0] = %.17g 0x%016llx\n", ht->g[0], u);
+		__builtin_memcpy(&u, &mc->g[0], sizeof u);
+		fprintf(stderr, "SYCL A1: mirror aat[1].ca = %.17g %.17g %.17g | .g[0] = %.17g 0x%016llx\n",
+			mc->ca[0], mc->ca[1], mc->ca[2], mc->g[0], u);
+	}
 	mbias.load(biasmap);
 	*cview = mrep.own.view(chain);
 	*tview = mrep.ownc.view(chaint);
@@ -2312,6 +2352,12 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			diag[d] = -12345.0;
 	}
 
+	snap = sycl::malloc_shared<double>(ADCP_SNAP_TOTAL, q);
+	if (snap != nullptr) {
+		for (int z = 0; z < ADCP_SNAP_TOTAL; z++)
+			snap[z] = 0;
+		snap[90] = ((const double *)&mrep.ownc.aat[1].g)[0];	/* timeline: after seed */
+	}
 	/* The zero-stack scratchpad: device memory, one region, fixed offsets.  If
 	   this allocation fails the kernel would read through null -- abort the run
 	   with a message instead of failing silently. */
@@ -2330,6 +2376,11 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		g_randcap = rcap;
 		adcp_scratch_f64 = scratch_f64;
 		adcp_scratch_f32 = scratch_f32;
+		adcp_snap = snap;
+		if (adcp_snap != NULL) {
+			adcp_snap[ADCP_SNAP_TOTAL - 1] = 777;	/* wiring canary */
+			adcp_snap[91] = tview->aat[1].g[0];	/* timeline: kernel entry */
+		}
 		adcp_ckpt = ckpt;
 		adcp_nan = nan;
 		adcp_val = val;
@@ -2398,9 +2449,42 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	if (ckpt != nullptr)
 		fprintf(stderr, "SYCL A1: checkpoint %d, first NaN at %d (-1 = none)\n", *ckpt,
 			nan != nullptr ? *nan : -1);
-	if (val != nullptr)
-		fprintf(stderr, "SYCL A1: value at that point: %.17g (host RAND_MAX %d, 2/RAND_MAX %.17g)\n",
-			*val, RAND_MAX, 2.0 / (double)RAND_MAX);
+	if (val != nullptr) {
+		unsigned long long uv;
+		__builtin_memcpy(&uv, val, sizeof uv);
+		fprintf(stderr, "SYCL A1: value at that point: %.17g 0x%016llx (host RAND_MAX %d, 2/RAND_MAX %.17g)\n",
+			*val, uv, RAND_MAX, 2.0 / (double)RAND_MAX);
+	}
+	{
+		fprintf(stderr, "SYCL A1: snap canary=%.17g snap[0..2]=%.17g %.17g %.17g\n",
+			snap[ADCP_SNAP_TOTAL - 1], snap[0], snap[1], snap[2]);
+		fprintf(stderr, "SYCL A1: g[0] timeline: after-seed=%.17g kernel-entry=%.17g crankshaft-pre-allowed=%.17g at-4014=%.17g post-move=%.17g\n",
+			snap[90], snap[91], snap[92], snap[93], snap[94]);
+	}
+	if (snap != nullptr && snap[0] == 4014) {
+		/* The sweep fired: print the firing residue and both neighbours, value
+		   and bits.  0x7ff8000000000000 = computed quiet NaN; anything with a
+		   payload or an address-like pattern = stomped memory. */
+		static const char *atom_names[8] = {"h", "n", "ca", "c", "o", "cb", "g", "g2"};
+		for (int b = 0; b < 3; b++) {
+			double *B = snap + 4 + b * 26;
+			int rres = (int)snap[1] - 1 + b;
+			if ((double)(int)B[0] == -12345) {
+				fprintf(stderr, "SYCL A1: snap res %d: (out of range)\n", rres);
+				continue;
+			}
+			fprintf(stderr, "SYCL A1: snap res %d id '%c' etc %d\n", rres,
+				(int)B[0] >= 32 && (int)B[0] < 127 ? (int)B[0] : '?', (int)B[1]);
+			for (int at2 = 0; at2 < 8; at2++)
+				for (int c = 0; c < 3; c++) {
+					double v = B[2 + at2 * 3 + c];
+					unsigned long long u;
+					__builtin_memcpy(&u, &v, sizeof u);
+					fprintf(stderr, "SYCL A1: snap res %d %s[%d] = %.17g  0x%016llx\n",
+						rres, atom_names[at2], c, v, u);
+				}
+		}
+	}
 	{
 		long bad = 0;
 		size_t k, n = (size_t)chain->NAA * (size_t)chain->NAA;

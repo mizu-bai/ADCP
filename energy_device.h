@@ -191,13 +191,34 @@ extern float *adcp_scratch_f32;
    this is a no-op.  Delete once A1 is verified. */
 #ifndef ADCP_CKPT
 #ifdef ADCP_DEVICE
-extern int *adcp_ckpt;
+/* volatile: the first-wins writes from different inlined depths must reach the
+   cell in program order, or the checkpoints contradict each other (observed:
+   1250-1253 silent while the sweep outside the function fired). */
+extern volatile int *adcp_ckpt;
 #define ADCP_CKPT(n) do { if (adcp_ckpt != NULL) *adcp_ckpt = (n); } while (0)
 /* Its own cell: phase markers are written later in the same call and would
    otherwise overwrite the specific answer. */
-extern int *adcp_nan;
+extern volatile int *adcp_nan;
 /* And one double, so the machinery can hand back the value that was bad. */
-extern double *adcp_val;
+extern volatile double *adcp_val;
+/* And a snapshot buffer: when the allowed()-entry sweep fires it dumps the
+   firing residue and its two neighbours (96 doubles, ADCP_SNAP_TOTAL), so the
+   host can print the actual bits.  Hex on the host tells a computed NaN
+   (0x7ff8...) from a stomped pointer/int field at a glance. */
+extern volatile double *adcp_snap;
+#define ADCP_SNAP_TOTAL 128
+/* Fold-proof non-finite test: IEEE-754 double, exponent all-ones (NaN or Inf).
+   Integer ops on the bit pattern -- no floating-point assumption for the
+   compiler to reason away. */
+static inline int adcp_bad_fp64(double x)
+{
+	unsigned long long u;
+	__builtin_memcpy(&u, &x, sizeof u);
+	return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL;
+}
+/* And the value that accompanies a code: the launcher prints it, the sweep
+   reads it back.  Only meaningful together with a code check. */
+#define ADCP_CKPT_VAL(n, v) do { if (adcp_ckpt != NULL && adcp_val != NULL && *adcp_ckpt == (n)) *adcp_val = (v); } while (0)
 /* First writer wins: the cell names the *earliest* check to see a NaN, which is
    the one worth knowing about. */
 #define ADCP_CKPT_IF_NAN(n, x) do { if (adcp_nan != NULL && *adcp_nan < 0 && ((x) != (x))) *adcp_nan = (n); } while (0)
@@ -4635,7 +4656,38 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 		for (int r = 1; r < chain->NAA; r++) {
 			const vec3 *vv[8] = {&chaint->aat[r].h, &chaint->aat[r].n, &chaint->aat[r].ca, &chaint->aat[r].c, &chaint->aat[r].o, &chaint->aat[r].cb, &chaint->aat[r].g, &chaint->aat[r].g2};
 			for (int at = 0; at < 8; at++)
-				if (!((*vv[at])[0] == (*vv[at])[0]) || !((*vv[at])[1] == (*vv[at])[1]) || !((*vv[at])[2] == (*vv[at])[2])) {
+				if (adcp_bad_fp64((*vv[at])[0]) || adcp_bad_fp64((*vv[at])[1]) || adcp_bad_fp64((*vv[at])[2])) {
+					if (adcp_snap != NULL) {
+						/* dump the firing residue and both neighbours: a later
+						   residue's acidate stomping an earlier one shows up as
+						   the neighbour carrying the same bytes.  3 blocks of 26
+						   (id, etc, 8 atoms x 3). */
+						adcp_snap[93] = chaint->aat[r].g[0];	/* timeline: at firing */
+						adcp_snap[0] = 4014;
+						adcp_snap[1] = r;
+						adcp_snap[2] = at;
+						adcp_snap[3] = chain->NAA;
+						int base = 4;
+						for (int rr = r - 1; rr <= r + 1; rr++) {
+							if (rr < 1 || rr > chain->NAA - 1) {
+								adcp_snap[base] = -12345;
+								for (int z = 1; z < 26; z++)
+									adcp_snap[base + z] = 0;
+								base += 26;
+								continue;
+							}
+							const AA *ar = &chaint->aat[rr];
+							adcp_snap[base] = (double)ar->id;
+							adcp_snap[base + 1] = (double)ar->etc;
+							const vec3 *vw[8] = {&ar->h, &ar->n, &ar->ca, &ar->c, &ar->o, &ar->cb, &ar->g, &ar->g2};
+							for (int at2 = 0; at2 < 8; at2++) {
+								adcp_snap[base + 2 + at2 * 3] = (*vw[at2])[0];
+								adcp_snap[base + 3 + at2 * 3] = (*vw[at2])[1];
+								adcp_snap[base + 4 + at2 * 3] = (*vw[at2])[2];
+							}
+							base += 26;
+						}
+					}
 					*adcp_nan = 4000 + r * 8 + at;
 					break;
 				}
@@ -5256,30 +5308,33 @@ ADCP_DEV_INLINE void gammalate(AA *a, double chi, int which_gamma, model_params 
 		add(a->g, a->cb, b);
 	} else if (which_gamma == 2) {
 		add(a->g2, a->cb, b);
-#ifdef ADCP_SIDECHAIN_GUARD
-		/* gammalate() can be reached with a chi whose frame is degenerate, and
-		   then the constructed gamma atom is NaN -- which poisons hydrophobic(),
-		   electrostatic() and every energy that reads the atom, i.e. the whole
-		   energy matrix.  The engine's own idiom for a meaningless atom is
-		   parking it at FAR (see carbonate_*), so do exactly that.  Build switch:
-		   the control arm stays byte-identical to the stored baseline. */
-		if (!(a->g2[0] == a->g2[0]) || !(a->g2[1] == a->g2[1]) || !(a->g2[2] == a->g2[2])) {
-			a->g2[0] = FAR * a->num;
-			a->g2[1] = 0.0;
-			a->g2[2] = 0.0;
-		}
-		if (!(a->g[0] == a->g[0]) || !(a->g[1] == a->g[1]) || !(a->g[2] == a->g[2])) {
-			a->g[0] = FAR * a->num;
-			a->g[1] = 0.0;
-			a->g[2] = 0.0;
-		}
-#endif
 	} else {
 #ifndef ADCP_DEVICE
 		sprintf(error_string, "%s: invalid value for which gamma (%d).", routine_name, which_gamma);
 #endif
 		stop(error_string);
 	}
+
+#ifdef ADCP_SIDECHAIN_GUARD
+	/* gammalate() can be reached with a chi whose frame is degenerate, and then
+	   the constructed gamma atom is NaN -- which poisons hydrophobic(),
+	   electrostatic() and every energy that reads the atom, i.e. the whole
+	   energy matrix.  The guard covers BOTH gamma branches (the first version
+	   sat inside the which_gamma == 2 branch only, and the which_gamma == 1
+	   write of a->g went out unguarded).  The engine's own idiom for a
+	   meaningless atom is parking it at FAR (see the initialisation above), so
+	   do exactly that.  Build switch: the control arm stays byte-identical. */
+	if (!(a->g[0] == a->g[0]) || !(a->g[1] == a->g[1]) || !(a->g[2] == a->g[2])) {
+		a->g[0] = FAR * a->num;
+		a->g[1] = 0.0;
+		a->g[2] = 0.0;
+	}
+	if (!(a->g2[0] == a->g2[0]) || !(a->g2[1] == a->g2[1]) || !(a->g2[2] == a->g2[2])) {
+		a->g2[0] = FAR * a->num;
+		a->g2[1] = 0.0;
+		a->g2[2] = 0.0;
+	}
+#endif
 }
 
 
@@ -5323,6 +5378,12 @@ ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params 
 		scale(a->g, FAR * a->num, h);
 		scale(a->g2, FAR * a->num, h);
 	}
+#ifdef ADCP_DEVICE
+	/* A1: the parking itself can be the poison if the frame table this call
+	   reads is device-side and uninitialised -- record the value right here. */
+	ADCP_CKPT_IF_NAN(6100, a->g[0]);
+	ADCP_CKPT_VAL(6100, a->g[0]);
+#endif
 	if (a->id != 'G') {
 		/* beta carbon */
 		branch(zz, can, cac, a->etc & LEV);
@@ -5342,6 +5403,10 @@ ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params 
 				//fprintf(stderr,"gammalate, %d %c\n",a->num,a->id);
 				//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
 				gammalate(a, a->chi1, 1, &(sim_params->protein_model));
+#ifdef ADCP_DEVICE
+				ADCP_CKPT_IF_NAN(6101, a->g[0]);
+				ADCP_CKPT_VAL(6101, a->g[0]);
+#endif
 				if (a->id == 'I' || a->id == 'T' || a->id == 'V') {
 					/* second gamma atom */
 					gammalate(a, a->chi2, 2, &(sim_params->protein_model));
@@ -5349,6 +5414,21 @@ ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params 
 			}
 		}
 	}
+
+#ifdef ADCP_DEVICE
+	/* A1: acidate tail -- this residue's own eight atoms, right where the
+	   builder hands it back.  Codes 6000 + atom (h n ca c o cb g g2).  With the
+	   volatile cell this splits "NaN born inside acidate" from "NaN written
+	   after acidate returned" without any reordering doubt. */
+	if (adcp_nan != NULL && *adcp_nan < 0) {
+		const vec3 *vv[8] = {&a->h, &a->n, &a->ca, &a->c, &a->o, &a->cb, &a->g, &a->g2};
+		for (int at = 0; at < 8; at++)
+			if (adcp_bad_fp64((*vv[at])[0]) || adcp_bad_fp64((*vv[at])[1]) || adcp_bad_fp64((*vv[at])[2])) {
+				*adcp_nan = 6000 + at;
+				break;
+			}
+	}
+#endif
 
 	/* fprintf(stderr, "%g %g\n",
 	   cosine(zz, xaa[pos - 1][2]), cosine(zz, xaa[pos][2])); */
@@ -5432,6 +5512,11 @@ ADCP_DEV_INLINE ADCP_NOINLINE int flipChain(Chain *chain, Chaint *chaint, Biasma
 			acidate(chaint->aat + i, chaint->xaat[i - 1], chaint->xaat[i], sim_params);
 		}
 	}
+
+#ifdef ADCP_DEVICE
+	if (adcp_snap != NULL)
+		adcp_snap[92] = chaint->aat[1].g[0];	/* timeline: crankshaft, pre-allowed */
+#endif
 
 	//fprintf(stderr, "before flip %g \n", chain->Erg(0,0));
 	//double eK = sim_params->protein_model.external_k[0];
@@ -5890,6 +5975,57 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaftcyclic(Chain *chain, Chaint *chaint,
 		acidate(chaint->aat + reModNum(i, chain->NAA - 1), chaint->xaat[reModNum(i - 1, chain->NAA - 1)], chaint->xaat[reModNum(i, chain->NAA - 1)], sim_params);
 	}
 
+#ifdef ADCP_DEVICE
+	/* A1: sweep the trial chain after the acidate loop and before allowed, and
+	   dump the firing residue, its neighbours AND the two xaa frames that built
+	   them.  Degenerate frames (all atoms rebuilt to one identical point) vs a
+	   writer between here and allowed -- this one probe separates them.
+	   Codes 6200 + res*8 + atom. */
+	if (adcp_nan != NULL && *adcp_nan < 0) {
+		for (int r = 1; r < chain->NAA; r++) {
+			const vec3 *vv[8] = {&chaint->aat[r].h, &chaint->aat[r].n, &chaint->aat[r].ca, &chaint->aat[r].c, &chaint->aat[r].o, &chaint->aat[r].cb, &chaint->aat[r].g, &chaint->aat[r].g2};
+			for (int at = 0; at < 8; at++)
+				if (adcp_bad_fp64((*vv[at])[0]) || adcp_bad_fp64((*vv[at])[1]) || adcp_bad_fp64((*vv[at])[2])) {
+					if (adcp_snap != NULL) {
+						adcp_snap[0] = 6200;
+						adcp_snap[1] = r;
+						adcp_snap[2] = at;
+						adcp_snap[3] = chain->NAA;
+						int base = 4;
+						for (int rr = r - 1; rr <= r + 1; rr++) {
+							if (rr < 1 || rr > chain->NAA - 1) {
+								adcp_snap[base] = -12345;
+								for (int z = 1; z < 26; z++)
+									adcp_snap[base + z] = 0;
+								base += 26;
+								continue;
+							}
+							const AA *ar = &chaint->aat[rr];
+							adcp_snap[base] = (double)ar->id;
+							adcp_snap[base + 1] = (double)ar->etc;
+							const vec3 *vw[8] = {&ar->h, &ar->n, &ar->ca, &ar->c, &ar->o, &ar->cb, &ar->g, &ar->g2};
+							for (int at2 = 0; at2 < 8; at2++) {
+								adcp_snap[base + 2 + at2 * 3] = (*vw[at2])[0];
+								adcp_snap[base + 3 + at2 * 3] = (*vw[at2])[1];
+								adcp_snap[base + 4 + at2 * 3] = (*vw[at2])[2];
+							}
+							base += 26;
+						}
+						/* the two frames that built residue r */
+						const triplet *fr[2] = {&chaint->xaat[reModNum(r - 1, chain->NAA - 1)], &chaint->xaat[reModNum(r, chain->NAA - 1)]};
+						for (int f = 0; f < 2; f++)
+							for (int row = 0; row < 3; row++)
+								for (int c = 0; c < 3; c++)
+									adcp_snap[base + f * 9 + row * 3 + c] = (*fr[f])[row][c];
+					}
+					*adcp_nan = 6200 + r * 8 + at;
+					break;
+				}
+			if (*adcp_nan >= 0)
+				break;
+		}
+	}
+#endif
 	/* testing if move is allowed */
 	if (!allowed(chain, chaint, biasmap, start, end, logLstar, currE, sim_params))
 		return 0; /* disregard rejected changes */
@@ -6490,7 +6626,33 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 				}
 			}
 
-			/* A1: after any move, sweep the trial and current chains for the
+			/* A1: sweep BEFORE the first move -- did the uploaded state already carry a
+	   non-finite sidechain atom (aat_init leaves coordinates unset; the host's
+	   fulfill builds them, the copy is faithful), or is it created here?
+	   Codes 5000 + res*8 + atom; current chain +100000. */
+#ifdef ADCP_DEVICE
+	if (adcp_nan != NULL && *adcp_nan < 0) {
+		const AA *chains[2] = { chaint->aat, chain->aa };
+		for (int cc = 0; cc < 2 && *adcp_nan < 0; cc++) {
+			const AA *arr = chains[cc];
+			for (int r = 1; r < chain->NAA; r++) {
+				const vec3 *vv[8] = {&arr[r].h, &arr[r].n, &arr[r].ca, &arr[r].c, &arr[r].o, &arr[r].cb, &arr[r].g, &arr[r].g2};
+				for (int at = 0; at < 8; at++)
+					if (!((*vv[at])[0] == (*vv[at])[0]) || !((*vv[at])[1] == (*vv[at])[1]) || !((*vv[at])[2] == (*vv[at])[2])) {
+						*adcp_nan = 5000 + r * 8 + at + cc * 100000;
+						break;
+					}
+				if (*adcp_nan >= 0)
+					break;
+			}
+		}
+	}
+#endif
+#ifdef ADCP_DEVICE
+	if (adcp_snap != NULL)
+		adcp_snap[94] = chaint->aat[1].g[0];	/* timeline: post-move */
+#endif
+	/* A1: after any move, sweep the trial and current chains for the
 			   first non-finite coordinate.  Code 2000 + res*8 + atom
 			   (atom order: h n ca c o cb g g2; trial +100000). */
 #ifdef ADCP_DEVICE
