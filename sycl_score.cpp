@@ -2615,9 +2615,22 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: chi1 timeline: host-src=%.17g crank-after-chiblock=%.17g acidate-pre-gammalate=%.17g\n",
 			snap[195], snap[192], snap[193]);
 		{
+			static const char *fn[9] = {"00", "01", "02", "10", "11", "12", "20", "21", "22"};
+			for (int z = 0; z < 9; z++) {
+				double vb = snap[218 + z], va = snap[227 + z], vp = snap[236 + z], vr = snap[254 + z];
+				unsigned long long ub, ua, up, ur;
+				__builtin_memcpy(&ub, &vb, sizeof ub);
+				__builtin_memcpy(&ua, &va, sizeof ua);
+				__builtin_memcpy(&up, &vp, sizeof up);
+				__builtin_memcpy(&ur, &vr, sizeof ur);
+				fprintf(stderr, "SYCL A1: frame[%s] pre-rot=%.17g/%llx post-rot=%.17g/%llx | chain.xaa_prev[src]=%.17g/%llx chain.xaa[1]=%.17g/%llx\n",
+					fn[z], vb, ub, va, ua, vp, up, vr, ur);
+			}
+		}
+		{
 			/* which slots did the kernel actually write? */
 			int shown = 0;
-			for (int z = 0; z < ADCP_SNAP_TOTAL && shown < 48; z++) {
+			for (int z = 0; z < ADCP_SNAP_TOTAL && shown < 96; z++) {
 				if (z == 164 || z == 195 || z == 196)
 					continue;	/* legitimately written host-side */
 				if (snap[z] != -12345.0) {
@@ -2672,6 +2685,58 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			}
 		}
 		}
+	}
+	/* A1 5.1: the scoreSideChain (PRO path) probe results. */
+	if (snap != nullptr) {
+	if (snap[92] != -12345.0) {
+		fprintf(stderr, "SYCL A1: SC entry (last call before freeze): id='%c' num=%d nbRot=%d nbAtoms=%d entry-atoms-bad=%d\n",
+			(int)snap[92] >= 32 && (int)snap[92] < 127 ? (int)snap[92] : '?',
+			(int)snap[93], (int)snap[94], (int)snap[95], (int)snap[96]);
+		{
+			static const char *san[8] = {"h", "n", "ca", "c", "o", "cb", "g", "g2"};
+			for (int at = 0; at < 8; at++) {
+				double x = snap[97 + at * 3], y = snap[98 + at * 3], z = snap[99 + at * 3];
+				if (x == -12345.0)
+					continue;
+				fprintf(stderr, "SYCL A1: SC entry %s = %.17g %.17g %.17g\n", san[at], x, y, z);
+			}
+		}
+		fprintf(stderr, "SYCL A1: SC lib: charges[0]=%.17g atypes[0]=%d row0=%.17g %.17g %.17g ptr=%llx\n",
+			snap[209], (int)snap[210], snap[248], snap[249], snap[250],
+			(unsigned long long)snap[251]);
+	}
+	if (snap[148] != -12345.0 && snap[148] != 0.0) {
+		static const char *stname[7] = {"", "mat-bad", "coords-bad", "tc-bad(inputs-fine)", "v1-bad", "v2-bad", "v3-bad"};
+		int st = (int)snap[148];
+		fprintf(stderr, "SYCL A1: SC stage %d (%s) idx=%.3f\n", st,
+			st >= 1 && st <= 6 ? stname[st] : "?", snap[149]);
+		for (int z = 0; z < 12; z++) {
+			double v = snap[z < 9 ? 121 + z : 164 + (z - 9)];
+			unsigned long long ub;
+			__builtin_memcpy(&ub, &v, sizeof ub);
+			fprintf(stderr, "SYCL A1: SC mat[%d] = %.17g 0x%016llx\n", z, v, ub);
+		}
+		for (int z = 0; z < 3; z++) {
+			double v = snap[167 + z];
+			unsigned long long ub;
+			__builtin_memcpy(&ub, &v, sizeof ub);
+			fprintf(stderr, "SYCL A1: SC coordsrow[%d] = %.17g 0x%016llx\n", z, v, ub);
+		}
+		for (int z = 0; z < 3; z++) {
+			double v = snap[263 + z];
+			unsigned long long ub;
+			__builtin_memcpy(&ub, &v, sizeof ub);
+			fprintf(stderr, "SYCL A1: SC minted tc[%d] = %.17g 0x%016llx (f32 bits %08x)\n", z, v, ub, (unsigned)snap[266 + z]);
+		}
+		for (int z = 0; z < 9; z++)
+			fprintf(stderr, "SYCL A1: SC frame vec[%d] = %.17g\n", z, snap[269 + z]);
+	}
+	if (snap[153] != -12345.0)
+		fprintf(stderr, "SYCL A1: SC PRO g-write: raw SCRot=%d nbRot=%d source-f32-bits=%08x promoted=%.17g bestScore=%.17g score=%.17g\n",
+			(int)snap[153], (int)snap[154], (unsigned)snap[155], snap[156], snap[157], snap[158]);
+	if (snap[188] != -12345.0)
+		fprintf(stderr, "SYCL A1: SC sqrt-arg: site=%.0f arg=%.17g arg-f32-bits=%08x\n",
+			snap[188], snap[189], (unsigned)snap[190]);
 	}
 	if (snap != nullptr && snap[0] == 4014) {
 		/* The sweep fired: print the firing residue and both neighbours, value

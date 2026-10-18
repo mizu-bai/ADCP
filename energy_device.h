@@ -206,7 +206,10 @@ extern volatile double *adcp_val;
    host can print the actual bits.  Hex on the host tells a computed NaN
    (0x7ff8...) from a stomped pointer/int field at a glance. */
 extern volatile double *adcp_snap;
-#define ADCP_SNAP_TOTAL 256
+/* 288: the frame probe writes snap[218..271] (4 blocks of 9 + t column), and
+   256 left snap[256..271] out of bounds -- both on the device side and on the
+   host census side.  288 puts every probe slot in bounds. */
+#define ADCP_SNAP_TOTAL 288
 /* Fold-proof non-finite test: IEEE-754 double, exponent all-ones (NaN or Inf).
    Integer ops on the bit pattern -- no floating-point assumption for the
    compiler to reason away. */
@@ -3975,6 +3978,40 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
 	double (*coords)[3] = (double (*)[3])coords_;
 
+#ifdef ADCP_DEVICE
+	/* A1 5.1: scoreSideChain is the ONLY writer of aat[1].g inside the
+	   ADenergyNoClash window (residue 1 is PRO and takes this path, not
+	   scoreSideChainNoClash).  Last-wins per call: these slots always hold
+	   the state of the most recent call, until a poison latch (148/153)
+	   freezes them.  Slots 92..96, 97..120, 209, 210, 248..251. */
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+	    && adcp_snap[148] == -12345.0 && adcp_snap[153] == -12345.0) {
+		const vec3 *av[8] = {&a->h, &a->n, &a->ca, &a->c, &a->o, &a->cb, &a->g, &a->g2};
+		int badat = 0;
+		adcp_snap[92] = (double)a->id;
+		adcp_snap[93] = (double)a->num;
+		adcp_snap[94] = (double)nbRot;
+		adcp_snap[95] = (double)nbAtoms;
+		for (int at = 0; at < 8; at++)
+			for (int c = 0; c < 3; c++) {
+				adcp_snap[97 + at * 3 + c] = (*av[at])[c];
+				if (adcp_bad_fp64((*av[at])[c]))
+					badat = 1;
+			}
+		adcp_snap[96] = (double)badat;
+		adcp_snap[209] = charges[0];
+		{
+			int at0;
+			__builtin_memcpy(&at0, &atypes[0], sizeof at0);
+			adcp_snap[210] = (double)at0;
+		}
+		adcp_snap[248] = coords[0][0];		/* library row 0, atom 0: x, y, z */
+		adcp_snap[249] = coords[0][1];
+		adcp_snap[250] = coords[0][2];
+		adcp_snap[251] = (double)(unsigned long long)coords_;
+	}
+#endif
+
 	int i, j;
 	float n; /* used to normalized vectors */
 	float sideChainCenter[3], bestSideChainCenter[3];
@@ -4037,10 +4074,40 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		/* printf("V3 %f %f %f %f\n", v3[0], v3[1], v3[2], v3[0]*v3[0]+ v3[1]*v3[1]+ v3[2]*v3[2]); */
 		vectorProduct(v3, v1, v2); /* Y vec3*/
 					   /* printf("V2 %f %f %f %f\n", v2[0], v2[1], v2[2], v2[0]*v2[0]+ v2[1]*v2[1]+ v2[2]*v2[2]); */
+#ifdef ADCP_DEVICE
+		/* A1 5.1 nanbits follow-up: on this stack sycl::sqrt(negative
+		   float) mints exactly 0x7FFFFFFF, the poison signature.  Catch
+		   the first sqrt argument here that is negative or not a finite
+		   float, with its bits.  Slots 188..190, latch 188. */
+		if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL && adcp_snap[188] == -12345.0) {
+			double sarg = (double)(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
+			float sargf = (float)sarg;
+			if (!(sargf >= 0.0f) || adcp_bad_fp64((double)sargf)) {
+				unsigned sb;
+				__builtin_memcpy(&sb, &sargf, sizeof sb);
+				adcp_snap[188] = 2.0;		/* site 2: v2 normalization */
+				adcp_snap[189] = sarg;
+				adcp_snap[190] = (double)sb;
+			}
+		}
+#endif
 		n = 1. / sqrt(v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]);
 		for (i = 0; i < 3; i++)
 			v2[i] = v2[i] * n;
 		vectorProduct(v1, v2, v3); /* Z vec3*/
+#ifdef ADCP_DEVICE
+		if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL && adcp_snap[188] == -12345.0) {
+			double sarg = (double)(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
+			float sargf = (float)sarg;
+			if (!(sargf >= 0.0f) || adcp_bad_fp64((double)sargf)) {
+				unsigned sb;
+				__builtin_memcpy(&sb, &sargf, sizeof sb);
+				adcp_snap[188] = 3.0;		/* site 3: v3 renormalization */
+				adcp_snap[189] = sarg;
+				adcp_snap[190] = (double)sb;
+			}
+		}
+#endif
 		n = 1. / sqrt(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]);
 		for (i = 0; i < 3; i++)
 			v3[i] = v3[i] * n;
@@ -4052,6 +4119,44 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			mat[i][2] = v3[i];
 			mat[i][3] = CA[i];
 		}
+#ifdef ADCP_DEVICE
+		/* A1 5.1: classify the first non-finite quantity in the frame
+		   chain.  Stage codes: 4 = v1 bad, 5 = v2 bad, 6 = v3 bad,
+		   1 = mat bad with v* finite (mint inside the fill/normalize).
+		   Dump: mat (121..129, 164..166), v1/v2/v3 (269..277), the live
+		   N/CA/CB float triples (278..286), latch+stage in 148. */
+		if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL && adcp_snap[148] == -12345.0) {
+			int stage = 0;
+			const float *mf = (const float *)mat;
+			if (adcp_bad_fp64((double)v1[0]) || adcp_bad_fp64((double)v1[1]) || adcp_bad_fp64((double)v1[2]))
+				stage = 4;
+			else if (adcp_bad_fp64((double)v2[0]) || adcp_bad_fp64((double)v2[1]) || adcp_bad_fp64((double)v2[2]))
+				stage = 5;
+			else if (adcp_bad_fp64((double)v3[0]) || adcp_bad_fp64((double)v3[1]) || adcp_bad_fp64((double)v3[2]))
+				stage = 6;
+			else {
+				for (int a = 0; a < 12; a++)
+					if (adcp_bad_fp64((double)mf[a])) {
+						stage = 1;
+						break;
+					}
+			}
+			if (stage) {
+				for (int a = 0; a < 12; a++)
+					adcp_snap[a < 9 ? 121 + a : 164 + (a - 9)] = (double)mf[a];
+				for (int a = 0; a < 3; a++) {
+					adcp_snap[269 + a] = v1[a];
+					adcp_snap[272 + a] = v2[a];
+					adcp_snap[275 + a] = v3[a];
+					adcp_snap[278 + a] = N[a];
+					adcp_snap[281 + a] = CA[a];
+					adcp_snap[284 + a] = CB[a];
+				}
+				adcp_snap[149] = (double)pertInd;
+				adcp_snap[148] = (double)stage;
+			}
+		}
+#endif
 		/*
 #ifndef ADCP_DEVICE
 		printf("%8.3f %8.3f %8.3f %8.3f\n",mat[0][0],mat[0][1],mat[0][2],mat[0][3]);
@@ -4076,6 +4181,49 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
 				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
 				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
+#ifdef ADCP_DEVICE
+				/* A1 5.1: the mint site.  Stage 2 = the coords row is
+				   already non-finite (library), 3 = mat and coords are
+				   finite yet tc is not (arithmetic).  Dump mat, the
+				   coords row, the minted tc with bits, and the frames.
+				   Latch 148 shared with the post-mat stage probe. */
+				if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL && adcp_snap[148] == -12345.0
+				    && (adcp_bad_fp64((double)tc[i][j][0]) || adcp_bad_fp64((double)tc[i][j][1]) || adcp_bad_fp64((double)tc[i][j][2]))) {
+					int stage = 3;
+					const float *mf = (const float *)mat;
+					for (int a = 0; a < 12; a++)
+						if (adcp_bad_fp64((double)mf[a])) {
+							stage = 1;
+							break;
+						}
+					if (stage == 3)
+						for (int a = 0; a < 3; a++)
+							if (adcp_bad_fp64(coords[(size_t)i * nbAtoms + j][a])) {
+								stage = 2;
+								break;
+							}
+					for (int a = 0; a < 12; a++)
+						adcp_snap[a < 9 ? 121 + a : 164 + (a - 9)] = (double)mf[a];
+					for (int a = 0; a < 3; a++)
+						adcp_snap[167 + a] = coords[(size_t)i * nbAtoms + j][a];
+					for (int a = 0; a < 3; a++) {
+						unsigned tb;
+						__builtin_memcpy(&tb, &tc[i][j][a], sizeof tb);
+						adcp_snap[263 + a] = tc[i][j][a];
+						adcp_snap[266 + a] = (double)tb;
+					}
+					for (int a = 0; a < 3; a++) {
+						adcp_snap[269 + a] = v1[a];
+						adcp_snap[272 + a] = v2[a];
+						adcp_snap[275 + a] = v3[a];
+						adcp_snap[278 + a] = N[a];
+						adcp_snap[281 + a] = CA[a];
+						adcp_snap[284 + a] = CB[a];
+					}
+					adcp_snap[149] = (double)i + (double)j * 0.001;
+					adcp_snap[148] = (double)stage;
+				}
+#endif
 				//fprintf(stderr, "test type %i\n", atypes[i]);
 				if (atypes[j] != 3) {
 					sideChainCenter[0] += tc[i][j][0];
@@ -4155,6 +4303,23 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g[2] = tc[a->SCRot][0][2];
 		break;
 	case 'P':
+#ifdef ADCP_DEVICE
+		/* A1 5.1: the exact float that becomes aat[1].g[0], and the SCRot
+		   that selects it -- captured BEFORE the unguarded read, because
+		   ADCP_SIDECHAIN_GUARD is not compiled into this build.  Latch
+		   153 first-wins; slots 153..159. */
+		if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL && adcp_snap[153] == -12345.0) {
+			unsigned tb;
+			int scr = a->SCRot;
+			__builtin_memcpy(&tb, &tc[scr][0][0], sizeof tb);
+			adcp_snap[153] = (double)scr;
+			adcp_snap[154] = (double)nbRot;
+			adcp_snap[155] = (double)tb;
+			adcp_snap[156] = tc[scr][0][0];
+			adcp_snap[157] = (double)bestScore;
+			adcp_snap[158] = (double)score;
+		}
+#endif
 		a->g[0] = tc[a->SCRot][0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
@@ -4419,8 +4584,15 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 					   matrix, the two frames that built it and the coords row */
 					adcp_snap[130] = (double)i;
 					adcp_snap[131] = (double)j;
-					for (int a = 0; a < 12; a++)
-						adcp_snap[132 + a] = ((const double *)mat)[a];
+					{
+						/* mat is float[3][4]: read the floats one by one.
+						   The old ((const double *)mat)[a] reinterpreted 12
+						   floats as 6 doubles and then read 6 doubles past
+						   the object -- garbage in the dump. */
+						const float *mf = (const float *)mat;
+						for (int a = 0; a < 12; a++)
+							adcp_snap[132 + a] = (double)mf[a];
+					}
 					for (int a = 0; a < 3; a++)
 						adcp_snap[144 + a] = coords[(size_t)i * nbAtoms + j][a];
 					for (int a = 0; a < 3; a++)
@@ -6655,6 +6827,18 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaft(Chain *chain, Chaint *chaint, Biasm
 	/* rotation matrix */
 	rotmatrix(t, a, alpha);
 
+#ifdef ADCP_DEVICE
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+		for (int c = 0; c < 9; c++)
+			adcp_snap[218 + c] = ((const double *)chaint->xaat)[((size_t)1) * 9 + c];	/* xaat[1] before rotation */
+		for (int c = 0; c < 9; c++)
+			adcp_snap[227 + c] = ((const double *)chain->xaa)[((size_t)chain->aa[1].chainid) * 9 + c];	/* xaa_prev[chainid] source */
+		for (int c = 0; c < 9; c++)
+			adcp_snap[236 + c] = ((const double *)chain->xaa)[((size_t)1) * 9 + c];	/* xaa[1] source */
+		for (int c = 0; c < 3; c++)
+			adcp_snap[245 + c] = t[c][0];
+	}
+#endif
 	ADCP_CKPT(108);
 	/* rotating the CA_i->CA_i+1 vectors */
 	for (int i = start; i < end; i++) {
@@ -6665,6 +6849,15 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaft(Chain *chain, Chaint *chaint, Biasm
 			rotation(chaint->xaat[i], t, chain->xaa[i]);
 		}
 	}
+	ADCP_CKPT(109);
+#ifdef ADCP_DEVICE
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+		for (int c = 0; c < 9; c++)
+			adcp_snap[254 + c] = ((const double *)chaint->xaat)[((size_t)1) * 9 + c];	/* xaat[1] after rotation */
+		for (int c = 0; c < 9; c++)
+			adcp_snap[263 + c] = ((const double *)chain->xaa)[((size_t)chain->aa[1].chainid) * 9 + c];	/* xaa_prev[chainid] after */
+	}
+#endif
 	ADCP_CKPT(109);
 	ADCP_CKPT_IF_NAN(1091, chaint->xaat[start][0][0]);
 	/* build trial amino acid CAs using the CA-CA vectors */
