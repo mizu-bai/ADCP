@@ -3948,6 +3948,8 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 	   scratch floats as sNaN and poison the gamma atom. */
 	if (a->num <= 0 || a->id < 'A' || a->id > 'Z')
 		return 0.0f;
+	if (nbRot <= 0 || nbAtoms <= 0)
+		return 0.0f;
 #endif
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
@@ -4201,6 +4203,8 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	/* Same 0-slot guard as scoreSideChain above. */
 	if (a->num <= 0 || a->id < 'A' || a->id > 'Z')
 		return 0.0;
+	if (nbRot <= 0 || nbAtoms <= 0)
+		return 0.0;
 #endif
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
@@ -4379,6 +4383,24 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
 				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
 				tc[i][j][2] = mat[2][0] * coords[(i)*nbAtoms+(j)][0] + mat[2][1] * coords[(i)*nbAtoms+(j)][1] + mat[2][2] * coords[(i)*nbAtoms+(j)][2] + mat[2][3];
+#ifdef ADCP_DEVICE
+				if (adcp_nan != NULL && *adcp_nan < 0 && adcp_snap != NULL
+				    && (adcp_bad_fp64((double)tc[i][j][0]) || adcp_bad_fp64((double)tc[i][j][1]) || adcp_bad_fp64((double)tc[i][j][2]))) {
+					/* first non-finite float born in the transform: dump the
+					   matrix, the two frames that built it and the coords row */
+					adcp_snap[82] = (double)i;
+					adcp_snap[83] = (double)j;
+					for (int a = 0; a < 12; a++)
+						adcp_snap[84 + a] = ((const double *)mat)[a];
+					for (int a = 0; a < 3; a++)
+						adcp_snap[96 + a] = coords[(size_t)i * nbAtoms + j][a];
+					for (int a = 0; a < 3; a++)
+						adcp_snap[99 + a] = mat[0][a];
+					adcp_snap[114] = tc[i][j][0];
+					adcp_snap[115] = (double)a->num;
+					adcp_snap[116] = (double)nbRot;
+				}
+#endif
 				//fprintf(stderr, "test type %i\n", atypes[i]);
 				if (pruned)
 					continue;	/* coordinates are still needed for tc[a->SCRot] */
@@ -4841,6 +4863,13 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 	for (int k = 0; k < 5 * chain->NAA * chain->NAA; k++)
 		if (!(chaint->ergt[k] == chaint->ergt[k]))
 			chaint->ergt[k] = 0.0;
+#endif
+#ifdef ADCP_DEVICE
+	/* A1: the TRUE memory content of aat[1].g[0] right before the sweep, read
+	   through a volatile lvalue (this probe was accidentally deleted by a bulk
+	   edit once -- the zeroed snapshot slot then masqueraded as a reading). */
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
+		adcp_snap[95] = *(const volatile double *)&chaint->aat[1].g[0];
 #endif
 	/* A1: sweep the trial chain at allowed() entry -- was the g2 already NaN
 	   when the move handed it over (crankshaft construction), or does it turn

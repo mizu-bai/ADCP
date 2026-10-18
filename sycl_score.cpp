@@ -2398,6 +2398,42 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		if (adcp_snap != NULL) {
 			adcp_snap[ADCP_SNAP_TOTAL - 1] = 777;	/* wiring canary */
 			adcp_snap[91] = tview->aat[1].g[0];	/* timeline: kernel entry */
+			/* pointer census: the addresses the kernel actually dereferences,
+			   vs the ones the host seeded -- a stale view shows up as a
+			   mismatch instead of as mystery bytes. */
+			adcp_snap[102] = (double)(unsigned long long)(uintptr_t)tview->aat;
+			adcp_snap[103] = (double)(unsigned long long)(uintptr_t)tview->ergt;
+			adcp_snap[104] = (double)(unsigned long long)(uintptr_t)cview->erg;
+			adcp_snap[105] = (double)(unsigned long long)(uintptr_t)&tview->aat[1].g[0];
+			adcp_snap[106] = (double)(unsigned long long)(uintptr_t)tview->aat + (size_t)mrep.ownc.naa * sizeof(AA);
+			adcp_snap[107] = (double)(unsigned long long)(uintptr_t)tview->aat - sizeof(AA);
+			/* NaN provenance experiment: which device op mints which payload */
+			{
+				float a = 0.0f, b = 0.0f;
+				float div0 = a / b;
+				float c = -1.0f;
+				float sq = sycl::sqrt(c);
+				float big = 3.4028234663852886e38f;
+				float ovf = big * big;
+				int im = 2147483647;
+				float asint;
+				__builtin_memcpy(&asint, &im, sizeof asint);
+				unsigned long long ud = 0x7fffffffe0000000ULL;
+				double dpoison;
+				__builtin_memcpy(&dpoison, &ud, sizeof dpoison);
+				float fpoison = (float)dpoison;
+				unsigned u0, u1, u2, u3, u4;
+				__builtin_memcpy(&u0, &div0, sizeof u0);
+				__builtin_memcpy(&u1, &sq, sizeof u1);
+				__builtin_memcpy(&u2, &ovf, sizeof u2);
+				__builtin_memcpy(&u3, &asint, sizeof u3);
+				__builtin_memcpy(&u4, &fpoison, sizeof u4);
+				adcp_snap[108] = (double)u0;
+				adcp_snap[109] = (double)u1;
+				adcp_snap[110] = (double)u2;
+				adcp_snap[111] = (double)u3;
+				adcp_snap[112] = (double)u4;
+			}
 		}
 		adcp_ckpt = ckpt;
 		adcp_nan = nan;
@@ -2481,6 +2517,24 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: SCRot diag: SCRot=%d nbRot=%d nbAtoms=%d clamp-fired=%d id='%c' num=%d\n",
 			(int)snap[96], (int)snap[97], (int)snap[98], (int)snap[99],
 			(int)snap[100] >= 32 && (int)snap[100] < 127 ? (int)snap[100] : '?', (int)snap[101]);
+		{
+			unsigned long long a1, a2, a3, a4;
+			__builtin_memcpy(&a1, &snap[102], sizeof a1);
+			__builtin_memcpy(&a2, &snap[103], sizeof a2);
+			__builtin_memcpy(&a3, &snap[104], sizeof a3);
+			__builtin_memcpy(&a4, &snap[105], sizeof a4);
+			fprintf(stderr, "SYCL A1: kernel ptrs: chaint.aat=%llx chaint.ergt=%llx chain.erg=%llx &aat[1].g=%llx\n",
+				a1, a2, a3, a4);
+			fprintf(stderr, "SYCL A1: host   ptrs: ownc.aat=%llx (range %llx..%llx) ownc.ergt=%llx own.erg=%llx\n",
+				(unsigned long long)(uintptr_t)mrep.ownc.aat,
+				(unsigned long long)(uintptr_t)mrep.ownc.aat,
+				(unsigned long long)(uintptr_t)(mrep.ownc.aat + chain->NAA),
+				(unsigned long long)(uintptr_t)mrep.ownc.ergt,
+				(unsigned long long)(uintptr_t)mrep.own.erg);
+		fprintf(stderr, "SYCL A1: nanbits: 0/0=%08x sqrt(-1)=%08x overflow=%08x (float)INT_MAX=%08x poison->float=%08x\n",
+			(unsigned)snap[108], (unsigned)snap[109], (unsigned)snap[110],
+			(unsigned)snap[111], (unsigned)snap[112]);
+		}
 	}
 	if (snap != nullptr && snap[0] == 4014) {
 		/* The sweep fired: print the firing residue and both neighbours, value
