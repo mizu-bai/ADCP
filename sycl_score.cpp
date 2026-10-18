@@ -1951,6 +1951,7 @@ struct McChain {
 struct McChaint {
 	double *xaat = nullptr, *xaat_prev = nullptr;
 	AA *aat = nullptr;
+	AA *aat_base = nullptr;	/* the allocation; aat is aat_base + 1 */
 	double *ergt = nullptr;
 	int naa = 0, nchains = 0;
 
@@ -1960,7 +1961,15 @@ struct McChaint {
 		nchains = Nchains;
 		xaat = sycl::malloc_shared<double>((size_t)naa * 9, q);
 		xaat_prev = sycl::malloc_shared<double>((size_t)(nchains + 1) * 9, q);
-		aat = sycl::malloc_shared<AA>((size_t)naa, q);
+		/* One AA *before* the array, with aat pointing at index 1 -- the same
+		   head padding McChain carries.  The machinery reads chaint->aat[j - i]
+		   with j - i == -1 (crankshaft's lookup-table fill); without the pad
+		   that read lands in the allocator's own bytes, and the pool hands back
+		   metadata patterns -- the 0x7fffffffe0000000 "gamma" NaNs this arm
+		   hunted for a week.  The host reads whatever precedes its allocation;
+		   the mirror must show the device the same bytes. */
+		aat_base = sycl::malloc_shared<AA>((size_t)naa + 1, q);
+		aat = aat_base + 1;
 		ergt = sycl::malloc_shared<double>((size_t)5 * naa * naa, q);
 		return xaat != nullptr && xaat_prev != nullptr && aat != nullptr && ergt != nullptr;
 	}
@@ -1968,7 +1977,7 @@ struct McChaint {
 	{
 		memcpy(xaat, c->xaat, (size_t)naa * 9 * sizeof(double));
 		memcpy(xaat_prev, c->xaat_prev, (size_t)(nchains + 1) * 9 * sizeof(double));
-		memcpy(aat, c->aat, (size_t)naa * sizeof(AA));
+		memcpy(aat_base, ((const AA *)c->aat) - 1, (size_t)(naa + 1) * sizeof(AA));
 		memcpy(ergt, c->ergt, (size_t)5 * naa * naa * sizeof(double));
 	}
 	void store(Chaint *c) const
@@ -1991,7 +2000,7 @@ struct McChaint {
 	{
 		if (xaat) sycl::free(xaat, q);
 		if (xaat_prev) sycl::free(xaat_prev, q);
-		if (aat) sycl::free(aat, q);
+		if (aat_base) sycl::free(aat_base, q);
 		if (ergt) sycl::free(ergt, q);
 		xaat = nullptr; xaat_prev = nullptr; aat = nullptr; ergt = nullptr;
 	}
@@ -2165,14 +2174,17 @@ struct McReplica {
 		   current state anyway, so make that literal: seed the trial chain's
 		   coordinates from the current chain.  Launcher-side only; the control
 		   arm is untouched. */
-		for (int si = 1; si < chain->NAA; si++) {
-			const vec3 *src[8] = {&chain->aa[si].h, &chain->aa[si].n, &chain->aa[si].ca, &chain->aa[si].c,
-					      &chain->aa[si].o, &chain->aa[si].cb, &chain->aa[si].g, &chain->aa[si].g2};
-			vec3 *dst[8] = {&ownc.aat[si].h, &ownc.aat[si].n, &ownc.aat[si].ca, &ownc.aat[si].c,
-					&ownc.aat[si].o, &ownc.aat[si].cb, &ownc.aat[si].g, &ownc.aat[si].g2};
-				for (int at = 0; at < 8; at++)
-				memcpy(dst[at], src[at], sizeof(vec3));
-		}
+		/* the whole struct: coordinates AND chi1/chi2/phi/psi and the rest --
+		   aat_init() leaves ALL of them as host-heap garbage, and the chi fields
+		   are read by gammalate before any move has rewritten them. */
+		for (int si = 1; si < chain->NAA; si++)
+			ownc.aat[si] = chain->aa[si];
+
+		/* and the frames: aat_init() leaves chaint->xaat/xaat_prev as realloc
+		   heap as well, and the engine reads them before any move rebuilds them.
+		   Seed from the current chain's frames. */
+		memcpy(ownc.xaat, chain->xaa, (size_t)chain->NAA * 9 * sizeof(double));
+		memcpy(ownc.xaat_prev, chain->xaa_prev, (size_t)(chain->Nchains + 1) * 9 * sizeof(double));
 
 		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
 			swap[i].load(src->swapChains[i]);
@@ -2367,6 +2379,12 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: scratchpad allocation failed -- no run.\n");
 		return -1;
 	}
+	/* malloc_device does not zero: the pool hands back whatever the previous
+	   kernel left.  Paint it all-ones so any read-before-write comes back as
+	   0xffffffffffffffff -- unmistakable next to a computed NaN. */
+	q.memset(scratch_f64, 0xFF, ADCP_SCRATCH_TOTAL * sizeof(double));
+	q.memset(scratch_f32, 0xFF, ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
+	q.wait();
 
 	q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
@@ -2458,8 +2476,11 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	{
 		fprintf(stderr, "SYCL A1: snap canary=%.17g snap[0..2]=%.17g %.17g %.17g\n",
 			snap[ADCP_SNAP_TOTAL - 1], snap[0], snap[1], snap[2]);
-		fprintf(stderr, "SYCL A1: g[0] timeline: after-seed=%.17g kernel-entry=%.17g crankshaft-pre-allowed=%.17g at-4014=%.17g post-move=%.17g\n",
-			snap[90], snap[91], snap[92], snap[93], snap[94]);
+		fprintf(stderr, "SYCL A1: g[0] timeline: after-seed=%.17g kernel-entry=%.17g crankshaft-pre-allowed=%.17g at-4014=%.17g post-move=%.17g allowed-top-volatile=%.17g\n",
+			snap[90], snap[91], snap[92], snap[93], snap[94], snap[95]);
+		fprintf(stderr, "SYCL A1: SCRot diag: SCRot=%d nbRot=%d nbAtoms=%d clamp-fired=%d id='%c' num=%d\n",
+			(int)snap[96], (int)snap[97], (int)snap[98], (int)snap[99],
+			(int)snap[100] >= 32 && (int)snap[100] < 127 ? (int)snap[100] : '?', (int)snap[101]);
 	}
 	if (snap != nullptr && snap[0] == 4014) {
 		/* The sweep fired: print the firing residue and both neighbours, value

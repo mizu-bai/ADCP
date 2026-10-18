@@ -3954,6 +3954,11 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
 #ifdef ADCP_DEVICE
 	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+	/* scratch table persists across calls; the original's fresh VLA read finite
+	   stack bytes for unwritten entries, the device pool hands back sNaN
+	   patterns instead.  Zero per call so unwritten entries read 0.0. */
+	for (int z = 0; z < ADCP_SCRATCH_ROT * ADCP_SCRATCH_ATOMS * 3; z++)
+		((float *)tc)[z] = 0.0f;
 #else
 	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
 #endif
@@ -4064,6 +4069,27 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	switch (a->id) {
 	case 'I':
 		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
 		a->g[2]	 = (tc[a->SCRot][0][2] + tc[a->SCRot][1][2]) / 2;
 		a->g2[0] = tc[a->SCRot][2][0];
@@ -4072,16 +4098,79 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		break;
 	case 'S':
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		break;
 	case 'P':
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		break;
 	default:
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		//a->g[0] = bestSideChainCenter[0];
@@ -4138,6 +4227,11 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
 #ifdef ADCP_DEVICE
 	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+	/* scratch table persists across calls; the original's fresh VLA read finite
+	   stack bytes for unwritten entries, the device pool hands back sNaN
+	   patterns instead.  Zero per call so unwritten entries read 0.0. */
+	for (int z = 0; z < ADCP_SCRATCH_ROT * ADCP_SCRATCH_ATOMS * 3; z++)
+		((float *)tc)[z] = 0.0f;
 #else
 	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
 #endif
@@ -4306,6 +4400,27 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	switch (a->id) {
 	case 'I':
 		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
 		a->g[2]	 = (tc[a->SCRot][0][2] + tc[a->SCRot][1][2]) / 2;
 		a->g2[0] = tc[a->SCRot][2][0];
@@ -4314,11 +4429,53 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		break;
 	case 'S':
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		break;
 	case 'P':
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		break;
@@ -4340,6 +4497,27 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		break;
 	default:
 		a->g[0] = tc[a->SCRot][0][0];
+#ifdef ADCP_SIDECHAIN_GUARD
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
+		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
+			adcp_snap[96] = a->SCRot;
+			adcp_snap[97] = nbRot;
+			adcp_snap[98] = nbAtoms;
+			adcp_snap[100] = (double)a->id;
+			adcp_snap[101] = (double)a->num;
+		}
+		if (a->SCRot < 0)
+			a->SCRot = 0;
+		if (a->SCRot >= nbRot)
+			a->SCRot = nbRot - 1;
+#endif
+#endif
+#ifdef ADCP_DEVICE
+		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
+			adcp_snap[99] += 1;	/* the clamp fired */
+		}
+#endif
 		a->g[1] = tc[a->SCRot][0][1];
 		a->g[2] = tc[a->SCRot][0][2];
 		//a->g[0] = bestSideChainCenter[0];
@@ -5514,7 +5692,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int flipChain(Chain *chain, Chaint *chaint, Biasma
 	}
 
 #ifdef ADCP_DEVICE
-	if (adcp_snap != NULL)
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
 		adcp_snap[92] = chaint->aat[1].g[0];	/* timeline: crankshaft, pre-allowed */
 #endif
 
@@ -6649,7 +6827,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 	}
 #endif
 #ifdef ADCP_DEVICE
-	if (adcp_snap != NULL)
+	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
 		adcp_snap[94] = chaint->aat[1].g[0];	/* timeline: post-move */
 #endif
 	/* A1: after any move, sweep the trial and current chains for the
