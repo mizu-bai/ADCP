@@ -100,7 +100,7 @@ salloc -p gworkq -w node-ada89x1-01 --gres=gpu:1 --time=00:20:00 srun -n1 bash -
 
 1. **`ADCP_SIDECHAIN_GUARD` 从未被任何构建定义过**——scorer 入口守卫、SCRot clamp(5100b41/2d4c08a 那批)全是死代码。现在根因已修可以不管;若要启用,在构建里加 `-DADCP_SIDECHAIN_GUARD` 并重新验收。
 2. `snap[160]/[161]`(crankshaft/post-move 时间线)在设备单 launch 路径下不写(-12345)——这两个探针所在的函数不在该路径上,属探针覆盖面问题,非 bug。
-3. 修复后整跑 wall ~82 s(旧 NaN 跑 13–20 s 完成打点但结果错)。差异主要在启动/填充路径,不在内核;若在意可再剖析。
+3. **性能实测(10/19,同 case 同 seed,2k/10k×3/50k,脚本 `~/MetaNovas/bench_a1_perf.sh`)**:GPU 设备腿 10k 步 wall 76.5–80.0 s(2k=21.9s、50k=286s → 启动 ~7s + 边际 ~5.2–7 s/千步);CPU native 10k=0.67s(50k=2.3s,≈41 ms/千步);CPU omp 10k≈1.1s。**GPU 现慢 ~80–120×,属 A1 阶段设计使然**(整循环单 work-item 串行复刻 + 4090 fp64=1/64 吞吐),设备臂的速度收益要等批量化阶段(每 work-item 一条独立轨迹)。注意 `-t` 是 tmask(hex)不是线程数;节点上 adcp_native 是 10/15 旧构建(其 50k hash 与 golden 不符属预期,当前源码 golden 由 wsl2 make check 保证)。
 4. `ADCP_SCRATCH_ROT/ATOMS` 在设备分支是常量 81/11(2673 floats ≤ 4096 池)✓;5.4 的站点审计可降级为"加一个编译期断言"的低优先项。
 5. 交接文档第 6 节的探针槽位图已更新:92–96/97–120/121–135/148–149/153–159/164–169/188–191/209–210/248–251/263–286 归新探针;263–287 是 SNAP_TOTAL=288 后的新空间。
 
