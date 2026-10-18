@@ -5625,7 +5625,11 @@ ADCP_DEV_INLINE void acidate(AA *a, triplet xnt, triplet xct, simulation_params 
 				/* gamma atom */
 				//fprintf(stderr,"gammalate, %d %c\n",a->num,a->id);
 				//fprintf(stderr,"a->cb = [%g %g %g]\n",a->cb[0],a->cb[1],a->cb[2]);
-				gammalate(a, a->chi1, 1, &(sim_params->protein_model));
+	#ifdef ADCP_DEVICE
+			if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
+				adcp_snap[193] = a->chi1;	/* chi1 pre-gammalate */
+#endif
+			gammalate(a, a->chi1, 1, &(sim_params->protein_model));
 #ifdef ADCP_DEVICE
 				ADCP_CKPT_IF_NAN(6101, a->g[0]);
 				ADCP_CKPT_VAL(6101, a->g[0]);
@@ -6129,6 +6133,10 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaftcyclic(Chain *chain, Chaint *chaint,
 					chaint->aat[i].chi2 = sidechain_dihedral2(chain->aa[i].id, chaint->aat[i].chi1, sim_params->protein_model.sidechain_properties); //aa[i].chi2;
 				}
 			}
+#ifdef ADCP_DEVICE
+			if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
+				adcp_snap[192] = chaint->aat[1].chi1;	/* chi1 after the chi block */
+#endif
 		} else {
 			for (int i = 1; i < chain->NAA; i++) {
 				//TODO: we might need this here: if(chain->aa[i].id != 'G' && chain->aa[i].id != 'A') {
@@ -6325,6 +6333,10 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaft(Chain *chain, Chaint *chaint, Biasm
 					chaint->aat[i].chi2 = sidechain_dihedral2(chain->aa[i].id, chaint->aat[i].chi1, sim_params->protein_model.sidechain_properties); //aa[i].chi2;
 				}
 			}
+#ifdef ADCP_DEVICE
+			if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
+				adcp_snap[192] = chaint->aat[1].chi1;	/* chi1 after the chi block */
+#endif
 		} else {
 			for (int i = 1; i < chain->NAA; i++) {
 				//TODO: we might need this here: if(chain->aa[i].id != 'G' && chain->aa[i].id != 'A') {

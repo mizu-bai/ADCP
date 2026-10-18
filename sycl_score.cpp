@@ -2270,6 +2270,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	double *d_ownc_ergt;
 	double *d_distb;
 	sidechain_properties_ *d_scp;
+	double *d_frames;
 	/* Snapshot buffer for the allowed()-entry sweep: shared, the host prints
 	   the bits after the run. */
 	double *snap = nullptr;
@@ -2381,6 +2382,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		for (int z = 0; z < ADCP_SNAP_TOTAL; z++)
 			snap[z] = 0;
 		snap[90] = ((const double *)&mrep.ownc.aat[1].g)[0];	/* timeline: after seed */
+		snap[195] = ((const double *)&chain->aa[1].chi1)[0];	/* chi1 seed source */
+		snap[196] = ((const double *)&mrep.ownc.aat[1].chi1)[0];	/* chi1 in the mirror */
 	}
 	/* The zero-stack scratchpad: device memory, one region, fixed offsets.  If
 	   this allocation fails the kernel would read through null -- abort the run
@@ -2417,6 +2420,26 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	d_distb = mbias.distb;
 	d_scp = mpar.scp;
 
+	/* The peptide frame tables (peptide.c): the device translation unit has its
+	   own namespace-scope copies of these globals, and this backend does not
+	   carry their initialised data across -- the device read them as BSS zeros.
+	   acidate() multiplies its park/build offsets by these directions, so zero
+	   tables collapse every rebuilt atom onto the CA (the h = -0.0 signature),
+	   and the degenerate geometry mints sqrt(-x) float NaNs downstream.  Upload
+	   the host's values (peptide_init has run by now) and repoint kernel-side. */
+	d_frames = sycl::malloc_shared<double>(44, q);
+	if (d_frames != nullptr) {
+		const vec3 *fr[13] = {&ca, &h, &n, &c, &o, &ca_, &h_, &n_, &n1, &c1, &n1_, &cn1, &cn1_};
+		for (int fvi = 0; fvi < 13; fvi++)
+			for (int fci = 0; fci < 3; fci++)
+				d_frames[fvi * 3 + fci] = (*fr[fvi])[fci];
+		d_frames[39] = ican;
+		d_frames[40] = icac;
+		d_frames[41] = ican_;
+		d_frames[42] = skew;
+		d_frames[43] = skew_;
+	}
+
 	q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
 		   host cannot set them (see the note on g_rng_buf_h above). */
@@ -2429,6 +2452,17 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		if (adcp_snap != NULL) {
 			adcp_snap[ADCP_SNAP_TOTAL - 1] = 777;	/* wiring canary */
 			adcp_snap[91] = tview->aat[1].g[0];	/* timeline: kernel entry */
+			if (d_frames != NULL) {
+				vec3 *dg[13] = {&::ca, &::h, &::n, &::c, &::o, &::ca_, &::h_, &::n_, &::n1, &::c1, &::n1_, &::cn1, &::cn1_};
+				for (int fvi = 0; fvi < 13; fvi++)
+					for (int fci = 0; fci < 3; fci++)
+						(*dg[fvi])[fci] = d_frames[fvi * 3 + fci];
+				const_cast<double &>(ican) = d_frames[39];
+				const_cast<double &>(icac) = d_frames[40];
+				const_cast<double &>(ican_) = d_frames[41];
+				const_cast<double &>(skew) = d_frames[42];
+				const_cast<double &>(skew_) = d_frames[43];
+			}
 			/* pointer census: the addresses the kernel actually dereferences,
 			   vs the ones the host seeded -- a stale view shows up as a
 			   mismatch instead of as mystery bytes. */
@@ -2560,7 +2594,9 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: snap canary=%.17g snap[0..2]=%.17g %.17g %.17g\n",
 			snap[ADCP_SNAP_TOTAL - 1], snap[0], snap[1], snap[2]);
 		fprintf(stderr, "SYCL A1: g[0] timeline: after-seed=%.17g kernel-entry=%.17g crankshaft-pre-allowed=%.17g at-4014=%.17g post-move=%.17g allowed-top-volatile=%.17g\n",
-			snap[164], snap[165], snap[160], snap[162], snap[161], snap[163]);
+			snap[90], snap[91], snap[160], snap[162], snap[161], snap[163]);
+		fprintf(stderr, "SYCL A1: chi1 timeline: host-src=%.17g crank-after-chiblock=%.17g acidate-pre-gammalate=%.17g\n",
+			snap[195], snap[192], snap[193]);
 		fprintf(stderr, "SYCL A1: SCRot diag: SCRot=%d nbRot=%d nbAtoms=%d clamp-fired=%d id='%c' num=%d\n",
 			(int)snap[170], (int)snap[171], (int)snap[172], (int)snap[173],
 			(int)snap[174] >= 32 && (int)snap[174] < 127 ? (int)snap[174] : '?', (int)snap[175]);
