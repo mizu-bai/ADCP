@@ -174,6 +174,19 @@ golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` 全程
   host 预填充缓冲在 50×2.5M 步(80 亿 draws)规模不可行,且只有 philox 能保住上面的对拍能力。换 RNG = 轨迹换代,
   需重锚 golden——属一次性的、有意识的契约切换。
 
+### M3 杠杆清单(fp32 现状盘点,10/19 核实)
+
+| 部件 | 现状 | M3 动作 |
+|---|---|---|
+| 侧链打分-帧数学(N/CA/CB→v1/v2/v3→mat) | **纯 fp32**(golden 引擎自带,`scoreSideChain` 连 argmin 都是 float) | 无需动 |
+| tc 写循环 | 存储 fp32,**算术 fp64**(rotamer 库是 `double*`,提升规则) | **杠杆 1:库转 float**,最内层热点真 fp32 |
+| 网格插值 | 部署构建全 fp64(`ADCP_F32_MAPS/F32_GE` 默认关,17.3MB=double 表) | **杠杆 2:开 `ADCP_F32_GE`(level 1b)**;1a 已实测 30 池零位移,1b 需池级重验;显存 17.3→8.6MB |
+| 重建/旋转(`acidate`/`branch`/`rotmatrix`) | 全 fp64 | 后置(每 move 一次,非每 rotamer-atom) |
+| MC 状态/erg/Metropolis 判据 | fp64,**政策红线不动**(fp-decisions.md Level 3 = "do not") | 不动 |
+
+进度背书:`docs/fp-decisions.md` §7-8(level 1a 实现+探针+30 池测量的完整记录)。
+GPU 上的实测数据(F32 臂 vs fp64 臂,同 case):见 bench_a1_perf_f32 轮次。
+
 ### 建议节奏
 
 A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(评测集统计等价验证)→ 纹理/组内并行留给专门的 HPC 优化轮。
