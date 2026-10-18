@@ -206,7 +206,7 @@ extern volatile double *adcp_val;
    host can print the actual bits.  Hex on the host tells a computed NaN
    (0x7ff8...) from a stomped pointer/int field at a glance. */
 extern volatile double *adcp_snap;
-#define ADCP_SNAP_TOTAL 128
+#define ADCP_SNAP_TOTAL 256
 /* Fold-proof non-finite test: IEEE-754 double, exponent all-ones (NaN or Inf).
    Integer ops on the bit pattern -- no floating-point assumption for the
    compiler to reason away. */
@@ -4084,11 +4084,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4098,7 +4098,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
@@ -4113,11 +4113,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4127,7 +4127,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4139,11 +4139,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4153,7 +4153,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4165,11 +4165,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4179,7 +4179,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4388,17 +4388,17 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 				    && (adcp_bad_fp64((double)tc[i][j][0]) || adcp_bad_fp64((double)tc[i][j][1]) || adcp_bad_fp64((double)tc[i][j][2]))) {
 					/* first non-finite float born in the transform: dump the
 					   matrix, the two frames that built it and the coords row */
-					adcp_snap[82] = (double)i;
-					adcp_snap[83] = (double)j;
+					adcp_snap[130] = (double)i;
+					adcp_snap[131] = (double)j;
 					for (int a = 0; a < 12; a++)
-						adcp_snap[84 + a] = ((const double *)mat)[a];
+						adcp_snap[132 + a] = ((const double *)mat)[a];
 					for (int a = 0; a < 3; a++)
-						adcp_snap[96 + a] = coords[(size_t)i * nbAtoms + j][a];
+						adcp_snap[144 + a] = coords[(size_t)i * nbAtoms + j][a];
 					for (int a = 0; a < 3; a++)
-						adcp_snap[99 + a] = mat[0][a];
-					adcp_snap[114] = tc[i][j][0];
-					adcp_snap[115] = (double)a->num;
-					adcp_snap[116] = (double)nbRot;
+						adcp_snap[147 + a] = mat[0][a];
+					adcp_snap[150] = tc[i][j][0];
+					adcp_snap[151] = (double)a->num;
+					adcp_snap[152] = (double)nbRot;
 				}
 #endif
 				//fprintf(stderr, "test type %i\n", atypes[i]);
@@ -4442,11 +4442,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4456,7 +4456,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
@@ -4471,11 +4471,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4485,7 +4485,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4497,11 +4497,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4511,7 +4511,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4539,11 +4539,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0
 		    && (a->SCRot < 0 || a->SCRot >= nbRot)) {
-			adcp_snap[96] = a->SCRot;
-			adcp_snap[97] = nbRot;
-			adcp_snap[98] = nbAtoms;
-			adcp_snap[100] = (double)a->id;
-			adcp_snap[101] = (double)a->num;
+			adcp_snap[170] = a->SCRot;
+			adcp_snap[171] = nbRot;
+			adcp_snap[172] = nbAtoms;
+			adcp_snap[174] = (double)a->id;
+			adcp_snap[175] = (double)a->num;
 		}
 		if (a->SCRot < 0)
 			a->SCRot = 0;
@@ -4553,7 +4553,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 #endif
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0) {
-			adcp_snap[99] += 1;	/* the clamp fired */
+			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
 		a->g[1] = tc[a->SCRot][0][1];
@@ -4869,7 +4869,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 	   through a volatile lvalue (this probe was accidentally deleted by a bulk
 	   edit once -- the zeroed snapshot slot then masqueraded as a reading). */
 	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
-		adcp_snap[95] = *(const volatile double *)&chaint->aat[1].g[0];
+		adcp_snap[163] = *(const volatile double *)&chaint->aat[1].g[0];
 #endif
 	/* A1: sweep the trial chain at allowed() entry -- was the g2 already NaN
 	   when the move handed it over (crankshaft construction), or does it turn
@@ -4885,7 +4885,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 						   residue's acidate stomping an earlier one shows up as
 						   the neighbour carrying the same bytes.  3 blocks of 26
 						   (id, etc, 8 atoms x 3). */
-						adcp_snap[93] = chaint->aat[r].g[0];	/* timeline: at firing */
+						adcp_snap[162] = chaint->aat[r].g[0];	/* timeline: at firing */
 						adcp_snap[0] = 4014;
 						adcp_snap[1] = r;
 						adcp_snap[2] = at;
@@ -5738,7 +5738,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int flipChain(Chain *chain, Chaint *chaint, Biasma
 
 #ifdef ADCP_DEVICE
 	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
-		adcp_snap[92] = chaint->aat[1].g[0];	/* timeline: crankshaft, pre-allowed */
+		adcp_snap[160] = chaint->aat[1].g[0];	/* timeline: crankshaft, pre-allowed */
 #endif
 
 	//fprintf(stderr, "before flip %g \n", chain->Erg(0,0));
@@ -6873,7 +6873,7 @@ ADCP_DEV_INLINE void adcp_mc_loop(struct adcp_replica *rep, Chain *chain, Chaint
 #endif
 #ifdef ADCP_DEVICE
 	if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0)
-		adcp_snap[94] = chaint->aat[1].g[0];	/* timeline: post-move */
+		adcp_snap[161] = chaint->aat[1].g[0];	/* timeline: post-move */
 #endif
 	/* A1: after any move, sweep the trial and current chains for the
 			   first non-finite coordinate.  Code 2000 + res*8 + atom

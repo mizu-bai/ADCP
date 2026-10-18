@@ -2258,6 +2258,18 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	   local so the kernel captures it by value. */
 	double *scratch_f64 = nullptr;
 	float *scratch_f32 = nullptr;
+	/* Flat base pointers for the kernel-side view rebuild: declared here
+	   (uninitialised) because of the gotos, assigned after the mirrors load. */
+	AA *d_own_aa;
+	double *d_own_xaa;
+	double *d_own_xaa_prev;
+	double *d_own_erg;
+	AA *d_ownc_aat;
+	double *d_ownc_xaat;
+	double *d_ownc_xaat_prev;
+	double *d_ownc_ergt;
+	double *d_distb;
+	sidechain_properties_ *d_scp;
 	/* Snapshot buffer for the allowed()-entry sweep: shared, the host prints
 	   the bits after the run. */
 	double *snap = nullptr;
@@ -2386,6 +2398,25 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.memset(scratch_f32, 0xFF, ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
 	q.wait();
 
+	/* Flat base pointers, captured at the TOP LEVEL of the lambda.  The runtime
+	   translates top-level captured pointers correctly -- the checkpoint cells
+	   and the RNG buffer both work through them -- but pointers embedded inside
+	   the by-value view structs are rewritten to device-pool allocations whose
+	   contents are zeros: the pointer census caught the kernel dereferencing
+	   chaint.aat at 0x42df... while the host had seeded 0x7fa7..., and the
+	   mirrored residue data read back as all zeros.  The kernel rebuilds its
+	   views from these bases instead. */
+	d_own_aa = mrep.own.aa;
+	d_own_xaa = mrep.own.xaa;
+	d_own_xaa_prev = mrep.own.xaa_prev;
+	d_own_erg = mrep.own.erg;
+	d_ownc_aat = mrep.ownc.aat;
+	d_ownc_xaat = mrep.ownc.xaat;
+	d_ownc_xaat_prev = mrep.ownc.xaat_prev;
+	d_ownc_ergt = mrep.ownc.ergt;
+	d_distb = mbias.distb;
+	d_scp = mpar.scp;
+
 	q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
 		   host cannot set them (see the note on g_rng_buf_h above). */
@@ -2401,12 +2432,12 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			/* pointer census: the addresses the kernel actually dereferences,
 			   vs the ones the host seeded -- a stale view shows up as a
 			   mismatch instead of as mystery bytes. */
-			adcp_snap[102] = (double)(unsigned long long)(uintptr_t)tview->aat;
-			adcp_snap[103] = (double)(unsigned long long)(uintptr_t)tview->ergt;
-			adcp_snap[104] = (double)(unsigned long long)(uintptr_t)cview->erg;
-			adcp_snap[105] = (double)(unsigned long long)(uintptr_t)&tview->aat[1].g[0];
-			adcp_snap[106] = (double)(unsigned long long)(uintptr_t)tview->aat + (size_t)mrep.ownc.naa * sizeof(AA);
-			adcp_snap[107] = (double)(unsigned long long)(uintptr_t)tview->aat - sizeof(AA);
+			adcp_snap[182] = (double)(unsigned long long)(uintptr_t)tview->aat;
+			adcp_snap[183] = (double)(unsigned long long)(uintptr_t)tview->ergt;
+			adcp_snap[184] = (double)(unsigned long long)(uintptr_t)cview->erg;
+			adcp_snap[185] = (double)(unsigned long long)(uintptr_t)&tview->aat[1].g[0];
+			adcp_snap[186] = (double)(unsigned long long)(uintptr_t)tview->aat + (size_t)mrep.ownc.naa * sizeof(AA);
+			adcp_snap[187] = (double)(unsigned long long)(uintptr_t)tview->aat - sizeof(AA);
 			/* NaN provenance experiment: which device op mints which payload */
 			{
 				float a = 0.0f, b = 0.0f;
@@ -2428,11 +2459,11 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				__builtin_memcpy(&u2, &ovf, sizeof u2);
 				__builtin_memcpy(&u3, &asint, sizeof u3);
 				__builtin_memcpy(&u4, &fpoison, sizeof u4);
-				adcp_snap[108] = (double)u0;
-				adcp_snap[109] = (double)u1;
-				adcp_snap[110] = (double)u2;
-				adcp_snap[111] = (double)u3;
-				adcp_snap[112] = (double)u4;
+				adcp_snap[176] = (double)u0;
+				adcp_snap[177] = (double)u1;
+				adcp_snap[178] = (double)u2;
+				adcp_snap[179] = (double)u3;
+				adcp_snap[180] = (double)u4;
 			}
 		}
 		adcp_ckpt = ckpt;
@@ -2471,7 +2502,23 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				diag[7] = (double)(adcp_lib_dev['I' - 'A'].coords != NULL);
 			}
 		}
-		adcp_mc_loop(rdev, cview, tview, bview, spdev);
+		/* Rebuild the views from the top-level bases: scalars ride along in the
+		   by-value copies, the pointers are re-hung on the translated bases. */
+		Chain cview_local = *cview;
+		cview_local.aa = d_own_aa;
+		cview_local.xaa = (triplet *)d_own_xaa;
+		cview_local.xaa_prev = (triplet *)d_own_xaa_prev;
+		cview_local.erg = d_own_erg;
+		Chaint tview_local = *tview;
+		tview_local.aat = d_ownc_aat;
+		tview_local.xaat = (triplet *)d_ownc_xaat;
+		tview_local.xaat_prev = (triplet *)d_ownc_xaat_prev;
+		tview_local.ergt = d_ownc_ergt;
+		Biasmap bview_local = *bview;
+		bview_local.distb = d_distb;
+		simulation_params spdev_local = *spdev;
+		spdev_local.protein_model.sidechain_properties = d_scp;
+		adcp_mc_loop(rdev, &cview_local, &tview_local, &bview_local, &spdev_local);
 		if (diag) {
 			diag[0] = 20.0;			/* the loop returned */
 			diag[7] = (double)rdev->currIndex;
@@ -2513,16 +2560,16 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		fprintf(stderr, "SYCL A1: snap canary=%.17g snap[0..2]=%.17g %.17g %.17g\n",
 			snap[ADCP_SNAP_TOTAL - 1], snap[0], snap[1], snap[2]);
 		fprintf(stderr, "SYCL A1: g[0] timeline: after-seed=%.17g kernel-entry=%.17g crankshaft-pre-allowed=%.17g at-4014=%.17g post-move=%.17g allowed-top-volatile=%.17g\n",
-			snap[90], snap[91], snap[92], snap[93], snap[94], snap[95]);
+			snap[164], snap[165], snap[160], snap[162], snap[161], snap[163]);
 		fprintf(stderr, "SYCL A1: SCRot diag: SCRot=%d nbRot=%d nbAtoms=%d clamp-fired=%d id='%c' num=%d\n",
-			(int)snap[96], (int)snap[97], (int)snap[98], (int)snap[99],
-			(int)snap[100] >= 32 && (int)snap[100] < 127 ? (int)snap[100] : '?', (int)snap[101]);
+			(int)snap[170], (int)snap[171], (int)snap[172], (int)snap[173],
+			(int)snap[174] >= 32 && (int)snap[174] < 127 ? (int)snap[174] : '?', (int)snap[175]);
 		{
 			unsigned long long a1, a2, a3, a4;
-			__builtin_memcpy(&a1, &snap[102], sizeof a1);
-			__builtin_memcpy(&a2, &snap[103], sizeof a2);
-			__builtin_memcpy(&a3, &snap[104], sizeof a3);
-			__builtin_memcpy(&a4, &snap[105], sizeof a4);
+			__builtin_memcpy(&a1, &snap[182], sizeof a1);
+			__builtin_memcpy(&a2, &snap[183], sizeof a2);
+			__builtin_memcpy(&a3, &snap[184], sizeof a3);
+			__builtin_memcpy(&a4, &snap[185], sizeof a4);
 			fprintf(stderr, "SYCL A1: kernel ptrs: chaint.aat=%llx chaint.ergt=%llx chain.erg=%llx &aat[1].g=%llx\n",
 				a1, a2, a3, a4);
 			fprintf(stderr, "SYCL A1: host   ptrs: ownc.aat=%llx (range %llx..%llx) ownc.ergt=%llx own.erg=%llx\n",
@@ -2532,8 +2579,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				(unsigned long long)(uintptr_t)mrep.ownc.ergt,
 				(unsigned long long)(uintptr_t)mrep.own.erg);
 		fprintf(stderr, "SYCL A1: nanbits: 0/0=%08x sqrt(-1)=%08x overflow=%08x (float)INT_MAX=%08x poison->float=%08x\n",
-			(unsigned)snap[108], (unsigned)snap[109], (unsigned)snap[110],
-			(unsigned)snap[111], (unsigned)snap[112]);
+			(unsigned)snap[176], (unsigned)snap[177], (unsigned)snap[178],
+			(unsigned)snap[179], (unsigned)snap[180]);
 		}
 	}
 	if (snap != nullptr && snap[0] == 4014) {
