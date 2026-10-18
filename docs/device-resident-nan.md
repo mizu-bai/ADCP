@@ -143,3 +143,37 @@ dcaf93d  Zero-stack scratchpad: the 244 KB kernel frame is gone
 ```
 
 golden `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` 全程未动。
+
+## 9. A2+ 性能路线图(已评审,未开工)
+
+> 前提数据见第 5 节性能实测:GPU 设备腿慢 CPU ~80–120×,原因是整循环单 work-item
+> 串行 + 4090 fp64=1/64 吞吐。A2 的目标是把设备臂从"正确性载体"变成"吞吐武器"。
+
+### 梯队(按 ROI)
+
+1. **A2-M1 副本级并行(必做,ROI 最高)**:`q.single_task` → `q.parallel_for`,R=64/256/1024 条独立轨迹并发。
+   **真实工程量在数据布局**:9 个设备全局单例(`adcp_scratch_f64/f32`、`adcp_snap/ckpt/nan/val`、`g_randbuf/randidx/randcap`)
+   必须 replica_ctx 化并全链穿透(chain/chaint 本就显式传参,改造是机械的)。
+   量化:fp64 不动,≥~170 并发即打平 native(24k 步/s),R=1024 约 4–8× CPU——**fp32 是放大器不是前提**。
+2. **A2-M2 热点 station 搬 shared(先测量)**:scratch 实际 ~45KB/副本(f64 28.5K + f32 16K),local_accessor 是
+   group 级 → 2 副本/SM 反锁占用;4090 有 72MB L2(17.3MB 网格全进),DRAM 延迟论对 L2 命中不成立。
+   只把 tc 表(10.7KB)等真热点搬 shared,其余等 profile。
+3. **A2-M3 fp32 降精度**:显式 float 类型逐段转换(几何/插值先,ΔE 判据留 double);`ADCP_F32_MAPS` 开关已在树里。
+   **红线:`-ffast-math` 禁用**——finite-math 假设会把 NaN 探针/守卫整体优化掉(A1 刚建立的纪律作废),重结合破坏复现。
+   精度契约改为"统计等价 + fp64 参考臂保留"。
+4. **A3 纹理内存**:9 张 3D fp32 image + sampler 硬件三线性。两个语义坑:clamp-to-edge 吃掉 `outofBoxPen` 越界罚项;
+   坐标归一化要过 golden。L2 常驻后主要赚插值 ALU。
+5. **A3 组内并行**:一 replica 一 work-group(64 线程),rotamer 扫描/energy2 pairwise/`reduce_over_group`;
+   MC 循环本体串行,并行只在步内;组归约改浮点求和顺序,同样触碰精度契约。coop 基础设施已有(`sycl_score_rotamers_coop`)。
+
+### A2 宪法(两条,源自 A1 教训)
+
+- **per-replica 可复现性优先于速度**:每一步改造先锁 "replica i(seed s) ≡ native 单轨迹(seed s) 逐位一致" 的对拍,再谈快。
+  这个纪律是 NaN 能被抓获的唯一原因。
+- **RNG 契约默认 philox 双端**(设备 C++ 与 native C99 同实现,counter-based,`seed+replica+step` 直算流):
+  host 预填充缓冲在 50×2.5M 步(80 亿 draws)规模不可行,且只有 philox 能保住上面的对拍能力。换 RNG = 轨迹换代,
+  需重锚 golden——属一次性的、有意识的契约切换。
+
+### 建议节奏
+
+A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(评测集统计等价验证)→ 纹理/组内并行留给专门的 HPC 优化轮。
