@@ -22,6 +22,14 @@ for sb in $(seq 700000 10000 990000); do
 		res="#SBATCH --gres=gpu:1"
 		cpus=16
 		env="export ADCP_SYCL_DEVICE=gpu; export ADCP_MC_DEVICE=1"
+	elif [ "$WHERE" = omp ]; then
+		case $(( (i - 1) % 3 )) in
+		0) node=$(printf "node%02d" "$(( 13 + (i / 3) % 4 ))") ; cpus=96 ;;
+		1) node=$(printf "node%02d" "$(( 17 + (i / 3) % 8 ))") ; cpus=40 ;;
+		2) node=$(printf "node%02d" "$((  1 + (i / 3) % 10 ))") ; cpus=32 ;;
+		esac
+		res=""
+		env="export LD_LIBRARY_PATH=\$HOME/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64:\${LD_LIBRARY_PATH:-}; export ADCP_SYCL_DEVICE=cpu; export ADCP_MC_DEVICE=1"
 	else
 		case $(( (i - 1) % 3 )) in
 		0) node=$(printf "node%02d" "$(( 13 + (i / 3) % 4 ))") ; cpus=96 ;;

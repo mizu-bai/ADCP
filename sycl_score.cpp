@@ -2444,7 +2444,14 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	   tables collapse every rebuilt atom onto the CA (the h = -0.0 signature),
 	   and the degenerate geometry mints sqrt(-x) float NaNs downstream.  Upload
 	   the host's values (peptide_init has run by now) and repoint kernel-side. */
-	d_frames = sycl::malloc_shared<double>(44, q);
+	/* 48 = 13 vec3 (39) + ican/icac/ican_/skew/skew_ (5) + cacb/caca/caca_
+	   (branch()'s CA-CB bond length and the CA-CA fling lengths) +
+	   hbond_cutoff (energy.c: 49).  Without the last four the device reads
+	   BSS zeros: branch() then returns (0,0,0) and cb collapses bitwise onto
+	   ca, the scorer's normalize() divides by that zero vector and the 0*inf
+	   sNaN (0x7FFFFFFF on this stack) poisons aat[1].g; hbond_cutoff 0 drops
+	   the hbond term entirely. */
+	d_frames = sycl::malloc_shared<double>(48, q);
 	if (d_frames != nullptr) {
 		const vec3 *fr[13] = {&ca, &h, &n, &c, &o, &ca_, &h_, &n_, &n1, &c1, &n1_, &cn1, &cn1_};
 		for (int fvi = 0; fvi < 13; fvi++)
@@ -2455,6 +2462,10 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		d_frames[41] = ican_;
 		d_frames[42] = skew;
 		d_frames[43] = skew_;
+		d_frames[44] = cacb;
+		d_frames[45] = caca;
+		d_frames[46] = caca_;
+		d_frames[47] = hbond_cutoff;
 	}
 
 	q.single_task([=]() {
@@ -2479,6 +2490,13 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				const_cast<double &>(ican_) = d_frames[41];
 				const_cast<double &>(skew) = d_frames[42];
 				const_cast<double &>(skew_) = d_frames[43];
+				const_cast<double &>(::cacb) = d_frames[44];
+				const_cast<double &>(::caca) = d_frames[45];
+				/* caca_ has no reader in the device TU: the device image has no
+				   storage for it (cuobjdump), so repointing it faults the
+				   kernel (CUDA 700).  Its value still travels in d_frames[46]
+				   for the census; no device code reads it. */
+				const_cast<double &>(::hbond_cutoff) = d_frames[47];
 			}
 			/* pointer census: the addresses the kernel actually dereferences,
 			   vs the ones the host seeded -- a stale view shows up as a
@@ -2579,6 +2597,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	}).wait_and_throw();
 
 	taken = adcp_rng_taken();
+	fprintf(stderr, "SYCL A1: rng draws taken=%zu cap=%zu (steps=%zu, per-step cap %d)\n",
+		taken, cap, steps, ADCP_MC_DRAWS_PER_STEP);
 	if (taken > cap) {
 		fprintf(stderr,
 			"SYCL: A1 RNG buffer exhausted -- %zu draws for %zu steps, cap %zu."

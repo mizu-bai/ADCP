@@ -20,7 +20,11 @@
 #define FIXED	      0x200000 /* fixed amino acid */
 
 /* fixed Ca-Cb bond length and Ca-Ca distance */
-extern const double cacb, caca, caca_;
+/* A1: no longer const -- the device translation unit must be able to write
+   the kernel-uploaded values into these (a const global lands in read-only
+   device storage and the write faults the kernel).  The engine never assigns
+   them, so host numerics are unchanged. */
+extern double cacb, caca, caca_;
 /* fixed trans peptide bond atom coordinates in local frames */
 extern vec3 ca, h, n, c, o;
 /* fixed cis (proline) peptide bond atom coordinates */

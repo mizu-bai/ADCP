@@ -60,7 +60,8 @@
 /***********************************************************/
 
 /* CA-CA distance cutoff for Hbond interactions */
-const double hbond_cutoff = 49.;
+/* A1: de-const'd -- see peptide.h. */
+double hbond_cutoff = 49.;
 /***********************************************************/
 /****   GLOBAL STATE                                      ****/
 /***********************************************************/

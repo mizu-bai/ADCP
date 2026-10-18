@@ -59,7 +59,9 @@
 #define ADCP_IABS(x) (((x) < 0) ? -(x) : (x))
 #endif
 
-extern const double hbond_cutoff;
+/* A1: de-const'd -- see peptide.h.  The device kernel writes the uploaded
+   value into it; the host never assigns it. */
+extern double hbond_cutoff;
 
 /* energy matrix and biasmap operations */
 void energy_matrix_calculate(Chain *, Biasmap *, model_params *mod_params);

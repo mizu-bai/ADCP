@@ -31,7 +31,8 @@
 */
 
 /* fixed Ca-Cb bond length and Ca-Ca distance */
-const double cacb = 1.532, caca = 3.819, caca_ = 2.922322706341652474;
+/* A1: see peptide.h -- de-const'd so the device TU can repoint them. */
+double cacb = 1.532, caca = 3.819, caca_ = 2.922322706341652474;
 
 /* fixed trans peptide bond atom coordinates in local frames */
 vec3 ca = {0.0, 0.0, 3.819};
@@ -1397,7 +1398,7 @@ static double repair_segment(Chain *chain1, Chain *chain2, int aa_start, int aa_
 {
 	int i;
 	double p, rmse = 0.0;
-	extern const double caca, caca_;
+	extern double caca, caca_;
 	double *diag, *cosn, *dl, *ilen;
 	vec3 a;
 
@@ -1592,7 +1593,7 @@ static double repair(Chain *chain1, Chain *chain2)
 {
 	int i;
 	double p, rmse = 0.0;
-	extern const double caca, caca_;
+	extern double caca, caca_;
 	double *diag, *cosn, *dl, *ilen;
 	vec3 a;
 
