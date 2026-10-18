@@ -114,3 +114,50 @@ dcaf93d  zero-stack scratchpad (STACK 244648 → 9112)
 21774f4  erg-restore v2
 80b83c8  (baseline: docs/golden-era state)
 ```
+
+## 0. 环境、服务器与连接方式（先读这个）
+
+### 机器拓扑
+
+| 机器 | 角色 | 地址/访问方式 |
+|---|---|---|
+| **Mac**（本机） | 开发工作区，仓库镜像 | `~/Documents/deepseek-harness/default-workspace/adcp-src-vibe` |
+| **wsl2** | 仓库母本（git 仓库、omp 开发、native 构建） | `ssh wsl2`（Mac 的 ~/.ssh/config 已配好别名）|
+| **master** | 登录节点（SLurm 提交、CUDA 构建） | `ssh master` —— **从 wsl2 跳**，需先 `export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`（agent 已加载 id_ed25519，passphrase `3SK144fet`）|
+| **node-ada89x1-01** | GPU 节点（RTX 4090, sm_89） | 从 master：`export SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock; ssh node-ada89x1-01`（全称，无别名）|
+| **node-ada89x1-02** | GPU 节点（4090） | 同上 |
+| **node-ada89x4-01** | GPU 节点（4080 SUPER，sm_89 兼容） | 同上 |
+
+**关键**：master → node 的 ssh 必须带 `SSH_AUTH_SOCK=/tmp/ssh-agent-jhli.sock`（agent 在 master 上，key 已加载）。agent 若失效，重新在 master 上执行一次 `ssh-add ~/.ssh/id_ed25519` 即可。
+
+### 路径
+
+| 内容 | 路径 |
+|---|---|
+| 仓库 | `/home/jhli/MetaNovas/ADCP-vibe`（master 和 node 共享 NFS home）|
+| GPU AOT 二进制 | `/home/jhli/MetaNovas/bench_aot/a1c/adcp_a1c`（sm_89）|
+| omp AOT 二进制 | `/home/jhli/MetaNovas/bench_aot/a1omp/adcp_a1omp` |
+| 测试目录 | `/home/jhli/adcp-test/3NJG`（含 `seq.txt`、`constrains`）|
+| 帧表常量 | `peptide.c:34-45`（`vec3 ca, h, n, c, o, ca_, h_, n_` + `n1, c1, n1_, cn1, cn1_` + `ican, icac, ican_, skew, skew_`）|
+| 池结果 | `/home/jhli/MetaNovas/pa_a1omp_<seed>.out` |
+| 探针脚本 | `/home/jhli/MetaNovas/ADCP-vibe/scripts/sycl/a1_silent_diag.sh`（memcheck/initcheck 诊断模板）|
+
+### 运行命令（完整、可直接粘贴）
+
+```bash
+# 在 node-ada89x1-01 上（通过 salloc 分配，或 master 跳板）：
+cd /home/jhli/adcp-test/3NJG
+export LD_LIBRARY_PATH=/home/jhli/.conda/envs/acpp-env/lib:/opt/hpc4you/apps/cuda-11.8.0/lib64:${LD_LIBRARY_PATH:-}
+export ADCP_SYCL_DEVICE=gpu
+export ADCP_MC_DEVICE=1
+/home/jhli/MetaNovas/bench_aot/a1c/adcp_a1c -t 2 -s 424242 "$(cat seq.txt)" -r 1x10000 \
+  -p "Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0" -o /tmp/probe.pdb 2>&1 | grep -E "SYCL A1|best target"
+```
+
+### 规矩（踩过的坑）
+
+1. **不要把 sycl_score.cpp / energy_device.h 放进 /tmp 再 scp**——master → node 的 tar 推送曾因 NFS 锁失败；用 `tar xzf - -O <file> > file.new && mv` 绕过。
+2. **不要直接 ssh 到 node 跑 CUDA**——必须走 Slurm 分配（`salloc -p gworkq -w node-ada89x1-01 --gres=gpu:1 ...`），否则 cgroup 拦截 CUDA 上下文。
+3. **构建后必须删 `source.md5` 强制重编**：`rm -f ~/MetaNovas/bench_aot/a1c/source.md5`——指纹只哈希源码，不含编译 flag，-O2/-O3 切换不会自动触发重编。
+4. **不要缩写节点名**——用全称 `node-ada89x1-01`，缩写无法解析。
+5. **golden 校验**：`make check` 输出 `a52978d8b2fd2addd214c7e0d855319b0eeddc562e796d1edcd11e468f5a347f` = 通过。任何改动后先 `make check` 再上节点。
