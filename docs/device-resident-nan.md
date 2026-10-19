@@ -274,3 +274,11 @@ A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(�
 与 fp-decisions.md §8 的池级零位移结论互相印证。**A2-M3 的数值等价风险在 CPU 侧基本清零**,
 GPU 上的问题只剩"速度是否兑现"。日志:`/home/jh-li/MetaNovas/f32_sweep.log`。
 同轮附带:64-seed fp64 参考表(`ref_sweep.log`,gate 2 用)、randvector 优先级 bug 修复(a3a1191)。
+
+### CPU 性能对照:原版 vs 新版(10/19,wsl2,10k×3 + 50k)
+
+baseline 80b83c8(golden 原版,worktree 隔离构建)vs HEAD a3a1191(A2-M1 env 穿透全量):
+10k:1.92/1.92/1.92 s vs 1.86/1.89/1.92 s;50k:6.52 vs 6.60 s(±1%,噪声级);
+**两者 50k 输出哈希同为 a52978d8…(golden)且能量逐位一致**。env 穿透零性能损失、零数值漂移。
+此前 wsl2 的 55 分钟爬行 100% 是 randvector 死循环 bug(a3a1191 已修),与 env 改动无关——本对照正式排除。
+脚本:/home/jh-li/pvbench.sh,日志 /home/jh-li/MetaNovas/pvbench.log。
