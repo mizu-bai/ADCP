@@ -253,6 +253,11 @@ struct adcp_lib_view {
 	int *atypes;
 	double *charges;
 	double *coords;
+#ifdef ADCP_F32_LIBS
+	const float *coords_f;	/* A2-M3 lever 1: fp32 mirror of coords, so the
+				   tc transform compiles to pure float arithmetic
+				   instead of promoting through the double rows */
+#endif
 };
 extern struct adcp_lib_view adcp_lib_dev[26];
 #define ADCP_LIB(code) (adcp_lib_dev[(code) - 'A'])
@@ -273,7 +278,21 @@ extern struct adcp_lib_view adcp_lib_dev[26];
 #define THR ADCP_LIB('T')
 #define TRP ADCP_LIB('W')
 #define TYR ADCP_LIB('Y')
+
+/* A2-M3 lever 1: under ADCP_F32_LIBS the device scorers read the float mirror,
+   keeping the tc transform (mat x coords) in float arithmetic.  The host build
+   keeps canonicalAA.h's double rows: there coords_f does not exist, and the
+   scorers take void* anyway. */
+#if defined(ADCP_DEVICE) && defined(ADCP_F32_LIBS)
+#define ADCP_LIB_COORDS(lib) ((void *)(lib).coords_f)
+#else
+#define ADCP_LIB_COORDS(lib) ((void *)(lib).coords)
+#endif
 #define VAL ADCP_LIB('V')
+#endif
+#ifndef ADCP_DEVICE
+/* host: canonicalAA.h's structs have no coords_f; the scorers take void* */
+#define ADCP_LIB_COORDS(lib) ((void *)(lib).coords)
 #endif
 
 
@@ -3332,63 +3351,63 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 				case 'I':
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 0, 0.012) + gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.012);
 	ADCP_CKPT(124);
-					sideChainEnergy = scoreSideChainNoClash(ILE.nbRot, ILE.nbAtoms, ILE.charges, ILE.atypes, ILE.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(ILE.nbRot, ILE.nbAtoms, ILE.charges, ILE.atypes, ADCP_LIB_COORDS(ILE), a, coordsSet, ind, numRand, chain);
 	ADCP_CKPT(125);
 					break;
 				case 'L':
-					sideChainEnergy = scoreSideChainNoClash(LEU.nbRot, LEU.nbAtoms, LEU.charges, LEU.atypes, LEU.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(LEU.nbRot, LEU.nbAtoms, LEU.charges, LEU.atypes, ADCP_LIB_COORDS(LEU), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'P':
-					sideChainEnergy = scoreSideChain(PRO.nbRot, PRO.nbAtoms, PRO.charges, PRO.atypes, PRO.coords, a, 1, chain);
+					sideChainEnergy = scoreSideChain(PRO.nbRot, PRO.nbAtoms, PRO.charges, PRO.atypes, ADCP_LIB_COORDS(PRO), a, 1, chain);
 					break;
 				case 'V':
-					sideChainEnergy = scoreSideChainNoClash(VAL.nbRot, VAL.nbAtoms, VAL.charges, VAL.atypes, VAL.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(VAL.nbRot, VAL.nbAtoms, VAL.charges, VAL.atypes, ADCP_LIB_COORDS(VAL), a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 0, 0.012) + gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.012);
 					break;
 				case 'F':
-					sideChainEnergy = scoreSideChainNoClash(PHE.nbRot, PHE.nbAtoms, PHE.charges, PHE.atypes, PHE.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(PHE.nbRot, PHE.nbAtoms, PHE.charges, PHE.atypes, ADCP_LIB_COORDS(PHE), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'W':
-					sideChainEnergy = scoreSideChainNoClash(TRP.nbRot, TRP.nbAtoms, TRP.charges, TRP.atypes, TRP.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(TRP.nbRot, TRP.nbAtoms, TRP.charges, TRP.atypes, ADCP_LIB_COORDS(TRP), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'Y':
-					sideChainEnergy = scoreSideChainNoClash(TYR.nbRot, TYR.nbAtoms, TYR.charges, TYR.atypes, TYR.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(TYR.nbRot, TYR.nbAtoms, TYR.charges, TYR.atypes, ADCP_LIB_COORDS(TYR), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'D':
-					sideChainEnergy = scoreSideChainNoClash(ASP.nbRot, ASP.nbAtoms, ASP.charges, ASP.atypes, ASP.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(ASP.nbRot, ASP.nbAtoms, ASP.charges, ASP.atypes, ADCP_LIB_COORDS(ASP), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'E':
-					sideChainEnergy = scoreSideChainNoClash(GLU.nbRot, GLU.nbAtoms, GLU.charges, GLU.atypes, GLU.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(GLU.nbRot, GLU.nbAtoms, GLU.charges, GLU.atypes, ADCP_LIB_COORDS(GLU), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'R':
-					sideChainEnergy = scoreSideChainNoClash(ARG.nbRot, ARG.nbAtoms, ARG.charges, ARG.atypes, ARG.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(ARG.nbRot, ARG.nbAtoms, ARG.charges, ARG.atypes, ADCP_LIB_COORDS(ARG), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'H':
-					sideChainEnergy = scoreSideChainNoClash(HIS.nbRot, HIS.nbAtoms, HIS.charges, HIS.atypes, HIS.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(HIS.nbRot, HIS.nbAtoms, HIS.charges, HIS.atypes, ADCP_LIB_COORDS(HIS), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'K':
-					sideChainEnergy = scoreSideChainNoClash(LYS.nbRot, LYS.nbAtoms, LYS.charges, LYS.atypes, LYS.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(LYS.nbRot, LYS.nbAtoms, LYS.charges, LYS.atypes, ADCP_LIB_COORDS(LYS), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'S':
-					sideChainEnergy = scoreSideChainNoClash(SER.nbRot, SER.nbAtoms, SER.charges, SER.atypes, SER.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(SER.nbRot, SER.nbAtoms, SER.charges, SER.atypes, ADCP_LIB_COORDS(SER), a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g[0], a->g[1], a->g[2], 2, -0.398);
 					break;
 				case 'T':
-					sideChainEnergy = scoreSideChainNoClash(THR.nbRot, THR.nbAtoms, THR.charges, THR.atypes, THR.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(THR.nbRot, THR.nbAtoms, THR.charges, THR.atypes, ADCP_LIB_COORDS(THR), a, coordsSet, ind, numRand, chain);
 					//sideChainEnergy = gridenergy(a->g2[0], a->g2[1], a->g2[2], 2, -0.393) +  gridenergy(a->g[0], a->g[1], a->g[2], 0, 0.042);
 					break;
 				case 'C':
-					//sideChainEnergy = scoreSideChainNoClash(CYS.nbRot, CYS.nbAtoms, CYS.charges, CYS.atypes, CYS.coords, a, coordsSet, ind, numRand, chain);
+					//sideChainEnergy = scoreSideChainNoClash(CYS.nbRot, CYS.nbAtoms, CYS.charges, CYS.atypes, ADCP_LIB_COORDS(CYS), a, coordsSet, ind, numRand, chain);
 					sideChainEnergy = gridenergy(a->g[0], a->g[1], a->g[2], 4, -0.095);
 					break;
 				case 'M':
-					sideChainEnergy = scoreSideChainNoClash(MET.nbRot, MET.nbAtoms, MET.charges, MET.atypes, MET.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(MET.nbRot, MET.nbAtoms, MET.charges, MET.atypes, ADCP_LIB_COORDS(MET), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'N':
-					sideChainEnergy = scoreSideChainNoClash(ASN.nbRot, ASN.nbAtoms, ASN.charges, ASN.atypes, ASN.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(ASN.nbRot, ASN.nbAtoms, ASN.charges, ASN.atypes, ADCP_LIB_COORDS(ASN), a, coordsSet, ind, numRand, chain);
 					break;
 				case 'Q':
-					sideChainEnergy = scoreSideChainNoClash(GLN.nbRot, GLN.nbAtoms, GLN.charges, GLN.atypes, GLN.coords, a, coordsSet, ind, numRand, chain);
+					sideChainEnergy = scoreSideChainNoClash(GLN.nbRot, GLN.nbAtoms, GLN.charges, GLN.atypes, ADCP_LIB_COORDS(GLN), a, coordsSet, ind, numRand, chain);
 					break;
 				default:
 					break;
@@ -3976,7 +3995,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
+#if defined(ADCP_DEVICE) && defined(ADCP_F32_LIBS)
+	/* A2-M3 lever 1: fp32 library rows keep the whole transform in float. */
+	const float (*coords)[3] = (const float (*)[3])coords_;
+#else
 	double (*coords)[3] = (double (*)[3])coords_;
+#endif
 
 #ifdef ADCP_DEVICE
 	/* A1 5.1: scoreSideChain is the ONLY writer of aat[1].g inside the
@@ -4403,7 +4427,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 #endif
 	/* VLA pointer alias: keeps the body below unchanged, and lets callers
 	   pass any double[nbRot][nbAtoms][3] without a cast (void* is implicit). */
+#if defined(ADCP_DEVICE) && defined(ADCP_F32_LIBS)
+	/* A2-M3 lever 1: fp32 library rows keep the whole transform in float. */
+	const float (*coords)[3] = (const float (*)[3])coords_;
+#else
 	double (*coords)[3] = (double (*)[3])coords_;
+#endif
 
 #if defined(USE_SYCL) && !defined(ADCP_DEVICE)
 	/* One cooperative launch for the whole residue: every perturbation, the

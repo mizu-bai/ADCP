@@ -123,6 +123,10 @@ struct AdcpLib {
 	const double *coords;	/* [nbRot][nbAtoms][3], flattened */
 	const int *atypes;	/* [nbAtoms] */
 	const double *charges;	/* [nbAtoms] */
+#ifdef ADCP_F32_LIBS
+	const float *coords_f;	/* A2-M3 lever 1: fp32 mirror for the device
+				   scorers' transform loop */
+#endif
 };
 
 #define ADCP_LIB_N 26
@@ -941,15 +945,37 @@ void sycl_libs_init(void)
 		double *dc = sycl::malloc_device<double>(nc, q);
 		int *da = sycl::malloc_device<int>((size_t)src[i].nbAtoms, q);
 		double *dq = sycl::malloc_device<double>((size_t)src[i].nbAtoms, q);
+#ifdef ADCP_F32_LIBS
+		float *fc = sycl::malloc_device<float>(nc, q);
+		static float fbuf[ADCP_MAX_LIB_ROT * ADCP_MAX_LIB_ATOMS * 3];
+#endif
 		int k = ADCP_LIB_IDX(src[i].aa);
 
+#ifdef ADCP_F32_LIBS
+		if (!dc || !da || !dq || !fc) {
+#else
 		if (!dc || !da || !dq) {
+#endif
 			fprintf(stderr, "SYCL: cannot allocate rotamer library %c\n", src[i].aa);
 			exit(1);
 		}
 		q.memcpy(dc, src[i].coords, nc * sizeof(double));
 		q.memcpy(da, src[i].atypes, (size_t)src[i].nbAtoms * sizeof(int));
 		q.memcpy(dq, src[i].charges, (size_t)src[i].nbAtoms * sizeof(double));
+#ifdef ADCP_F32_LIBS
+		{
+			double mx = 0.0;
+			for (size_t z = 0; z < nc; z++) {
+				fbuf[z] = (float)src[i].coords[z];
+				double aq = src[i].coords[z] >= 0 ? src[i].coords[z] : -src[i].coords[z];
+				if (aq > mx)
+					mx = aq;
+			}
+			q.memcpy(fc, fbuf, nc * sizeof(float));
+			fprintf(stderr, "SYCL: fp32 library %c: %zu values, max |coord| %.6f (fp32 err ~%.2e)\n",
+				src[i].aa, nc, mx, mx * 6e-8);
+		}
+#endif
 		tbl[k].nbRot = src[i].nbRot;
 		tbl[k].nbAtoms = src[i].nbAtoms;
 		g_lib_sz[k][0] = src[i].nbRot;
@@ -957,6 +983,9 @@ void sycl_libs_init(void)
 		tbl[k].coords = dc;
 		tbl[k].atypes = da;
 		tbl[k].charges = dq;
+#ifdef ADCP_F32_LIBS
+		tbl[k].coords_f = fc;
+#endif
 		g_lib_key_coords[k]  = src[i].coords;
 		g_lib_key_atypes[k]  = src[i].atypes;
 		g_lib_key_charges[k] = src[i].charges;
@@ -990,6 +1019,9 @@ void adcp_libs_publish(void)
 		h[i].atypes = const_cast<int *>(g_lib_host[i].atypes);
 		h[i].charges = const_cast<double *>(g_lib_host[i].charges);
 		h[i].coords = const_cast<double *>(g_lib_host[i].coords);
+#ifdef ADCP_F32_LIBS
+		h[i].coords_f = g_lib_host[i].coords_f;
+#endif
 	}
 	stage = sycl::malloc_shared<struct adcp_lib_view>(ADCP_LIB_N, q);
 	if (stage == nullptr) {
