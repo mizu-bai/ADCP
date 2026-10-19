@@ -265,3 +265,12 @@ A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(�
 - 开关:`ADCP_MC_REPLICAS` 环境变量,R 默认 1;=1 时走 A2 内核(与 A1 单副本对拍 = 验收门 1)。
 - 状态:env 穿透已实现并推送(上轮);A2 内核+发射器未写。GPU 验证排队中(4090 被 madrid 占,
   三份 salloc 自动等;4080 显存被占)。
+
+### fp32(level 1b)CPU 等价验证(10/19,16 seeds,10k 步,wsl2)
+
+构建:`git worktree /home/jh-li/f32arm` + `-DADCP_F32_MAPS -DADCP_F32_GE`(C99,全量)。
+结果:fp64 vs fp32 每seed best energy **16/16 一致到打印精度**(最大差 ~1e-5,两例;
+其余逐位同;例:424248 -20.2378/-20.2378,424254 0.129597/0.129596)。
+与 fp-decisions.md §8 的池级零位移结论互相印证。**A2-M3 的数值等价风险在 CPU 侧基本清零**,
+GPU 上的问题只剩"速度是否兑现"。日志:`/home/jh-li/MetaNovas/f32_sweep.log`。
+同轮附带:64-seed fp64 参考表(`ref_sweep.log`,gate 2 用)、randvector 优先级 bug 修复(a3a1191)。
