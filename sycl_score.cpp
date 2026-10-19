@@ -2303,7 +2303,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			nrep = 1;
 	}
 	McReplica *mreps = nullptr;
-	double *scratch_f64_all = nullptr, *scratch_f32_all = nullptr;
+	double *scratch_f64_all = nullptr;
+	float *scratch_f32_all = nullptr;
 	unsigned **rbufs = nullptr, **ridxs = nullptr, **rcaps = nullptr;
 	struct adcp_rep_env *env_all = nullptr;
 	AA **d_own_aa_all = nullptr, **d_ownc_aat_all = nullptr;
@@ -2541,55 +2542,6 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			(unsigned)sim_params->seed, cap);
 	}
 
-	if (nrep > 1) {
-		/* A2-M1: per-replica scratch arenas, RNG streams and env cells.
-		   Each replica's stream is srand(seed+rep) filled with the same
-		   cap the A1 path uses, so replica i's trajectory must match a
-		   native run started with -s (seed+i) -- the A1 parity property,
-		   per replica, for free. */
-		scratch_f64_all = sycl::malloc_device<double>((size_t)nrep * ADCP_SCRATCH_TOTAL, q);
-		scratch_f32_all = sycl::malloc_device<float>((size_t)nrep * ADCP_SCRATCH_TOTAL_F32, q);
-		rbufs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		ridxs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		rcaps = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		env_all = sycl::malloc_shared<struct adcp_rep_env>((size_t)nrep, q);
-		if (scratch_f64_all == nullptr || scratch_f32_all == nullptr || rbufs == nullptr ||
-		    ridxs == nullptr || rcaps == nullptr || env_all == nullptr) {
-			fprintf(stderr, "SYCL A2: per-replica allocation failed -- no run.\n");
-			return -1;
-		}
-		q.memset(scratch_f64_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL * sizeof(double));
-		q.memset(scratch_f32_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
-		for (int r = 0; r < nrep; r++) {
-			rbufs[r] = sycl::malloc_shared<unsigned>(cap, q);
-			ridxs[r] = sycl::malloc_shared<unsigned>(1, q);
-			rcaps[r] = sycl::malloc_shared<unsigned>(1, q);
-			if (rbufs[r] == nullptr || ridxs[r] == nullptr || rcaps[r] == nullptr) {
-				fprintf(stderr, "SYCL A2: rng buffer %d allocation failed -- no run.\n", r);
-				return -1;
-			}
-			srand((unsigned)sim_params->seed + (unsigned)r);
-			for (size_t z = 0; z < cap; z++)
-				rbufs[r][z] = (unsigned)rand();
-			*ridxs[r] = 0;
-			*rcaps[r] = (unsigned)cap;
-			env_all[r].scratch_f64 = scratch_f64_all + (size_t)r * ADCP_SCRATCH_TOTAL;
-			env_all[r].scratch_f32 = scratch_f32_all + (size_t)r * ADCP_SCRATCH_TOTAL_F32;
-			env_all[r].randbuf = rbufs[r];
-			env_all[r].randidx = ridxs[r];
-			env_all[r].randcap = rcaps[r];
-		}
-		mreps = new McReplica[nrep];
-		for (int r = 0; r < nrep; r++) {
-			if (!mreps[r].alloc(q, rep, chain->NAA, chain->Nchains)) {
-				fprintf(stderr, "SYCL A2: mirror %d allocation failed -- no run.\n", r);
-				return -1;
-			}
-			mreps[r].load(rep, chain, chaint);
-		}
-		fprintf(stderr, "SYCL A2: %d replicas, seed base %u, cap/rep %zu\n", nrep,
-			(unsigned)sim_params->seed, cap);
-	}
 
 	/* Flat base pointers, captured at the TOP LEVEL of the lambda.  The runtime
 	   translates top-level captured pointers correctly -- the checkpoint cells

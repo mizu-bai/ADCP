@@ -6247,8 +6247,8 @@ ADCP_DEV_INLINE void randvector(vec3 z, void *rng_owner)
 	const double discrete = 2.0 / RAND_MAX;
 
 	do {
-		x1 = discrete * (double)adcp_rand(rng_owner) / RAND_MAX - 1.0;
-		x2 = discrete * (double)adcp_rand(rng_owner) / RAND_MAX - 1.0;
+		x1 = discrete * adcp_rand(rng_owner) - 1.0;
+		x2 = discrete * adcp_rand(rng_owner) - 1.0;
 		ll = x1 * x1 + x2 * x2;
 	} while (ll > 1.0);
 
