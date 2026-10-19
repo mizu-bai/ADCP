@@ -205,3 +205,37 @@ GPU 上的实测数据(F32 臂 vs fp64 臂,同 case):见 bench_a1_perf_f32 轮�
 ### 建议节奏
 
 A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(评测集统计等价验证)→ 纹理/组内并行留给专门的 HPC 优化轮。
+
+## 10. A2-M1 实施设计(已定稿,未写码——下一会话从这里开工)
+
+### 关键勘察结论(10/19)
+
+- A1 内核体只是壳:设完全局后整个 MC 循环在 **`adcp_mc_loop(rdev, cview, tview, bview, spdev)`**(sycl_score.cpp:2624),
+  四视图已参数化 → per-replica 化的侵入面比预想小得多。
+- scratch 站点仅 **7 处**(energy_device.h:3149 coordsSet、3245/3250 energies、4047/4472 tc、4589 suffix、5058 allowed-ADE),
+  全部在持有 `chain`(或 `chain_rng`,同为 Chain*)的函数里。
+- RNG:设备 `adcp_rand(c) = adcp_rand_draw()`(vec3.h),读 `g_randbuf`(sycl_score.cpp:62,kernel 2506 赋值)——
+  **缓冲值就是 host glibc rand() 流**,所以设备轨迹天然等于 native。vec3.h 里已备好 xorshift(`adcp_rng_next`,phase B 预留)。
+- 诊断(snap/ckpt/nan/val)是全局单例,~50 个引用点 → A2 内核直接置 NULL 关闭;A1 内核原样保留当诊断车。
+
+### 实施步骤
+
+1. **env 穿透**:`Chain` 加 `void *adcp_env;`(原生臂恒 NULL,零行为变化;`struct adcp_rep_env`
+   = {scratch_f64, scratch_f32, randbuf, randidx, randcap} 定义在 energy_device.h 设备分支)。
+   7 个 scratch 站点改 `(env ? env->scratch_f64 : adcp_scratch_f64) + OFF`;A1 内核构建视图时显式
+   `cview_local.adcp_env = NULL` 钉死语义。
+2. **A2 内核**:`q.parallel_for(range<R>)`,每 work-item:取 `rep=id`,从捕获的 per-rep 基数组建**局部视图**
+   (链镜像本来就是 per-replica 数据),局部 `struct adcp_rep_env`(scratch 切片+rng 切片),
+   `cview_local.adcp_env = &env_local`(私有地址,work-item 生命期内有效),调 `adcp_mc_loop`。
+   诊断全局置 NULL。rdev 也 per-replica(含 currIndex/targetBest 可变状态)。
+3. **RNG 契约(重要简化)**:M1 不换 philox!每副本一块预填充缓冲:`srand(seed+rep)` 填 steps×64+4096,
+   → **副本 i ≡ native(srand(seed+i)) 逐位对拍免费获得**(A1 性质直接继承)。验证规模完全可行
+   (R=64×10k 步 = 41M draws ≈ 0.4s host 填充)。philox/xorshift-per-replica 留 M2(生产 50×2.5M 步 = 80 亿 draws 才需要)。
+4. **发射器**:`ADCP_MC_REPLICAS=R`(默认 0=关闭走 A1);R×(McChain 镜像 + scratch + rng 缓冲 + rdev);
+   结束后 R 次 store 回读,host 写 `<job>_<i>.pdb`(对齐 ADFRsuite wrapper 的命名)。
+5. **验收门**:门1 = R=1 时 A2 副本与 A1 单副本同 seed 逐位一致(第一步就锁);门2 = 各副本与 native(seed+i) 对拍;
+   门3 = R=64 吞吐曲线(R=64/128/256/512)+ 内存占位(镜像+scratch ~50KB/副本,rng 缓冲 R×165MB@10k)。
+6. **红线**:golden 不动、A1 内核不动(除 cview_local.adcp_env=NULL 一行)、`-ffast-math` 永不引入。
+
+### 状态
+设计定稿于 10/19 会话(上下文耗尽,未写码)。下一会话:直接按上述 1→5 实施,先门1 后门3。
