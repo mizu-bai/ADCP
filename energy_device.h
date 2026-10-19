@@ -132,6 +132,11 @@ static inline void stop(char *error_string) { (void)error_string; }
    A compile-time double-check: the total below is 3616 doubles. */
 extern double *adcp_scratch_f64;
 extern float *adcp_scratch_f32;
+/* A2-M1: the per-replica env riding on Chain (vec3.h owns the struct). */
+static inline struct adcp_rep_env *adcp_chain_env(const void *chain)
+{
+	return (struct adcp_rep_env *)((const Chain *)chain)->adcp_env;
+}
 
 /* Scratch layout, in doubles (see the block above).  ADCP_SCRATCH_RANGE-sized
    regions are 64; coordsSet is 30 * ADCP_MAX_NAA. */
@@ -2564,7 +2569,7 @@ ADCP_DEV_INLINE double exclude_neighbor(AA *a, AA *b, model_params *mod_params)
 
 #endif
 
-ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params, void *rng_owner)
 {
 	int i = a->num, j = b->num;
 	double bb, dst2;
@@ -2597,7 +2602,7 @@ ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_pa
 			bb = mod_params->bias_kappa_alpha_3; /* alpha-helix elasticity */ /* kappa_alpha */
 			r  = mod_params->bias_r_alpha;
 		} else {
-			if (ADCP_RAND() < Distb(i, j) * RAND_MAX) {
+			if (adcp_rand(rng_owner) < Distb(i, j) * RAND_MAX) {
 				bb = mod_params->bias_kappa_beta; /* kappa_beta */
 			} else {
 				bb = 0;
@@ -2614,7 +2619,7 @@ ADCP_DEV_INLINE double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_pa
 			bb = mod_params->bias_kappa_alpha_4; /* alpha-helix elasticity */ /* kappa_alpha */
 			r  = mod_params->bias_r_alpha;
 		} else {
-			if (ADCP_RAND() < Distb(i, j) * RAND_MAX) {
+			if (adcp_rand(rng_owner) < Distb(i, j) * RAND_MAX) {
 				bb = mod_params->bias_kappa_beta; /* kappa_beta */
 			} else {
 				bb = 0;
@@ -2901,14 +2906,14 @@ ADCP_DEV_INLINE double proline(AA *a, AA *b)
 }
 
 /* Leaf of proline(), moved after it. */
-ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params, void *rng_owner)
 {
 	double d2, retval = 0.0;
 
 	/* Go-type bias potential */
 
 	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
-		retval += bias(biasmap, a, b, mod_params);
+		retval += bias(biasmap, a, b, mod_params, rng_owner);
 		ADCP_CKPT_IF_NAN(1201, retval);
 	//fprintf(stderr,"e21 %g\n",retval);
 
@@ -2963,14 +2968,14 @@ ADCP_DEV_INLINE double energy2(Biasmap *biasmap, AA *a, AA *b, model_params *mod
 }
 
 /* Leaf of energy2(), moved after it. */
-ADCP_DEV_INLINE double energy2cyclic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+ADCP_DEV_INLINE double energy2cyclic(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params, void *rng_owner)
 {
 	double d2, retval = 0.0;
 
 	/* Go-type bias potential */
 
 	if (biasmap->distb && Distb(a->num, b->num) != 0.0)
-		retval += bias(biasmap, a, b, mod_params);
+		retval += bias(biasmap, a, b, mod_params, rng_owner);
 	//fprintf(stderr,"e21 %g\n",retval);
 
 	retval += hydrophobic(biasmap, a, b, mod_params);
@@ -3146,7 +3151,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 
 	// MS that limits the size of peptide to 30*NAA atoms
 #ifdef ADCP_DEVICE
-	double *coordsSet = adcp_scratch_f64 + ADCP_SCR_OFF_COORDSSET;
+	double *coordsSet = (adcp_chain_env(chain) ? adcp_chain_env(chain)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_COORDSSET;
 #else
 	double coordsSet[30 * ADCP_SCRATCH_NAA];
 #endif
@@ -3242,12 +3247,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 	//double *energiesforward = malloc((end-start+1) * sizeof(double));
 	//double *energiesbackward = malloc((end-start+1) * sizeof(double));
 #ifdef ADCP_DEVICE
-	double *energiesforward = adcp_scratch_f64 + ADCP_SCR_OFF_ENERGIES_FWD;
+	double *energiesforward = (adcp_chain_env(chain) ? adcp_chain_env(chain)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_ENERGIES_FWD;
 #else
 	double energiesforward[ADCP_SCRATCH_RANGE];
 #endif
 #ifdef ADCP_DEVICE
-	double *energiesbackward = adcp_scratch_f64 + ADCP_SCR_OFF_ENERGIES_BWD;
+	double *energiesbackward = (adcp_chain_env(chain) ? adcp_chain_env(chain)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_ENERGIES_BWD;
 #else
 	double energiesbackward[ADCP_SCRATCH_RANGE];
 #endif
@@ -4044,7 +4049,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE float scoreSideChain(int nbRot, int nbAtoms, doubl
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordiantes from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
 #ifdef ADCP_DEVICE
-	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])((adcp_chain_env(chain_rng) ? adcp_chain_env(chain_rng)->scratch_f32 : adcp_scratch_f32) + ADCP_SCR_F32_OFF_TC);
 	/* scratch table persists across calls; the original's fresh VLA read finite
 	   stack bytes for unwritten entries, the device pool hands back sNaN
 	   patterns instead.  Zero per call so unwritten entries read 0.0. */
@@ -4469,7 +4474,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
 #ifdef ADCP_DEVICE
-	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])(adcp_scratch_f32 + ADCP_SCR_F32_OFF_TC);
+	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])((adcp_chain_env(chain_rng) ? adcp_chain_env(chain_rng)->scratch_f32 : adcp_scratch_f32) + ADCP_SCR_F32_OFF_TC);
 	/* scratch table persists across calls; the original's fresh VLA read finite
 	   stack bytes for unwritten entries, the device pool hands back sNaN
 	   patterns instead.  Zero per call so unwritten entries read 0.0. */
@@ -4586,7 +4591,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		   whose running score already exceeds bestScore minus that remainder
 		   cannot win, so the scan can stop early without changing any result. */
 #ifdef ADCP_DEVICE
-		double *suffix = adcp_scratch_f64 + ADCP_SCR_OFF_SUFFIX;
+		double *suffix = (adcp_chain_env(chain_rng) ? adcp_chain_env(chain_rng)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_SUFFIX;
 #else
 		double suffix[ADCP_SCRATCH_ATOMS + 1];
 #endif
@@ -5055,7 +5060,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 	//get the AD energy first as it will set position for gamma atoms
 	double externalloss = 0.0;
 #ifdef ADCP_DEVICE
-	double *ADEnergy_Chaint = adcp_scratch_f64 + ADCP_SCR_OFF_ALLOWED_ADE;
+	double *ADEnergy_Chaint = (adcp_chain_env(chain) ? adcp_chain_env(chain)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_ALLOWED_ADE;
 #else
 	double ADEnergy_Chaint[ADCP_SCRATCH_RANGE];
 #endif
@@ -5184,11 +5189,11 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 					q += ramabias(chaint->aat + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chaint->aat + reModNum(i + 1, chain->NAA - 1));
 			} else if (indMoved(j, start, reModNum(end, chain->NAA - 1))) {
 				if ((reModNum(i, chain->NAA - 1) == 1 && j == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)) {
-					q					     = energy2cyclic(biasmap, chaint->aat + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model));
+					q					     = energy2cyclic(biasmap, chaint->aat + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model), chain);
 					chaint->ADCP_ERGT(j, reModNum(i, chain->NAA - 1)) = q;
 				} else if (j > reModNum(i, chain->NAA - 1)) {
 					//fprintf(stderr,"MC move q = %d %d, loss = %d %d haha %d %d,",i,j,start,end,indMoved(j,start,reModNum(end,chain->NAA-1)),linked);
-					q = energy2(biasmap, (chaint->aat) + reModNum(i, chain->NAA - 1), (chaint->aat) + j, &(sim_params->protein_model));
+					q = energy2(biasmap, (chaint->aat) + reModNum(i, chain->NAA - 1), (chaint->aat) + j, &(sim_params->protein_model), chain);
 					if (j < start && linked) {
 						//fprintf(stderr,"aaa move q = %d %d, loss = %d %d haha %d %d,\n",i,j,start,end,indMoved(j,start,reModNum(end,chain->NAA-1)),linked);
 						chaint->ADCP_ERGT(j + chain->NAA - 1, reModNum(i, chain->NAA - 1)) = q;
@@ -5203,11 +5208,11 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 				}
 			} else {
 				if (j == 1 && i == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)
-					q = energy2cyclic(biasmap, chain->aa + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model));
+					q = energy2cyclic(biasmap, chain->aa + 1, chaint->aat + chain->NAA - 1, &(sim_params->protein_model), chain);
 				else if (i == 1 && j == chain->NAA - 1 && sim_params->protein_model.external_potential_type2 == 4)
-					q = energy2cyclic(biasmap, chaint->aat + 1, chain->aa + chain->NAA - 1, &(sim_params->protein_model));
+					q = energy2cyclic(biasmap, chaint->aat + 1, chain->aa + chain->NAA - 1, &(sim_params->protein_model), chain);
 				else
-					q = energy2(biasmap, chaint->aat + reModNum(i, chain->NAA - 1), (chain->aa) + j, &(sim_params->protein_model));
+					q = energy2(biasmap, chaint->aat + reModNum(i, chain->NAA - 1), (chain->aa) + j, &(sim_params->protein_model), chain);
 			}
 
 			ADCP_CKPT(1144);
@@ -6236,14 +6241,14 @@ ADCP_DEV_INLINE double sidechain_dihedral2(char id, double chi, sidechain_proper
 
 
 /* randvector(), shared with the device (A1's move). */
-ADCP_DEV_INLINE void randvector(vec3 z)
+ADCP_DEV_INLINE void randvector(vec3 z, void *rng_owner)
 {
 	double x1, x2, ll, l;
 	const double discrete = 2.0 / RAND_MAX;
 
 	do {
-		x1 = discrete * ADCP_RAND() - 1.0;
-		x2 = discrete * ADCP_RAND() - 1.0;
+		x1 = discrete * (double)adcp_rand(rng_owner) / RAND_MAX - 1.0;
+		x2 = discrete * (double)adcp_rand(rng_owner) / RAND_MAX - 1.0;
 		ll = x1 * x1 + x2 * x2;
 	} while (ll > 1.0);
 
@@ -6850,7 +6855,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaft(Chain *chain, Chaint *chaint, Biasm
 		normalize(a);
 	} else
 		/* random vec3 for pivot at chain end */
-		randvector(a);
+		randvector(a, chain);
 	ADCP_CKPT_IF_NAN(1073, a[0]);
 
 	/* rotation matrix */

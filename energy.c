@@ -130,13 +130,13 @@ void energy_matrix_calculate(Chain *chain, Biasmap *biasmap, model_params *mod_p
 	fprintf(stderr, "offdiag ");
 	for (i = 1; i < chain->NAA; i++) {
 		for (j = 1; j < i; j++) {
-			chain->Erg(i, j) = chain->Erg(j, i) = energy2(biasmap, (chain->aa) + i, (chain->aa) + j, mod_params);
+			chain->Erg(i, j) = chain->Erg(j, i) = energy2(biasmap, (chain->aa) + i, (chain->aa) + j, mod_params, chain);
 			//	fprintf(stderr,"%g ",chain->Erg(i,j));
 		}
 		//fprintf(stderr,"\n");
 	}
 	if (mod_params->external_potential_type2 == 4)
-		chain->Erg(1, chain->NAA - 1) = chain->Erg(chain->NAA - 1, 1) = energy2cyclic(biasmap, (chain->aa) + 1, (chain->aa) + chain->NAA - 1, mod_params);
+		chain->Erg(1, chain->NAA - 1) = chain->Erg(chain->NAA - 1, 1) = energy2cyclic(biasmap, (chain->aa) + 1, (chain->aa) + chain->NAA - 1, mod_params, chain);
 }
 
 /* Calculate the total energy by adding up the energy matrix. */
@@ -1143,6 +1143,15 @@ static double sumf_diag(Chain *chain, Biasmap *biasmap, double (*fx)(AA *, model
 
 /* The derivative of sumf(fx) using finite difference
    d sumf(fx)(x) / d x ~= 0.5*[sumf(fx)(x+dx)-sumf(fx)(x-dx)]/dx */
+/* A2-M1: bias() grew a trailing rng-owner parameter; the dfdx probe machinery
+   takes 4-param energy functions, so the probe path goes through this adapter
+   with a NULL env -- on the host adcp_rand() is rand() regardless, so the
+   probed stream is exactly what it always was. */
+static double bias_probe4(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params)
+{
+	return bias(biasmap, a, b, mod_params, NULL);
+}
+
 static double dfdx(Chain *chain, Biasmap *biasmap, double (*fx)(Biasmap *, AA *, AA *, model_params *mod_params),
 		   double *x, double dx, model_params *mod_params)
 {
@@ -1275,15 +1284,15 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 		goto out;
 	/* gradient of energy derivative (likelihood) */
 	if (sim_params->energy_probe_1_calc[4])
-		obj[4] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_beta), 0.01, mod_params);
+		obj[4] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_eta_beta), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[5])
-		obj[5] = dfdx(chain, biasmap, bias, &(mod_params->bias_eta_alpha), 0.01, mod_params);
+		obj[5] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_eta_alpha), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[6])
-		obj[6] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_3), 0.01, mod_params);
+		obj[6] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_kappa_alpha_3), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[7])
-		obj[7] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_alpha_4), 0.01, mod_params);
+		obj[7] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_kappa_alpha_4), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[8])
-		obj[8] = dfdx(chain, biasmap, bias, &(mod_params->bias_kappa_beta), 0.01, mod_params);
+		obj[8] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_kappa_beta), 0.01, mod_params);
 
 	/* hydrophobicity */
 	if (sim_params->energy_probe_1_calc[9])
@@ -1297,9 +1306,9 @@ void energy_probe_1(Chain *chain, Biasmap *biasmap, simulation_params *sim_param
 
 	/* bias potential */
 	if (sim_params->energy_probe_1_calc[12])
-		obj[12] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_alpha), 0.01, mod_params);
+		obj[12] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_r_alpha), 0.01, mod_params);
 	if (sim_params->energy_probe_1_calc[13])
-		obj[13] = dfdx(chain, biasmap, bias, &(mod_params->bias_r_beta), 0.01, mod_params);
+		obj[13] = dfdx(chain, biasmap, bias_probe4, &(mod_params->bias_r_beta), 0.01, mod_params);
 
 	/* electrostatics */
 	if (sim_params->energy_probe_1_calc[14])
@@ -1474,7 +1483,7 @@ void energy_contributions_in_energy_c(Chain *chain, Biasmap *biasmap, double tot
 			double temp = hydrophobic(biasmap, &(chain->aa[i]), &(chain->aa[j]), mod_params);
 			//fprintf(fptr,"%f ",temp);
 			henergy += temp;
-			bias_energy += bias(biasmap, &(chain->aa[i]), &(chain->aa[j]), mod_params);
+			bias_energy += bias(biasmap, &(chain->aa[i]), &(chain->aa[j]), mod_params, chain);
 
 			sidechain_hbond_energy += sidechain_hbond(biasmap, &(chain->aa[i]), &(chain->aa[j]), mod_params);
 			int seqdist;

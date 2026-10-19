@@ -44,7 +44,7 @@ void rotation(triplet, matrix, triplet);
 void fixtriplet(triplet);
 void printout(triplet);
 #ifndef ADCP_DEVICE
-void randvector(vec3);
+void randvector(vec3, void *rng_owner);
 #endif
 
 

@@ -220,10 +220,10 @@ double energy1(AA *, model_params *mod_params);
 #endif
 /* the energy of interactions between between two amino acids */
 #ifndef ADCP_DEVICE
-double energy2(Biasmap *, AA *, AA *, model_params *mod_params);
+double energy2(Biasmap *, AA *, AA *, model_params *mod_params, void *rng_owner);
 #endif
 #ifndef ADCP_DEVICE
-double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params);
+double energy2cyclic(Biasmap *, AA *, AA *, model_params *mod_params, void *rng_owner);
 #endif
 /* the energy terms from terms that don't involve 1 or 2 residues */
 #ifndef ADCP_DEVICE
@@ -256,7 +256,7 @@ double stress(AA *a, model_params *mod_params);
 double proline(AA *a, AA *b);
 #endif
 #ifndef ADCP_DEVICE
-double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);
+double bias(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params, void *rng_owner);
 #endif
 #ifndef ADCP_DEVICE
 double hbond(Biasmap *biasmap, AA *a, AA *b, model_params *mod_params);

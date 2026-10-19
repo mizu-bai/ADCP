@@ -78,6 +78,10 @@ typedef struct _Chain {
 	int Nchains;
 	FLEX_data *flex_data; //only used in nma.c otherwise ignored
 	unsigned rng;	/* device RNG stream; unused on the host */
+	void *adcp_env;	/* A2-M1: per-replica scratch+RNG env (struct adcp_rep_env
+			   in vec3.h).  NULL everywhere except the A2 kernel, where
+			   each work-item points it at its own slice.  NULL means the
+			   classic launch-wide globals -- bit-identical behaviour. */
 
 } Chain;
 
@@ -105,7 +109,12 @@ typedef struct _Chain {
 #ifndef ADCP_DEVICE_RAND_READY
 #error "device translation units must include vec3.h before peptide.h"
 #endif
-#define adcp_rand(c)	   adcp_rand_draw()
+struct adcp_rep_env;
+/* A2-M1: every caller passes a Chain* (audited: 46x chain, 7x chain_rng), so
+   the draw resolves its per-replica env from the chain.  env==NULL degenerates
+   to adcp_rand_draw() -- the A1 behaviour, bit for bit. */
+#define ADCP_ENV_OF(c)  ((const struct adcp_rep_env *)((const Chain *)(c))->adcp_env)
+#define adcp_rand(c)	   adcp_rand_draw_env(ADCP_ENV_OF(c))
 #define ADCP_RAND_MAX	   ((double)(RAND_MAX))
 
 static inline unsigned adcp_rng_next(unsigned *s)

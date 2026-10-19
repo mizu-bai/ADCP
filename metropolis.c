@@ -263,7 +263,7 @@ static int crankshaft_adk(Chain *chain, Chaint *chaint, Biasmap *biasmap, double
 		normalize(a);
 	} else
 		/* random vec3 for pivot at chain end */
-		randvector(a);
+		randvector(a, chain);
 
 	/* rotation matrix */
 	rotmatrix(t, a, alpha);

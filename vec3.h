@@ -171,12 +171,35 @@ extern unsigned *g_randcap;
 /* The one draw both macros use: ADCP_RAND() here and adcp_rand() in peptide.h.
    Keeping it in one place is the point -- the two read the same stream, and
    they drifted apart once already (428211f). */
-static inline int adcp_rand_draw(void)
+/* A2-M1: per-replica environment.  When env is NULL (the A1 kernel, and every
+   pre-A2 path) the draw reads the classic launch-wide globals -- bit-identical
+   behaviour.  An A2 replica carries its own buffer+cursor so R trajectories can
+   run concurrently inside one launch. */
+struct adcp_rep_env {
+	double *scratch_f64;
+	float *scratch_f32;
+	unsigned *randbuf;
+	unsigned *randidx;
+	unsigned *randcap;
+};
+
+static inline int adcp_rand_draw_env(const struct adcp_rep_env *env)
 {
+	if (env != NULL) {
+		if (*env->randidx < *env->randcap)
+			return (int)env->randbuf[(*env->randidx)++];
+		(*env->randidx)++;
+		return 0;
+	}
 	if (*g_randidx < *g_randcap)
 		return (int)g_randbuf[(*g_randidx)++];
 	(*g_randidx)++;
 	return 0;
+}
+
+static inline int adcp_rand_draw(void)
+{
+	return adcp_rand_draw_env(NULL);
 }
 #define ADCP_DEVICE_RAND_READY 1
 #define ADCP_RAND()	   adcp_rand_draw()
