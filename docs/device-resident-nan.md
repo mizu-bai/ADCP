@@ -239,3 +239,29 @@ A2-M1+M2 一档(几小时内能出 50 条链即算工程落地)→ fp32 一档(�
 
 ### 状态
 设计定稿于 10/19 会话(上下文耗尽,未写码)。下一会话:直接按上述 1→5 实施,先门1 后门3。
+
+### A2-M1 实施勘察补充(10/19 晚,代码级)
+
+- 发射器的镜像机械已完全副本化:`McReplica { adcp_replica *rep; McChain own; McChaint ownc; McChain swap[]; }`,
+  套装 `alloc(q, src, NAA, Nchains) / load(src, chain, chaint) / store(dst) / release(q)` ——
+  **A2 = R 个 McReplica 实例**(各自 load 同一初始构象),不是新造轮子。
+- `adcp_replica`(引擎结构)已带 chain/chaint/swapChains —— 嵌套采样机制本就为多副本预留。
+- A1 内核体 = 设全局 + 重建视图 + `adcp_mc_loop(rdev, cview, tview, bview, spdev)`;
+  A2 内核 = `q.parallel_for(range<R>)`,每 work-item:
+  ```cpp
+  const int rep = (int)rid.get(0);
+  Chain  cv = mreps[rep].view_of_own();      // 由捕获的基址数组重建
+  Chaint tv = ...;                            // 同上
+  struct adcp_rep_env env;                    // 私有(寄存器/私有内存)
+  env.scratch_f64 = scratch_all + rep*STRIDE_F64;
+  env.scratch_f32 = scratchf_all + rep*STRIDE_F32;
+  env.randbuf = rbuf_all + rep*cap; env.randidx = &ridx_all[rep]; env.randcap = cap;
+  cv.adcp_env = &env;                         // 私有地址,work-item 生命期内有效
+  adcp_mc_loop(&rdev_all[rep], &cv, &tv, &bv, &spv);
+  ```
+- 发射器 ×R 清单:R×McReplica(同 load 同初始构象)、R×rng 缓冲(`srand(seed+rep)` 填 steps×64+4096)、
+  R×scratch(TOTAL_F64+F32 各乘 R)、R×rdev、诊断置 NULL;结束 R 次 store 回读,host 写 `<job>_<i>.pdb`
+  (与 ADFRsuite wrapper 命名一致;wrapper 的 seed 约定也是 seed+jobNum-1)。
+- 开关:`ADCP_MC_REPLICAS` 环境变量,R 默认 1;=1 时走 A2 内核(与 A1 单副本对拍 = 验收门 1)。
+- 状态:env 穿透已实现并推送(上轮);A2 内核+发射器未写。GPU 验证排队中(4090 被 madrid 占,
+  三份 salloc 自动等;4080 显存被占)。
