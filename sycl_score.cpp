@@ -2470,7 +2470,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.memset(scratch_f32, 0xFF, ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
 	q.wait();
 
-	if (nrep >= 1) {
+	if (nrep > 1) {
 		/* A2-M1: R replicas, one work-item each, one launch. */
 		q.parallel_for(sycl::range<1>((size_t)nrep), [=](sycl::id<1> rid) {
 			const size_t repi = rid.get(0);
