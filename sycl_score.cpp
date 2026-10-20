@@ -2471,159 +2471,34 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.wait();
 
 	if (nrep >= 1) {
-		/* A2-M1: per-replica scratch arenas, RNG streams and env cells.
-		   Replica r's stream is srand(seed+r) filled with the A1 cap, so
-		   replica r must match a native run started with -s (seed+r). */
-		scratch_f64_all = sycl::malloc_device<double>((size_t)nrep * ADCP_SCRATCH_TOTAL, q);
-		scratch_f32_all = sycl::malloc_device<float>((size_t)nrep * ADCP_SCRATCH_TOTAL_F32, q);
-		rbufs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		ridxs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		rcaps = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
-		env_all = sycl::malloc_shared<struct adcp_rep_env>((size_t)nrep, q);
-		if (scratch_f64_all == nullptr || scratch_f32_all == nullptr || rbufs == nullptr ||
-		    ridxs == nullptr || rcaps == nullptr || env_all == nullptr) {
-			fprintf(stderr, "SYCL A2: per-replica allocation failed -- no run.\n");
-			return -1;
-		}
-		q.memset(scratch_f64_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL * sizeof(double));
-		q.memset(scratch_f32_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
-		for (int r = 0; r < nrep; r++) {
-			rbufs[r] = sycl::malloc_shared<unsigned>(cap, q);
-			ridxs[r] = sycl::malloc_shared<unsigned>(1, q);
-			rcaps[r] = sycl::malloc_shared<unsigned>(1, q);
-			if (rbufs[r] == nullptr || ridxs[r] == nullptr || rcaps[r] == nullptr) {
-				fprintf(stderr, "SYCL A2: rng buffer %d allocation failed -- no run.\n", r);
-				return -1;
-			}
-			srand((unsigned)sim_params->seed + (unsigned)r);
-			for (size_t z = 0; z < cap; z++)
-				rbufs[r][z] = (unsigned)rand();
-			*ridxs[r] = 0;
-			*rcaps[r] = (unsigned)cap;
-			env_all[r].scratch_f64 = scratch_f64_all + (size_t)r * ADCP_SCRATCH_TOTAL;
-			env_all[r].scratch_f32 = scratch_f32_all + (size_t)r * ADCP_SCRATCH_TOTAL_F32;
-			env_all[r].randbuf = rbufs[r];
-			env_all[r].randidx = ridxs[r];
-			env_all[r].randcap = rcaps[r];
-		}
-		mreps = new McReplica[nrep];
-		for (int r = 0; r < nrep; r++) {
-			if (!mreps[r].alloc(q, rep, chain->NAA, chain->Nchains)) {
-				fprintf(stderr, "SYCL A2: mirror %d allocation failed -- no run.\n", r);
-				return -1;
-			}
-			mreps[r].load(rep, chain, chaint);
-		}
-		d_own_aa_all = (AA **)sycl::malloc_shared((size_t)nrep * sizeof(AA *), q);
-		d_own_xaa_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		d_own_xaa_prev_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		d_own_erg_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		d_ownc_aat_all = (AA **)sycl::malloc_shared((size_t)nrep * sizeof(AA *), q);
-		d_ownc_xaat_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		d_ownc_xaat_prev_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		d_ownc_ergt_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
-		mreps_dev = (adcp_replica **)sycl::malloc_shared((size_t)nrep * sizeof(adcp_replica *), q);
-		if (d_own_aa_all == nullptr || d_ownc_ergt_all == nullptr || mreps_dev == nullptr) {
-			fprintf(stderr, "SYCL A2: base array allocation failed -- no run.\n");
-			return -1;
-		}
-		for (int r = 0; r < nrep; r++) {
-			d_own_aa_all[r] = mreps[r].own.aa;
-			d_own_xaa_all[r] = mreps[r].own.xaa;
-			d_own_xaa_prev_all[r] = mreps[r].own.xaa_prev;
-			d_own_erg_all[r] = mreps[r].own.erg;
-			d_ownc_aat_all[r] = mreps[r].ownc.aat;
-			d_ownc_xaat_all[r] = mreps[r].ownc.xaat;
-			d_ownc_xaat_prev_all[r] = mreps[r].ownc.xaat_prev;
-			d_ownc_ergt_all[r] = mreps[r].ownc.ergt;
-			mreps_dev[r] = mreps[r].rep;
-		}
-		fprintf(stderr, "SYCL A2: %d replicas, seed base %u, cap/rep %zu\n", nrep,
-			(unsigned)sim_params->seed, cap);
-	}
-
-
-	/* Flat base pointers, captured at the TOP LEVEL of the lambda.  The runtime
-	   translates top-level captured pointers correctly -- the checkpoint cells
-	   and the RNG buffer both work through them -- but pointers embedded inside
-	   the by-value view structs are rewritten to device-pool allocations whose
-	   contents are zeros: the pointer census caught the kernel dereferencing
-	   chaint.aat at 0x42df... while the host had seeded 0x7fa7..., and the
-	   mirrored residue data read back as all zeros.  The kernel rebuilds its
-	   views from these bases instead. */
-	d_own_aa = mrep.own.aa;
-	d_own_xaa = mrep.own.xaa;
-	d_own_xaa_prev = mrep.own.xaa_prev;
-	d_own_erg = mrep.own.erg;
-	d_ownc_aat = mrep.ownc.aat;
-	d_ownc_xaat = mrep.ownc.xaat;
-	d_ownc_xaat_prev = mrep.ownc.xaat_prev;
-	d_ownc_ergt = mrep.ownc.ergt;
-	d_distb = mbias.distb;
-	d_scp = mpar.scp;
-
-	/* The peptide frame tables (peptide.c): the device translation unit has its
-	   own namespace-scope copies of these globals, and this backend does not
-	   carry their initialised data across -- the device read them as BSS zeros.
-	   acidate() multiplies its park/build offsets by these directions, so zero
-	   tables collapse every rebuilt atom onto the CA (the h = -0.0 signature),
-	   and the degenerate geometry mints sqrt(-x) float NaNs downstream.  Upload
-	   the host's values (peptide_init has run by now) and repoint kernel-side. */
-	/* 48 = 13 vec3 (39) + ican/icac/ican_/skew/skew_ (5) + cacb/caca/caca_
-	   (branch()'s CA-CB bond length and the CA-CA fling lengths) +
-	   hbond_cutoff (energy.c: 49).  Without the last four the device reads
-	   BSS zeros: branch() then returns (0,0,0) and cb collapses bitwise onto
-	   ca, the scorer's normalize() divides by that zero vector and the 0*inf
-	   sNaN (0x7FFFFFFF on this stack) poisons aat[1].g; hbond_cutoff 0 drops
-	   the hbond term entirely. */
-	d_frames = sycl::malloc_shared<double>(48, q);
-	if (d_frames != nullptr) {
-		const vec3 *fr[13] = {&ca, &h, &n, &c, &o, &ca_, &h_, &n_, &n1, &c1, &n1_, &cn1, &cn1_};
-		for (int fvi = 0; fvi < 13; fvi++)
-			for (int fci = 0; fci < 3; fci++)
-				d_frames[fvi * 3 + fci] = (*fr[fvi])[fci];
-		d_frames[39] = ican;
-		d_frames[40] = icac;
-		d_frames[41] = ican_;
-		d_frames[42] = skew;
-		d_frames[43] = skew_;
-		d_frames[44] = cacb;
-		d_frames[45] = caca;
-		d_frames[46] = caca_;
-		d_frames[47] = hbond_cutoff;
-	}
-
-	if (nrep >= 1) {
-		/* A2-M1: R replicas, one work-item each, in one launch.  The env
-		   pointer rides on the chain view; diagnostics stay off (globals
-		   NULL) so R work-items cannot race on them. */
+		/* A2-M1: R replicas, one work-item each, one launch. */
 		q.parallel_for(sycl::range<1>((size_t)nrep), [=](sycl::id<1> rid) {
-	/* A2 prologue: device globals + frame tables (idempotent across work-items) */
-	adcp_scratch_f64 = scratch_f64_all;
-	adcp_scratch_f32 = scratch_f32_all;
-	g_randbuf = rbufs[repi];
-	g_randidx = ridxs[repi];
-	g_randcap = rcaps[repi];
-	adcp_snap = nullptr;
-	adcp_ckpt = nullptr;
-	adcp_nan = nullptr;
-	adcp_val = nullptr;
-	if (d_frames != nullptr) {
-		vec3 *dg[13] = {&::ca, &::h, &::n, &::c, &::o, &::ca_, &::h_, &::n_, &::n1, &::c1, &::n1_, &::cn1, &::cn1_};
-		for (int fvi = 0; fvi < 13; fvi++)
-			for (int fci = 0; fci < 3; fci++)
-				(*dg[fvi])[fci] = d_frames[fvi * 3 + fci];
-		const_cast<double &>(::ican) = d_frames[39];
-		const_cast<double &>(::icac) = d_frames[40];
-		const_cast<double &>(::ican_) = d_frames[41];
-		const_cast<double &>(::skew) = d_frames[42];
-		const_cast<double &>(::skew_) = d_frames[43];
-		const_cast<double &>(::cacb) = d_frames[44];
-		const_cast<double &>(::caca) = d_frames[45];
-		const_cast<double &>(::caca_) = d_frames[46];
-		const_cast<double &>(::hbond_cutoff) = d_frames[47];
-	}
 			const size_t repi = rid.get(0);
+			/* kernel prologue: device globals + frame tables (idempotent across work-items) */
+			adcp_scratch_f64 = scratch_f64_all;
+			adcp_scratch_f32 = scratch_f32_all;
+			g_randbuf = rbufs[repi];
+			g_randidx = ridxs[repi];
+			g_randcap = rcaps[repi];
+			adcp_snap = nullptr;
+			adcp_ckpt = nullptr;
+			adcp_nan = nullptr;
+			adcp_val = nullptr;
+			if (d_frames != nullptr) {
+				vec3 *dg[13] = {&::ca, &::h, &::n, &::c, &::o, &::ca_, &::h_, &::n_, &::n1, &::c1, &::n1_, &::cn1, &::cn1_};
+				for (int fvi = 0; fvi < 13; fvi++)
+					for (int fci = 0; fci < 3; fci++)
+						(*dg[fvi])[fci] = d_frames[fvi * 3 + fci];
+				const_cast<double &>(::ican) = d_frames[39];
+				const_cast<double &>(::icac) = d_frames[40];
+				const_cast<double &>(::ican_) = d_frames[41];
+				const_cast<double &>(::skew) = d_frames[42];
+				const_cast<double &>(::skew_) = d_frames[43];
+				const_cast<double &>(::cacb) = d_frames[44];
+				const_cast<double &>(::caca) = d_frames[45];
+				const_cast<double &>(::caca_) = d_frames[46];
+				const_cast<double &>(::hbond_cutoff) = d_frames[47];
+			}
 			Chain cview_local = *cview;
 			cview_local.adcp_env = &env_all[repi];
 			cview_local.aa = d_own_aa_all[repi];
@@ -2639,42 +2514,15 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			bview_local.distb = d_distb;
 			simulation_params spdev_local = *spdev;
 			spdev_local.protein_model.sidechain_properties = d_scp;
-			/* STAGE-A: mc_loop disabled for construct isolation */;
+			adcp_mc_loop(mreps_dev[repi], &cview_local, &tview_local, &bview_local, &spdev_local);
 		}).wait_and_throw();
 		for (int r = 0; r < nrep; r++) {
-			unsigned taken = *ridxs[r];
+			unsigned taken_r = *ridxs[r];
 			fprintf(stderr, "SYCL A2: replica %d draws=%u targetBest=%.17g currIndex=%d\n",
-				r, taken, mreps[r].rep->sim.targetBest, mreps[r].rep->currIndex);
+				r, taken_r, mreps[r].rep->sim.targetBest, mreps[r].rep->currIndex);
 		}
-	} else
-	if (nrep >= 1) {
-		/* A2-M1: R replicas, one work-item each, one launch.  The env pointer
-		   rides the chain view; the diagnostic globals stay untouched (NULL)
-		   so R work-items cannot race on them. */
-		q.parallel_for(sycl::range<1>((size_t)nrep), [=](sycl::id<1> rid) {
-			const size_t repi = rid.get(0);
-			Chain cview_local = *cview;
-			cview_local.adcp_env = &env_all[repi];
-			cview_local.aa = d_own_aa_all[repi];
-			cview_local.xaa = (triplet *)d_own_xaa_all[repi];
-			cview_local.xaa_prev = (triplet *)d_own_xaa_prev_all[repi];
-			cview_local.erg = d_own_erg_all[repi];
-			Chaint tview_local = *tview;
-			tview_local.aat = d_ownc_aat_all[repi];
-			tview_local.xaat = (triplet *)d_ownc_xaat_all[repi];
-			tview_local.xaat_prev = (triplet *)d_ownc_xaat_prev_all[repi];
-			tview_local.ergt = d_ownc_ergt_all[repi];
-			Biasmap bview_local = *bview;
-			bview_local.distb = d_distb;
-			simulation_params spdev_local = *spdev;
-			spdev_local.protein_model.sidechain_properties = d_scp;
-			/* STAGE-A: mc_loop disabled for construct isolation */;
-		}).wait_and_throw();
-		for (int r = 0; r < nrep; r++)
-			fprintf(stderr, "SYCL A2: replica %d draws=%u targetBest=%.17g currIndex=%d\n",
-				r, *ridxs[r], mreps[r].rep->sim.targetBest, mreps[r].rep->currIndex);
-	} else
-	q.single_task([=]() {
+	} else {
+		q.single_task([=]() {
 		/* Hand the kernel the RNG pointers.  These are device globals and the
 		   host cannot set them (see the note on g_rng_buf_h above). */
 		g_randbuf = rbuf;
@@ -2801,8 +2649,8 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			diag[8] = rdev->sim.targetBest;
 			diag[9] = totenergy(cview);
 		}
-	}).wait_and_throw();
-
+		}).wait_and_throw();
+	}
 	if (nrep == 1) {
 	taken = adcp_rng_taken();
 	fprintf(stderr, "SYCL A1: rng draws taken=%zu cap=%zu (steps=%zu, per-step cap %d)\n",
