@@ -2198,7 +2198,7 @@ struct McReplica {
 			return false;
 		if (!ownc.alloc(q, NAA, Nchains))
 			return false;
-		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
 			if (!swap[i].alloc(q, src->swapChains[i]->NAA, src->swapChains[i]->Nchains))
 				return false;
 		return true;
@@ -2235,7 +2235,7 @@ struct McReplica {
 		memcpy(ownc.xaat, chain->xaa, (size_t)chain->NAA * 9 * sizeof(double));
 		memcpy(ownc.xaat_prev, chain->xaa_prev, (size_t)(chain->Nchains + 1) * 9 * sizeof(double));
 
-		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
+		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++) {
 			swap[i].load(src->swapChains[i]);
 			swap_view[i] = swap[i].view(src->swapChains[i]);
 			rep->swapChains[i] = &swap_view[i];
@@ -2252,13 +2252,13 @@ struct McReplica {
 		Chaint hchaint = dst->chaint;
 		int i;
 
-		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
 			hswap[i] = dst->swapChains[i];
 		*dst = *rep;
 		dst->trial = htrial;
 		dst->chain = hchain;
 		dst->chaint = hchaint;
-		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
+		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++) {
 			dst->swapChains[i] = hswap[i];
 			swap[i].store(hswap[i]);
 		}
@@ -2270,7 +2270,7 @@ struct McReplica {
 		if (swap_view) sycl::free(swap_view, q);
 		own.release(q);
 		ownc.release(q);
-		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
 			swap[i].release(q);
 		rep = nullptr;
 		swap_view = nullptr;
