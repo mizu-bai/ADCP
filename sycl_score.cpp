@@ -2470,7 +2470,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.memset(scratch_f32, 0xFF, ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
 	q.wait();
 
-	if (nrep > 1) {
+	if (nrep >= 1) {
 		/* A2-M1: per-replica scratch arenas, RNG streams and env cells.
 		   Replica r's stream is srand(seed+r) filled with the A1 cap, so
 		   replica r must match a native run started with -s (seed+r). */
@@ -2593,7 +2593,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		d_frames[47] = hbond_cutoff;
 	}
 
-	if (nrep > 1) {
+	if (nrep >= 1) {
 		/* A2-M1: R replicas, one work-item each, in one launch.  The env
 		   pointer rides on the chain view; diagnostics stay off (globals
 		   NULL) so R work-items cannot race on them. */
@@ -2614,7 +2614,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			bview_local.distb = d_distb;
 			simulation_params spdev_local = *spdev;
 			spdev_local.protein_model.sidechain_properties = d_scp;
-			adcp_mc_loop(mreps_dev[repi], &cview_local, &tview_local, &bview_local, &spdev_local);
+			/* STAGE-A: mc_loop disabled for construct isolation */;
 		}).wait_and_throw();
 		for (int r = 0; r < nrep; r++) {
 			unsigned taken = *ridxs[r];
@@ -2622,7 +2622,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 				r, taken, mreps[r].rep->sim.targetBest, mreps[r].rep->currIndex);
 		}
 	} else
-	if (nrep > 1) {
+	if (nrep >= 1) {
 		/* A2-M1: R replicas, one work-item each, one launch.  The env pointer
 		   rides the chain view; the diagnostic globals stay untouched (NULL)
 		   so R work-items cannot race on them. */
@@ -2643,7 +2643,7 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 			bview_local.distb = d_distb;
 			simulation_params spdev_local = *spdev;
 			spdev_local.protein_model.sidechain_properties = d_scp;
-			adcp_mc_loop(mreps_dev[repi], &cview_local, &tview_local, &bview_local, &spdev_local);
+			/* STAGE-A: mc_loop disabled for construct isolation */;
 		}).wait_and_throw();
 		for (int r = 0; r < nrep; r++)
 			fprintf(stderr, "SYCL A2: replica %d draws=%u targetBest=%.17g currIndex=%d\n",
