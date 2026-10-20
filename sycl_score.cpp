@@ -2598,6 +2598,31 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 		   pointer rides on the chain view; diagnostics stay off (globals
 		   NULL) so R work-items cannot race on them. */
 		q.parallel_for(sycl::range<1>((size_t)nrep), [=](sycl::id<1> rid) {
+	/* A2 prologue: device globals + frame tables (idempotent across work-items) */
+	adcp_scratch_f64 = scratch_f64_all;
+	adcp_scratch_f32 = scratch_f32_all;
+	g_randbuf = rbufs[repi];
+	g_randidx = ridxs[repi];
+	g_randcap = rcaps[repi];
+	adcp_snap = nullptr;
+	adcp_ckpt = nullptr;
+	adcp_nan = nullptr;
+	adcp_val = nullptr;
+	if (d_frames != nullptr) {
+		vec3 *dg[13] = {&::ca, &::h, &::n, &::c, &::o, &::ca_, &::h_, &::n_, &::n1, &::c1, &::n1_, &::cn1, &::cn1_};
+		for (int fvi = 0; fvi < 13; fvi++)
+			for (int fci = 0; fci < 3; fci++)
+				(*dg[fvi])[fci] = d_frames[fvi * 3 + fci];
+		const_cast<double &>(::ican) = d_frames[39];
+		const_cast<double &>(::icac) = d_frames[40];
+		const_cast<double &>(::ican_) = d_frames[41];
+		const_cast<double &>(::skew) = d_frames[42];
+		const_cast<double &>(::skew_) = d_frames[43];
+		const_cast<double &>(::cacb) = d_frames[44];
+		const_cast<double &>(::caca) = d_frames[45];
+		const_cast<double &>(::caca_) = d_frames[46];
+		const_cast<double &>(::hbond_cutoff) = d_frames[47];
+	}
 			const size_t repi = rid.get(0);
 			Chain cview_local = *cview;
 			cview_local.adcp_env = &env_all[repi];
