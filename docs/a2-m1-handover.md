@@ -102,3 +102,49 @@ A2 多副本内核(env 穿透 + parallel_for + 平面 Arena 发射器)已实现�
     24dcb76 A2-M1 fix: swapChains 越界(槽 10 垃圾)
     a3a1191 A2-M1 fix: randvector 优先级死循环
     5e2ada0/e39d2b2/e335b47 (A1 NaN 调查完结 + §9/§10 设计)
+
+## 7. 2026-10-30 复核更正（重要）
+
+**§0/§2 的"CPU generic 后端 2000 步端到端已打通"不成立**：`-o` 输出文件在启动阶段
+即写入参数头，内核随后在首步内崩溃——留下"完整-looking"的 pdb。10-21 的验证是假阳性
+（老二进制今日复测同样秒崩，dmesg: segfault at 0x1b8, in *.jit.so）。
+
+当日已修复并提交（单 commit）：
+
+1. **R>1 Arena 发射块**：1b6e39c 的 launcher-tail 重构删掉了 per-replica 的
+   scratch/RNG/env/mirror 分配（~70 行），内核仍解引用 `_all` 数组 → R>1 必崩。
+   已从 50a7520 原样恢复（守卫 nrep>1）；tC 实测打出
+   `SYCL A2: 2 replicas, seed base 424242, cap/rep 7296` 且内核开跑。
+2. **槽 10 best-state 镜像**：24dcb76 把 McReplica 四处循环从 `<=` 改成 `<`，
+   丢了 swapChains[10]（main.c 池初始化注释："last element is with the best
+   energy"；mc_loop 的 copybetween(rep->swapChains[swapLength], chain) 等主动
+   读写它）→ 内核内 xaat 行拷贝（72B 步长）写穿空基址（fault 0x90, error 6）。
+   六处循环恢复 `<=`（对齐 180fdaf）。
+3. **设备侧 env 卫生**：A2 的 adcp_rand→chain->adcp_env 间接层读了从未初始化的
+   堆垃圾（老二进制崩点 0x1b8 = env 0x1a0 + offsetof(randidx)）。
+   McReplica::load 现在把所有设备侧链 env 置 NULL（A1 全局路径），R>1 launcher
+   把 rep->chain 与池指向各自副本的 env 切片。
+4. **clash_f32_on()**：ADCP_CLASH_F32 覆盖时不再构造 SYCL queue
+   （dev_queue() 是实参求值，probe 早退也会执行）——播种前的任何 SYCL 触点
+   都会扰动 transmutate 摆放所依赖的 glibc rand() 流。
+
+**当前状态**：env/槽 10 两处崩溃已消除（fault 点已迁移，-g 构建能走得更深，
+最终 SIGFPE 整数除零）——内核存活前至少还有一处设备侧未初始化数据。
+定位需要调试器（wsl2 无 gdb/lldb，建议 `sudo apt install gdb` 后对
+`*.jit.so` 内偏移做行号级定位；或给 sycl_score.cpp 加 -g 重编——
+DWARF 会否传入 SSCP JIT 未验证）。
+
+**运行注意事项**：
+
+- 摆放确定性：SYCL 初始化/JIT 与主线程并发消费 glibc rand()（LD_PRELOAD 垫片
+  证实：垫片串行化下新旧二进制都是精确 36 次 draw、摆放与原生逐位一致）。
+  门测试前必须 (a) export ADCP_CLASH_F32=0，(b) 空闲机器，(c) 先 peek
+  `transmutate!!!` 与原生行比对（-22.835 14.457 49.879 @424242），不一致则
+  重试——不过自检通过才能开跑。
+- **acpp 内核缓存在本机不生效**：`~/.acpp/apps/<bin>-<hash>/jit-cache/` 在积累
+  条目，但每次 run 仍全新 JIT（~10 分钟/内核，警告
+  "resulted in new binaries being JIT-compiled" 每次出现）。key 失配原因未查。
+  这是迭代成本高的主因，值得单独排查。
+- fp32 臂 64-seed 全表已跑：61/64 与 fp64 打印精度完全一致，3 个 seed 差最后
+  一位（~1e-6 相对；f32 表在 /tmp/f32_64.txt，原始日志 /tmp/f32_*.log）。
+  是否收紧 fp-decisions 红线待定。

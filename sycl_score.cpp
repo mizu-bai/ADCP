@@ -1175,8 +1175,17 @@ static int clash_f32_on(void)
 {
 	std::lock_guard<std::mutex> lk(g_dev_init_mutex);
 
-	if (g_shared.clash_f32 < 0)
-		g_shared.clash_f32 = probe_clash_f32(dev_queue());
+	if (g_shared.clash_f32 < 0) {
+		/* the env override must not construct the queue: dev_queue() is an
+		   argument, evaluated even when the probe returns early, and any
+		   SYCL work before the seeding draws perturbs the glibc rand()
+		   stream the transmutate placement draws from */
+		const char *e = getenv("ADCP_CLASH_F32");
+		if (e != NULL)
+			g_shared.clash_f32 = atoi(e) != 0;
+		else
+			g_shared.clash_f32 = probe_clash_f32(dev_queue());
+	}
 	return g_shared.clash_f32;
 }
 
@@ -2198,7 +2207,7 @@ struct McReplica {
 			return false;
 		if (!ownc.alloc(q, NAA, Nchains))
 			return false;
-		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
 			if (!swap[i].alloc(q, src->swapChains[i]->NAA, src->swapChains[i]->Nchains))
 				return false;
 		return true;
@@ -2212,6 +2221,14 @@ struct McReplica {
 		rep->chain = own.view(chain);
 		ownc.load(chaint);
 		rep->chaint = ownc.view(chaint);
+		/* A2-M1: the env pointer rides inside every copied Chain struct, and
+		   the host chains never set it -- their slot is recycled heap.  A
+		   device draw through a garbage env dereferences it (the R=1 CPU
+		   runs died at 0x1b8 = env 0x1a0 + offsetof(randidx) in the jit.so;
+		   the same class as the CUDA:700 starts).  Default every device-side
+		   chain to NULL -- the A1 launch-wide-globals path -- and let the
+		   R>1 launcher point them at the per-replica env slices. */
+		rep->chain.adcp_env = nullptr;
 		/* aat_init() copies only id/etc/num/chainid/SCRot, so the trial chain's
 		   coordinate fields are host-heap garbage until a move rebuilds them --
 		   the engine itself never reads an unmoved trial residue, but the
@@ -2235,9 +2252,10 @@ struct McReplica {
 		memcpy(ownc.xaat, chain->xaa, (size_t)chain->NAA * 9 * sizeof(double));
 		memcpy(ownc.xaat_prev, chain->xaa_prev, (size_t)(chain->Nchains + 1) * 9 * sizeof(double));
 
-		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++) {
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
 			swap[i].load(src->swapChains[i]);
 			swap_view[i] = swap[i].view(src->swapChains[i]);
+			swap_view[i].adcp_env = nullptr;
 			rep->swapChains[i] = &swap_view[i];
 		}
 	}
@@ -2252,13 +2270,13 @@ struct McReplica {
 		Chaint hchaint = dst->chaint;
 		int i;
 
-		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
 			hswap[i] = dst->swapChains[i];
 		*dst = *rep;
 		dst->trial = htrial;
 		dst->chain = hchain;
 		dst->chaint = hchaint;
-		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++) {
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++) {
 			dst->swapChains[i] = hswap[i];
 			swap[i].store(hswap[i]);
 		}
@@ -2270,7 +2288,7 @@ struct McReplica {
 		if (swap_view) sycl::free(swap_view, q);
 		own.release(q);
 		ownc.release(q);
-		for (i = 0; i < ADCP_REPLICA_SWAP_LENGTH; i++)
+		for (i = 0; i <= ADCP_REPLICA_SWAP_LENGTH; i++)
 			swap[i].release(q);
 		rep = nullptr;
 		swap_view = nullptr;
@@ -2469,6 +2487,83 @@ int adcp_mc_run_device(struct adcp_replica *rep, Chain *chain, Chaint *chaint,
 	q.memset(scratch_f64, 0xFF, ADCP_SCRATCH_TOTAL * sizeof(double));
 	q.memset(scratch_f32, 0xFF, ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
 	q.wait();
+
+	if (nrep > 1) {
+		/* A2-M1: per-replica scratch arenas, RNG streams and env cells.
+		   Replica r's stream is srand(seed+r) filled with the A1 cap, so
+		   replica r must match a native run started with -s (seed+r). */
+		scratch_f64_all = sycl::malloc_device<double>((size_t)nrep * ADCP_SCRATCH_TOTAL, q);
+		scratch_f32_all = sycl::malloc_device<float>((size_t)nrep * ADCP_SCRATCH_TOTAL_F32, q);
+		rbufs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
+		ridxs = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
+		rcaps = sycl::malloc_shared<unsigned *>((size_t)nrep, q);
+		env_all = sycl::malloc_shared<struct adcp_rep_env>((size_t)nrep, q);
+		if (scratch_f64_all == nullptr || scratch_f32_all == nullptr || rbufs == nullptr ||
+		    ridxs == nullptr || rcaps == nullptr || env_all == nullptr) {
+			fprintf(stderr, "SYCL A2: per-replica allocation failed -- no run.\n");
+			return -1;
+		}
+		q.memset(scratch_f64_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL * sizeof(double));
+		q.memset(scratch_f32_all, 0xFF, (size_t)nrep * ADCP_SCRATCH_TOTAL_F32 * sizeof(float));
+		for (int r = 0; r < nrep; r++) {
+			rbufs[r] = sycl::malloc_shared<unsigned>(cap, q);
+			ridxs[r] = sycl::malloc_shared<unsigned>(1, q);
+			rcaps[r] = sycl::malloc_shared<unsigned>(1, q);
+			if (rbufs[r] == nullptr || ridxs[r] == nullptr || rcaps[r] == nullptr) {
+				fprintf(stderr, "SYCL A2: rng buffer %d allocation failed -- no run.\n", r);
+				return -1;
+			}
+			srand((unsigned)sim_params->seed + (unsigned)r);
+			for (size_t z = 0; z < cap; z++)
+				rbufs[r][z] = (unsigned)rand();
+			*ridxs[r] = 0;
+			*rcaps[r] = (unsigned)cap;
+			env_all[r].scratch_f64 = scratch_f64_all + (size_t)r * ADCP_SCRATCH_TOTAL;
+			env_all[r].scratch_f32 = scratch_f32_all + (size_t)r * ADCP_SCRATCH_TOTAL_F32;
+			env_all[r].randbuf = rbufs[r];
+			env_all[r].randidx = ridxs[r];
+			env_all[r].randcap = rcaps[r];
+		}
+		mreps = new McReplica[nrep];
+		for (int r = 0; r < nrep; r++) {
+			if (!mreps[r].alloc(q, rep, chain->NAA, chain->Nchains)) {
+				fprintf(stderr, "SYCL A2: mirror %d allocation failed -- no run.\n", r);
+				return -1;
+			}
+			mreps[r].load(rep, chain, chaint);
+			/* every draw this replica fires must read its own slice: the
+			   work-items run concurrently and would race on the globals */
+			mreps[r].rep->chain.adcp_env = &env_all[r];
+			for (int si = 0; si <= ADCP_REPLICA_SWAP_LENGTH; si++)
+				mreps[r].swap_view[si].adcp_env = &env_all[r];
+		}
+		d_own_aa_all = (AA **)sycl::malloc_shared((size_t)nrep * sizeof(AA *), q);
+		d_own_xaa_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		d_own_xaa_prev_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		d_own_erg_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		d_ownc_aat_all = (AA **)sycl::malloc_shared((size_t)nrep * sizeof(AA *), q);
+		d_ownc_xaat_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		d_ownc_xaat_prev_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		d_ownc_ergt_all = (double **)sycl::malloc_shared((size_t)nrep * sizeof(double *), q);
+		mreps_dev = (adcp_replica **)sycl::malloc_shared((size_t)nrep * sizeof(adcp_replica *), q);
+		if (d_own_aa_all == nullptr || d_ownc_ergt_all == nullptr || mreps_dev == nullptr) {
+			fprintf(stderr, "SYCL A2: base array allocation failed -- no run.\n");
+			return -1;
+		}
+		for (int r = 0; r < nrep; r++) {
+			d_own_aa_all[r] = mreps[r].own.aa;
+			d_own_xaa_all[r] = mreps[r].own.xaa;
+			d_own_xaa_prev_all[r] = mreps[r].own.xaa_prev;
+			d_own_erg_all[r] = mreps[r].own.erg;
+			d_ownc_aat_all[r] = mreps[r].ownc.aat;
+			d_ownc_xaat_all[r] = mreps[r].ownc.xaat;
+			d_ownc_xaat_prev_all[r] = mreps[r].ownc.xaat_prev;
+			d_ownc_ergt_all[r] = mreps[r].ownc.ergt;
+			mreps_dev[r] = mreps[r].rep;
+		}
+		fprintf(stderr, "SYCL A2: %d replicas, seed base %u, cap/rep %zu\n", nrep,
+			(unsigned)sim_params->seed, cap);
+	}
 
 	if (nrep > 1) {
 		/* A2-M1: R replicas, one work-item each, one launch. */
