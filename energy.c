@@ -486,6 +486,13 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	struct stat st;
 	void *p;
 	int fd, waited;
+#ifdef ADCP_LOWER_E10
+	const char *gridenergy_mode = "e10";
+#elif defined(GRID_NO_LOG_COMPRESSION)
+	const char *gridenergy_mode = "raw";
+#else
+	const char *gridenergy_mode = "e2718";
+#endif
 
 	if (g_gm_base)
 		return g_gm_creator;
@@ -499,10 +506,10 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	memset(&st, 0, sizeof(st));
 	if (stat("rigidReceptor.C.map", &st) != 0)
 		memset(&st, 0, sizeof(st));
-	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu|%zu",
+	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu|%zu|%s",
 		 cwd, NX, NY, NZ, g_map.centerX, g_map.centerY, g_map.centerZ,
 		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size,
-		 sizeof(gridmap_shm_hdr), sizeof(adcp_map_t));
+		 sizeof(gridmap_shm_hdr), sizeof(adcp_map_t), gridenergy_mode);
 	snprintf(g_gm_name, sizeof(g_gm_name), "/adcp_grid_%08x", gm_hash(key));
 
 	permap = (size_t)NX * NY * NZ;

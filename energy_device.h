@@ -4526,7 +4526,10 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 
 	int i, j;
 	double n; /* used to normalized vectors */
-	double sideChainCenter[3], bestSideChainCenter[3];
+	double sideChainCenter[3];
+#if !defined(ADCP_SC_CENTER) || defined(ADCP_DEVICE) || defined(USE_SYCL)
+	double bestSideChainCenter[3];
+#endif
 	float N[3]  = {a->n[0], a->n[1], a->n[2]};    /* coordinates from 1crn.pdb:TYR29:N */
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordinates from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
@@ -4558,6 +4561,12 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	   are hoisted here so the inner loop and that recompute share them. */
 	float tcw[3][3] = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}};
 	double m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23;
+#ifdef ADCP_SC_CENTER
+	double bestSideChainCenter[3] = {0.0, 0.0, 0.0};
+	double wm00 = 0.0, wm01 = 0.0, wm02 = 0.0, wm03 = 0.0;
+	double wm10 = 0.0, wm11 = 0.0, wm12 = 0.0, wm13 = 0.0;
+	double wm20 = 0.0, wm21 = 0.0, wm22 = 0.0, wm23 = 0.0;
+#endif
 #endif
 						      /*
 					   #ifndef ADCP_DEVICE
@@ -4790,6 +4799,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			if (!pruned && score < bestScore) {
 				bestScore	       = score;
 				a->SCRot	       = i;
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL) && defined(ADCP_SC_CENTER)
+				wm00 = m00; wm01 = m01; wm02 = m02; wm03 = m03;
+				wm10 = m10; wm11 = m11; wm12 = m12; wm13 = m13;
+				wm20 = m20; wm21 = m21; wm22 = m22; wm23 = m23;
+#endif
 #if defined(ADCP_DEVICE) || defined(USE_SYCL)
 				bestSideChainCenter[0] = sideChainCenter[0] / nbHeavyAtoms;
 				bestSideChainCenter[1] = sideChainCenter[1] / nbHeavyAtoms;
@@ -4806,6 +4820,22 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	   matrix -- exactly the last value the table would have held, since the
 	   table was overwritten on every perturbation. */
 	if (bestScore <= 90000.0) {
+#ifdef ADCP_SC_CENTER
+		if (nbHeavyAtoms > 0) {
+			double scx = 0.0, scy = 0.0, scz = 0.0;
+			for (int jj = 0; jj < nbAtoms; jj++) {
+				if (atypes[jj] != 3) {
+					const double *cr = coords[(a->SCRot) * nbAtoms + jj];
+					scx += (double)(float)(wm00 * cr[0] + wm01 * cr[1] + wm02 * cr[2] + wm03);
+					scy += (double)(float)(wm10 * cr[0] + wm11 * cr[1] + wm12 * cr[2] + wm13);
+					scz += (double)(float)(wm20 * cr[0] + wm21 * cr[1] + wm22 * cr[2] + wm23);
+				}
+			}
+			bestSideChainCenter[0] = scx / nbHeavyAtoms;
+			bestSideChainCenter[1] = scy / nbHeavyAtoms;
+			bestSideChainCenter[2] = scz / nbHeavyAtoms;
+		}
+#endif
 		for (int jj = 0; jj < 3 && jj < nbAtoms; jj++) {
 			const double *cr = coords[(a->SCRot) * nbAtoms + jj];
 			tcw[jj][0] = (float)(m00 * cr[0] + m01 * cr[1] + m02 * cr[2] + m03);
@@ -4931,6 +4961,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		a->g2[2] = ADCP_WIN_TC[0][2];
 		break;
 	default:
+#ifdef ADCP_SC_CENTER
+		a->g[0] = bestSideChainCenter[0];
+		a->g[1] = bestSideChainCenter[1];
+		a->g[2] = bestSideChainCenter[2];
+#else
 		a->g[0] = ADCP_WIN_TC[0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
@@ -4959,6 +4994,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 		//a->g[0] = bestSideChainCenter[0];
 		//a->g[1] = bestSideChainCenter[1];
 		//a->g[2] = bestSideChainCenter[2];
+#endif
 		break;
 	}
 
