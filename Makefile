@@ -1,8 +1,17 @@
 # ADCP -- AutoDock CrankPep
 #
-#   make            C99 build (reference implementation, default)
-#   make peptcpp    C++17 build (SYCL port groundwork)
-#   make peptmpi    MPI parallel-tempering build (needs an MPI compiler)
+#   make               C99 reference build (golden bit-identical, default)
+#   make cpu-icx       Intel icx C99 build (golden bit-identical, fastest)
+#   make cpu-pgo       GCC PGO+LTO C99 build (golden bit-identical)
+#   make release       Production drop-in binary (reconstructed orig2019 physics,
+#                      uses icx if in PATH else gcc)
+#   make release-fast  High-throughput tuning binary (+TRANSOPT_FAST=1,
+#                      uses icx if in PATH else gcc)
+#   make release-gcc / make release-fast-gcc   Explicit GCC release builds
+#   make check         Verify golden SHA-256 on 3NJG (50k steps)
+#   make asan          AddressSanitizer + UndefinedBehaviorSanitizer check
+#   make peptcpp       C++17 build (SYCL port groundwork)
+#   make peptmpi       MPI parallel-tempering build (needs an MPI compiler)
 #   make clean
 #
 # The C++17 build is verified to be bit-for-bit identical to the C99 build
@@ -96,11 +105,19 @@ all : adcp_Linux-x86_64
 adcp_Linux-x86_64 : $(SERIAL_SRC)
 	$(CC) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-# CPU convenience builds.  EXTRA_CFLAGS enables the opt-in Track B knobs.
+# CPU convenience and release builds.
+# Default `make` keeps all Track B flags OFF so `make check` stays bit-identical
+# to scripts/golden.sha256.  `release` enables the reconstructed official 2019
+# physics (out-of-box fix, E>10 wall, sidechain center, 20-rotamer cap);
+# `release-fast` adds bidirectional single-jitter transopt trials.
+ORIG2019_FLAGS = -DADCP_FIX_OUTOFBOX -DADCP_LOWER_E10 -DADCP_SC_CENTER -DADCP_ROTAMER_CAP=20
+FAST_FLAGS     = $(ORIG2019_FLAGS) -DADCP_TRANSOPT_FAST=1
+
 CPU_ICX_CFLAGS = -std=c99 -O3 -march=native -ffp-contract=off \
 		-DENGINE_RANK_WEIGHT=$(RANKW) -DADCP_BUILD_FP='"$(BUILD_FP)"' $(EXTRA_CFLAGS)
 CPU_PGO_CFLAGS = -std=c99 $(OPT) -march=native -ffp-contract=off \
 		-DENGINE_RANK_WEIGHT=$(RANKW) -DADCP_BUILD_FP='"$(BUILD_FP)"' $(EXTRA_CFLAGS)
+RELEASE_CC     = $(if $(shell command -v icx 2>/dev/null),icx,$(CC))
 
 cpu-icx : $(SERIAL_SRC)
 	icx $(CPU_ICX_CFLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
@@ -114,7 +131,19 @@ cpu-pgo :
 	$(CC) $(CPU_PGO_CFLAGS) -flto=auto -fprofile-use=/tmp/adcp_pgo_prof -fprofile-correction $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
 	$(RM) -r /tmp/adcp_pgo_prof
 
-.PHONY : cpu-icx cpu-pgo
+release : $(SERIAL_SRC)
+	$(RELEASE_CC) $(CPU_PGO_CFLAGS) $(ORIG2019_FLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+
+release-fast : $(SERIAL_SRC)
+	$(RELEASE_CC) $(CPU_PGO_CFLAGS) $(FAST_FLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+
+release-gcc : $(SERIAL_SRC)
+	$(CC) $(CPU_PGO_CFLAGS) $(ORIG2019_FLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+
+release-fast-gcc : $(SERIAL_SRC)
+	$(CC) $(CPU_PGO_CFLAGS) $(FAST_FLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+
+.PHONY : cpu-icx cpu-pgo release release-fast release-gcc release-fast-gcc
 
 # C++17 build -- identical numerics, groundwork for the SYCL port
 peptcpp : $(SERIAL_SRC)
