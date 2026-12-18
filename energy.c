@@ -310,7 +310,10 @@ void biasmap_finalise(Biasmap *biasmap)
 /*make energy grid map smoother*/
 double lower_gridenergy(double E)
 {
-#ifndef GRID_NO_LOG_COMPRESSION
+#ifdef ADCP_LOWER_E10
+	if (E > 10.0)
+		return log(E - 9.0) + 10.0;
+#elif !defined(GRID_NO_LOG_COMPRESSION)
 	/* The original behaviour.  Every map value above e becomes log(E)+1.718,
 	   which is continuous at E = e but compresses the repulsive wall about
 	   fourfold: on the 1H6W C map the range [-0.96, 22.0] collapses to

@@ -68,6 +68,7 @@ ARCH     = -mavx2
 # 0.022 of each other everywhere, against seed-to-seed spreads of 0.03-0.68,
 # so the apparent gain was sampling.  Kept as a knob, not as a new default.
 RANKW    ?= 0.25
+EXTRA_CFLAGS ?=
 CFLAGS   ?= -std=c99 $(OPT) $(ARCH) -Wshadow=local -DENGINE_RANK_WEIGHT=$(RANKW)
 
 # Fingerprint of everything that goes into the binary, printed by the engine at
@@ -87,13 +88,33 @@ SERIAL_SRC = nested.c aadict.c energy.c main.c metropolis.c flex.c peptide.c \
 MPI_SRC    = $(SERIAL_SRC)
 
 # (SERIAL_SRC has to exist before BUILD_FP is expanded, hence the order.)
-CFLAGS  += -DADCP_BUILD_FP='"$(BUILD_FP)"'
+CFLAGS  += -DADCP_BUILD_FP='"$(BUILD_FP)"' $(EXTRA_CFLAGS)
 
 all : adcp_Linux-x86_64
 
 # serial peptide program (MC, nested sampling)
 adcp_Linux-x86_64 : $(SERIAL_SRC)
 	$(CC) $(CFLAGS) $^ $(LDLIBS) -o $@
+
+# CPU convenience builds.  EXTRA_CFLAGS enables the opt-in Track B knobs.
+CPU_ICX_CFLAGS = -std=c99 -O3 -march=native -ffp-contract=off \
+		-DENGINE_RANK_WEIGHT=$(RANKW) -DADCP_BUILD_FP='"$(BUILD_FP)"' $(EXTRA_CFLAGS)
+CPU_PGO_CFLAGS = -std=c99 $(OPT) -march=native -ffp-contract=off \
+		-DENGINE_RANK_WEIGHT=$(RANKW) -DADCP_BUILD_FP='"$(BUILD_FP)"' $(EXTRA_CFLAGS)
+
+cpu-icx : $(SERIAL_SRC)
+	icx $(CPU_ICX_CFLAGS) $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+
+cpu-pgo :
+	$(RM) -r adcp_Linux-x86_64 /tmp/adcp_pgo_prof
+	mkdir -p /tmp/adcp_pgo_prof
+	$(CC) $(CPU_PGO_CFLAGS) -fprofile-generate=/tmp/adcp_pgo_prof $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+	cd $(TESTDIR) && "$(CURDIR)/adcp_Linux-x86_64" -t 2 -s 424242 "$$(cat seq.txt)" \
+		-r 1x50000 -p 'Bias=NULL,external=5,constrains,1.0,1.0,Opt=1,0.25,0.75,0.0' -o /dev/null
+	$(CC) $(CPU_PGO_CFLAGS) -flto=auto -fprofile-use=/tmp/adcp_pgo_prof -fprofile-correction $(SERIAL_SRC) $(LDLIBS) -o adcp_Linux-x86_64
+	$(RM) -r /tmp/adcp_pgo_prof
+
+.PHONY : cpu-icx cpu-pgo
 
 # C++17 build -- identical numerics, groundwork for the SYCL port
 peptcpp : $(SERIAL_SRC)

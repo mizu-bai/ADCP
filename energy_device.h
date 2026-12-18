@@ -3171,6 +3171,9 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 	if (mod == 1) {
 		numRand = 3;
 		numDir	= 2;
+	} else if (mod == 2) {
+		numRand = 1;
+		numDir	= 2;
 	}
 
 	AA *a;
@@ -3278,7 +3281,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 		ind = notmovedind;
 		for (j = start; j <= end; j++) {
 			CCharge = 0.241, CaCharge = 0.186, NCharge = -0.346, OCharge = -0.271, CbCharge = 0.050, HCharge = 0.163;
-			if ((mod == 1 && m == 0) || direction == 0)
+			if ((mod >= 1 && m == 0) || direction == 0)
 				i = j;
 			else
 				i = end - j + start;
@@ -3430,7 +3433,7 @@ ADCP_DEV_INLINE ADCP_NOINLINE void ADenergyNoClash(double *ADEnergies, int start
 			//	chaint->Ergt(0, i) = erg;
 			//else
 			//	chain->Erg(0, i) = erg;
-			if ((mod == 1 && m == 0) || direction == 0)
+			if ((mod >= 1 && m == 0) || direction == 0)
 				energiesforward[i - start] = erg;
 			else
 				energiesbackward[i - start] = erg;
@@ -4685,7 +4688,18 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
 #endif
 
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL) && defined(ADCP_ROTAMER_CAP) && (ADCP_ROTAMER_CAP > 0)
+		int rotCount = 0;
+#endif
 		for (i = 0; i < nbRot; i++) {
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL) && defined(ADCP_ROTAMER_CAP) && (ADCP_ROTAMER_CAP > 0)
+			if (nbRot > ADCP_ROTAMER_CAP) {
+				i = adcp_rand(chain_rng) % nbRot;
+				rotCount++;
+				if (rotCount > ADCP_ROTAMER_CAP)
+					break;
+			}
+#endif
 			score		   = 0.0;
 			clash		   = 0;
 			int pruned = 0;	/* set once the bound proves this rotamer cannot win */
@@ -4801,8 +4815,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 	}
 #endif
 
-	if (bestScore > 90000)
+	if (bestScore > 90000) {
+#ifdef ADCP_FIX_OUTOFBOX
+		return 1000.0;
+#else
 		return 10.0;
+#endif
+	}
+
 
 #if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
 #define ADCP_WIN_TC tcw
@@ -5015,6 +5035,39 @@ ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 
 	double abscharge = (charge >= 0. ? charge : -charge);
 	//charge = 0.;
+#ifdef ADCP_FIX_OUTOFBOX
+	int lowLowLowIndex;
+	int outofBox	   = 0;
+	double outofBoxPen = 0.0;
+	if (exactGridX <= 0.0 || exactGridX >= gmp->gridMaxX) {
+		double outD = (exactGridX <= 0.0) ? (-exactGridX) : (exactGridX - gmp->gridMaxX);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (exactGridY <= 0.0 || exactGridY >= gmp->gridMaxY) {
+		double outD = (exactGridY <= 0.0) ? (-exactGridY) : (exactGridY - gmp->gridMaxY);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (exactGridZ <= 0.0 || exactGridZ >= gmp->gridMaxZ) {
+		double outD = (exactGridZ <= 0.0) ? (-exactGridZ) : (exactGridZ - gmp->gridMaxZ);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (outofBox)
+		return erg > 10000.0 ? 10000.0 : (erg / 100.0);
+	if (!outofBox) {
+		lowLowLowIndex = getindex_core(gmp, (int)exactGridX, (int)exactGridY, (int)exactGridZ);
+#else
 	int lowLowLowIndex = getindex_core(gmp, (int)exactGridX, (int)exactGridY, (int)exactGridZ);
 	if (lowLowLowIndex < 0 || lowLowLowIndex > gmp->gridTotal)
 		return 0;
@@ -5057,6 +5110,7 @@ fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 	//if (outofBox)
 	//fprintf(stderr, "X %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
 	if (!outofBox) {
+#endif
 		int lowGridX	     = (int)exactGridX,
 		    lowGridY	     = (int)exactGridY,
 		    lowGridZ	     = (int)exactGridZ;
@@ -5746,7 +5800,14 @@ ADCP_DEV_INLINE ADCP_NOINLINE int transopt(Chain *chain, Chaint *chaint, Biasmap
 		}
 		ADCP_CKPT(1203);
 		ADCP_CKPT_IF_NAN(1208, chain->aa[1].ca[0]);
-		ADenergyNoClash(currADEnergy, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), 1);
+#if defined(ADCP_TRANSOPT_FAST) && (ADCP_TRANSOPT_FAST == 1)
+		int to_mod = (step == 0) ? 1 : 2;
+#elif defined(ADCP_TRANSOPT_FAST) && (ADCP_TRANSOPT_FAST >= 2)
+		int to_mod = (step == 0) ? 1 : 0;
+#else
+		int to_mod = 1;
+#endif
+		ADenergyNoClash(currADEnergy, 1, chain->NAA - 1, chain, chaint, &(sim_params->protein_model), to_mod);
 		ADCP_CKPT(1204);
 		ADCP_CKPT_IF_NAN(1209, currADEnergy[0]);
 		currExtE = 0.0;
