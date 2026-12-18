@@ -4,3 +4,4 @@ adcp_mpi
 *.o
 *.out
 *.pdb
+gpu_acpp/build/
