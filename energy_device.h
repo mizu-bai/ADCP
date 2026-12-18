@@ -15,6 +15,9 @@
 /* self-contained: map_state comes from energy.h */
 #include <ctype.h>
 #include <float.h>  /* DBL_MAX, used by gammalate() */ /* isalpha/isupper, in charge()'s diagnostic */
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include "energy.h"
 #include "replica.h"
 
@@ -116,6 +119,12 @@ static inline void stop(char *error_string) { (void)error_string; }
 #define ADCP_NOINLINE __attribute__((noinline))
 #else
 #define ADCP_NOINLINE
+#endif
+
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL) && (defined(__GNUC__) || defined(__clang__))
+#define ADCP_COLD_NOINLINE __attribute__((noinline, cold))
+#else
+#define ADCP_COLD_NOINLINE
 #endif
 
 #ifdef ADCP_DEVICE
@@ -5051,6 +5060,217 @@ ADCP_DEV_INLINE int getindex_core(const struct map_state *gmp, int x, int y, int
 	return (z * gmp->NX * gmp->NY + y * gmp->NX + x);
 }
 
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+/* Keep the infrequent penalty and diagnostic path out of the interpolation. */
+static ADCP_COLD_NOINLINE double gridenergy_outofbox_host(const struct map_state *gmp,
+						     double exactGridX, double exactGridY, double exactGridZ)
+{
+	double erg = 0.0;
+#ifdef ADCP_FIX_OUTOFBOX
+	int outofBox = 0;
+	double outofBoxPen = 0.0;
+	if (exactGridX <= 0.0 || exactGridX >= gmp->gridMaxX) {
+		double outD = (exactGridX <= 0.0) ? (-exactGridX) : (exactGridX - gmp->gridMaxX);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (exactGridY <= 0.0 || exactGridY >= gmp->gridMaxY) {
+		double outD = (exactGridY <= 0.0) ? (-exactGridY) : (exactGridY - gmp->gridMaxY);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (exactGridZ <= 0.0 || exactGridZ >= gmp->gridMaxZ) {
+		double outD = (exactGridZ <= 0.0) ? (-exactGridZ) : (exactGridZ - gmp->gridMaxZ);
+		outofBoxPen = outD * outD;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000)
+			return erg + 10.0;
+		erg += outofBoxPen;
+	}
+	if (outofBox)
+		return erg > 10000.0 ? 10000.0 : (erg / 100.0);
+#else
+	int lowLowLowIndex = getindex_core(gmp, (int)exactGridX, (int)exactGridY, (int)exactGridZ);
+	if (lowLowLowIndex < 0 || lowLowLowIndex > gmp->gridTotal)
+		return 0;
+
+	int outofBox = 0;
+	double outofBoxPen = 0.0;
+	if (exactGridX < 0 || exactGridX > gmp->gridMaxX) {
+		outofBoxPen = ((exactGridX - gmp->NX / 2) * (exactGridX - gmp->NX / 2)) / 20.;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000) {
+			fprintf(stderr, "xX %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
+			return erg + 10;
+		}
+		erg += outofBoxPen;
+	}
+	if (exactGridY < 0 || exactGridY > gmp->gridMaxY) {
+		outofBoxPen = ((exactGridY - gmp->NY / 2) * (exactGridY - gmp->NY / 2)) / 20.;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000) {
+			fprintf(stderr, "X %g yY %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
+			return erg + 10;
+		}
+		erg += outofBoxPen;
+	}
+	if (exactGridZ < 0 || exactGridZ > gmp->gridMaxZ) {
+		outofBoxPen = ((exactGridZ - gmp->NZ / 2) * (exactGridZ - gmp->NZ / 2)) / 20.;
+		outofBox    = 1;
+		if (outofBoxPen > 1000000000) {
+			fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
+			return erg + 10;
+		}
+		erg += outofBoxPen;
+	}
+	if (outofBox)
+		return erg;
+#endif
+	return 0.0;
+}
+
+static ADCP_COLD_NOINLINE void gridenergy_bad_host(const struct map_state *gmp,
+						   int i, double erg, double perAtomtype,
+						   double deSolv, double eStatic,
+						   int lowLowLowIndex,
+						   double exactGridX, double exactGridY, double exactGridZ,
+						   double X, double Y, double Z)
+{
+	fprintf(stderr, "index %i exenergy %g atom %g estatic %g des %g \n", i, erg, perAtomtype, deSolv, eStatic);
+	if (perAtomtype != 0) {
+		int llh = lowLowLowIndex + gmp->planeXY;
+		int lhl = lowLowLowIndex + gmp->NX;
+		int lhh = llh + gmp->NX;
+		adcp_map_t *mapvalue = gmp->gridmapvalues[i];
+		fprintf(stderr, "exenergy %g atom %g estatic %g des %g %g %g %g %g \n",
+			mapvalue[lowLowLowIndex], mapvalue[llh], mapvalue[lhl], mapvalue[lhh],
+			mapvalue[lowLowLowIndex + 1], mapvalue[llh + 1],
+			mapvalue[lhl + 1], mapvalue[lhh + 1]);
+		fprintf(stderr, "X %g Y %g Z %g \n", exactGridX, exactGridY, exactGridZ);
+		fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
+		stop("baddd");
+	}
+	fprintf(stderr, "X %g Y %g Z %g \n", exactGridX, exactGridY, exactGridZ);
+	fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
+}
+
+static inline double gridenergy_core(const struct map_state *gmp,
+				     double X, double Y, double Z, int i, double charge)
+{
+	/* Precomputed invSpacing eliminates three 14-cycle vdivsd operations per
+	   atom while preserving golden bit-identity on GCC and Intel icx. */
+	double exactGridX = (X - gmp->centerX) * gmp->invSpacing + gmp->gridHalfX;
+	double exactGridY = (Y - gmp->centerY) * gmp->invSpacing + gmp->gridHalfY;
+	double exactGridZ = (Z - gmp->centerZ) * gmp->invSpacing + gmp->gridHalfZ;
+	int lowGridX = (int)exactGridX, lowGridY = (int)exactGridY, lowGridZ = (int)exactGridZ;
+#ifdef ADCP_FIX_OUTOFBOX
+	if (__builtin_expect(exactGridX <= 0.0 || exactGridX >= gmp->gridMaxX ||
+			     exactGridY <= 0.0 || exactGridY >= gmp->gridMaxY ||
+			     exactGridZ <= 0.0 || exactGridZ >= gmp->gridMaxZ, 0))
+		return gridenergy_outofbox_host(gmp, exactGridX, exactGridY, exactGridZ);
+	int lowLowLowIndex = getindex_core(gmp, lowGridX, lowGridY, lowGridZ);
+#else
+	int lowLowLowIndex = getindex_core(gmp, lowGridX, lowGridY, lowGridZ);
+	if (__builtin_expect(lowLowLowIndex < 0 || lowLowLowIndex > gmp->gridTotal ||
+			     exactGridX < 0 || exactGridX > gmp->gridMaxX ||
+			     exactGridY < 0 || exactGridY > gmp->gridMaxY ||
+			     exactGridZ < 0 || exactGridZ > gmp->gridMaxZ, 0))
+		return gridenergy_outofbox_host(gmp, exactGridX, exactGridY, exactGridZ);
+#endif
+
+	adcp_ge_t highFracX = exactGridX - lowGridX,
+		  highFracY = exactGridY - lowGridY,
+		  highFracZ = exactGridZ - lowGridZ;
+	adcp_ge_t lowFracX = 1. - highFracX,
+		  lowFracY = 1. - highFracY,
+		  lowFracZ = 1. - highFracZ;
+	adcp_ge_t lowLowLowFrac = lowFracX * lowFracY * lowFracZ,
+		   lowLowHighFrac = lowFracX * lowFracY * highFracZ,
+		   lowHighLowFrac = lowFracX * highFracY * lowFracZ,
+		   lowHighHighFrac = lowFracX * highFracY * highFracZ,
+		   highLowLowFrac = highFracX * lowFracY * lowFracZ,
+		   highLowHighFrac = highFracX * lowFracY * highFracZ,
+		   highHighLowFrac = highFracX * highFracY * lowFracZ,
+		   highHighHighFrac = highFracX * highFracY * highFracZ;
+
+	double abscharge = (charge >= 0. ? charge : -charge);
+	double perAtomtype, deSolv, eStatic;
+	const adcp_map_t *mv = gmp->gridmapvalues[i];
+	const adcp_map_t *ed = gmp->edmap;
+	int c000 = lowLowLowIndex, c001 = c000 + gmp->planeXY;
+	int c010 = c000 + gmp->NX, c011 = c001 + gmp->NX;
+	int c100 = c000 + 1, c101 = c001 + 1, c110 = c010 + 1, c111 = c011 + 1;
+#if !defined(ADCP_F32_MAPS) && !defined(ADCP_F32_GE) && defined(__SSE2__)
+	/* Fused 128-bit SIMD evaluation of interleaved {e, d} corners: preserves
+	   exact IEEE-754 left-to-right addition order in both lanes while cutting
+	   cache lines from 12 to 8 and halving eStatic/deSolv vector ops. */
+	perAtomtype = lowLowLowFrac * mv[c000] + lowLowHighFrac * mv[c001] +
+		      lowHighLowFrac * mv[c010] + lowHighHighFrac * mv[c011] +
+		      highLowLowFrac * mv[c100] + highLowHighFrac * mv[c101] +
+		      highHighLowFrac * mv[c110] + highHighHighFrac * mv[c111];
+	__m128d ed_acc = _mm_mul_pd(_mm_set1_pd(lowLowLowFrac), _mm_loadu_pd(ed + 2 * c000));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(lowLowHighFrac), _mm_loadu_pd(ed + 2 * c001)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(lowHighLowFrac), _mm_loadu_pd(ed + 2 * c010)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(lowHighHighFrac), _mm_loadu_pd(ed + 2 * c011)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(highLowLowFrac), _mm_loadu_pd(ed + 2 * c100)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(highLowHighFrac), _mm_loadu_pd(ed + 2 * c101)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(highHighLowFrac), _mm_loadu_pd(ed + 2 * c110)));
+	ed_acc = _mm_add_pd(ed_acc, _mm_mul_pd(_mm_set1_pd(highHighHighFrac), _mm_loadu_pd(ed + 2 * c111)));
+	__m128d ed_res = _mm_mul_pd(_mm_set_pd(abscharge, charge), ed_acc);
+	eStatic = _mm_cvtsd_f64(ed_res);
+	deSolv  = _mm_cvtsd_f64(_mm_unpackhi_pd(ed_res, ed_res));
+#elif defined(ADCP_F32_GE)
+	adcp_ge_t s_pt =
+		lowLowLowFrac * (adcp_ge_t)mv[c000] + lowLowHighFrac * (adcp_ge_t)mv[c001] +
+		lowHighLowFrac * (adcp_ge_t)mv[c010] + lowHighHighFrac * (adcp_ge_t)mv[c011] +
+		highLowLowFrac * (adcp_ge_t)mv[c100] + highLowHighFrac * (adcp_ge_t)mv[c101] +
+		highHighLowFrac * (adcp_ge_t)mv[c110] + highHighHighFrac * (adcp_ge_t)mv[c111];
+	adcp_ge_t s_es =
+		lowLowLowFrac * (adcp_ge_t)ed[2 * c000] + lowLowHighFrac * (adcp_ge_t)ed[2 * c001] +
+		lowHighLowFrac * (adcp_ge_t)ed[2 * c010] + lowHighHighFrac * (adcp_ge_t)ed[2 * c011] +
+		highLowLowFrac * (adcp_ge_t)ed[2 * c100] + highLowHighFrac * (adcp_ge_t)ed[2 * c101] +
+		highHighLowFrac * (adcp_ge_t)ed[2 * c110] + highHighHighFrac * (adcp_ge_t)ed[2 * c111];
+	adcp_ge_t s_ds =
+		lowLowLowFrac * (adcp_ge_t)ed[2 * c000 + 1] + lowLowHighFrac * (adcp_ge_t)ed[2 * c001 + 1] +
+		lowHighLowFrac * (adcp_ge_t)ed[2 * c010 + 1] + lowHighHighFrac * (adcp_ge_t)ed[2 * c011 + 1] +
+		highLowLowFrac * (adcp_ge_t)ed[2 * c100 + 1] + highLowHighFrac * (adcp_ge_t)ed[2 * c101 + 1] +
+		highHighLowFrac * (adcp_ge_t)ed[2 * c110 + 1] + highHighHighFrac * (adcp_ge_t)ed[2 * c111 + 1];
+	perAtomtype = (double)s_pt;
+	eStatic = (double)((adcp_ge_t)charge * s_es);
+	deSolv  = (double)((adcp_ge_t)abscharge * s_ds);
+#else
+	perAtomtype = lowLowLowFrac * mv[c000] + lowLowHighFrac * mv[c001] +
+		      lowHighLowFrac * mv[c010] + lowHighHighFrac * mv[c011] +
+		      highLowLowFrac * mv[c100] + highLowHighFrac * mv[c101] +
+		      highHighLowFrac * mv[c110] + highHighHighFrac * mv[c111];
+	eStatic = charge * (lowLowLowFrac * ed[2 * c000] + lowLowHighFrac * ed[2 * c001] +
+			    lowHighLowFrac * ed[2 * c010] + lowHighHighFrac * ed[2 * c011] +
+			    highLowLowFrac * ed[2 * c100] + highLowHighFrac * ed[2 * c101] +
+			    highHighLowFrac * ed[2 * c110] + highHighHighFrac * ed[2 * c111]);
+	deSolv = abscharge * (lowLowLowFrac * ed[2 * c000 + 1] + lowLowHighFrac * ed[2 * c001 + 1] +
+			      lowHighLowFrac * ed[2 * c010 + 1] + lowHighHighFrac * ed[2 * c011 + 1] +
+			      highLowLowFrac * ed[2 * c100 + 1] + highLowHighFrac * ed[2 * c101 + 1] +
+			      highHighLowFrac * ed[2 * c110 + 1] + highHighHighFrac * ed[2 * c111 + 1]);
+#endif
+	double erg = perAtomtype + deSolv + eStatic;
+#ifdef SCORE_TERMS
+	g_terms_pt += perAtomtype;
+	g_terms_es += eStatic;
+	g_terms_ds += deSolv;
+#endif
+	if (__builtin_expect(erg > 1000000 || erg < -1000000, 0))
+		gridenergy_bad_host(gmp, i, erg, perAtomtype, deSolv, eStatic,
+				    lowLowLowIndex, exactGridX, exactGridY, exactGridZ, X, Y, Z);
+	return erg;
+}
+#else
+
 ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 				      double X, double Y, double Z, int i, double charge)
 {
@@ -5283,6 +5503,7 @@ fprintf(stderr, "X %g Y %g Z %g \n", X, Y, Z);
 	//fprintf(stderr, "index %i exenergy %g atom %g estatic %g des %g \n", highHighHighIndex, erg, perAtomtype, deSolv, eStatic);
 	return erg;
 }
+#endif /* host gridenergy_core */
 
 #endif /* ADCP_ENERGY_DEVICE_H */
 

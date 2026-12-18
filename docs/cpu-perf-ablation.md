@@ -160,3 +160,35 @@ make -B cpu-icx EXTRA_CFLAGS="-DADCP_FIX_OUTOFBOX -DADCP_LOWER_E10 -DADCP_SC_CEN
 4. **Recommended Workflow for Parameter Optimization**:
    - **Stage 1 (Broad parameter screening / sweeps)**: Freeze **`tb_fast1_sc`** (`4.10x` makespan speedup, `4/4` Medium+ Top-1, ~15–28 s per 14-core target) to sweep ADCP scoring/MC parameters across peptide benchmark sets at high throughput.
    - **Stage 2 (Final validation & production docking)**: Re-evaluate top parameter candidates with **`tb_orig2019_exact`** (`2.76x` faster than `orig2019`, exact reconstructed physics, ASan-clean, zero segfaults) using production sampling (`-N 28..50 -n 1000000`) — at the same wall-clock budget as `orig2019`, you get **2x+ more sampling** and stronger ranking reliability.
+
+---
+
+## 7. Addendum: Grid Memory Layout & `gridenergy_core` Micro-Architecture Ablation (Option B)
+
+Disassembling `icx`-compiled `scoreSideChainNoClash` revealed that the cold `outofBox` and `erg > 1e6` `fprintf` blocks inside `gridenergy_core` prevented clean optimization and forced per-atom recomputation of `1.0 / gmp->spacing` (14-cycle `vdivsd`), while each trilinear lookup touched up to 12 cache lines across three separate map arrays (`mapvalue[i]`, `emapvalue`, `dmapvalue`).
+
+We implemented and benchmarked four 100% golden-identical host layouts (`L0`: cold-path split flat; `L1`: interleaved `{e, d}` pair `edmap[2*idx]` inside the shared-memory segment + fused `__m128d` SIMD `{e, d}` accumulation; `L2`: `4×4×4` spatial brick + `{e, d}` brick using branchless 3-`cmov` offsets; `L3`: `4×4×4` 9-channel AoS) plus precomputed `invSpacing = 1.0 / spacing` and forced-inline checks:
+
+### 7.1 Layout Ablation Results (`3NJG 1x100000`, `seed=424244`, best of 2 runs + 14-Core Contended `1ELW`)
+
+| Variant | Golden 50k | Track A GCC | Track A ICX | `tb_orig2019_exact` ICX | 14-Core `1ELW` (`med_s` / `max_s` / `dock_s`) | Verdict |
+| :--- | :---: | ---: | ---: | ---: | :---: | :--- |
+| Pre-layout Track A (`d917c86`) | `PASS` | `11.00 s` | `9.50–9.67 s` | `5.700 s` | `20.0 / 22.0 / 23.10 s` | Baseline |
+| `L0` (flat + cold split) | `PASS` | `11.53 s`\* | `9.604 s` | `5.656 s` | — | Neutral (`always_inline` caused register spills) |
+| **`L1` (`edmap` + `__m128d` SIMD)** | **`PASS`** | **`10.544 s`** | **`9.339 s`** | **`5.425 s`** | `18.5 / 22.0 / 23.14 s` | **Winner** (12 → 8 cache lines, halved `{e, d}` SIMD ops) |
+| **`L1 + invSpacing` (Final Default)** | **`PASS`** | **`9.777 s`** | **`8.993 s`** | **`5.230 s`** | **`18.0 / 20.0 / 22.11 s`** | **Shipped** (`-11.1%` GCC, `-8.2%` `orig_exact`, `-10%` 14-core med) |
+| `L1 + invSpacing + F32_GE` | Opt-in | — | — | `5.174 s` | `18.0 / 21.0 / 22.09 s` | Extra `-1.1%` (optional `-DADCP_F32_GE`) |
+| `L2` (`4×4×4` brick + `ed` + `inv`) | `PASS` | `12.013 s` | `9.482 s` | `5.398 s` | `18.5 / 21.0 / 23.08 s` | Discarded (shm fits in 35 MB L3; brick math > L2 savings) |
+| `L3` (`4×4×4` 9-channel AoS) | `PASS` | `12.642 s` | `10.243 s` | `5.921 s` | — | Discarded (6 unused channels pollute L1/L2 cache lines) |
+
+*\*Measured with `always_inline` enabled, which spilled registers inside `scoreSideChainNoClash`; keeping `static inline` with out-of-line cold helpers eliminated the regression.*
+
+### 7.2 Final Verified Single-Core Progression (After Shipping `L1 + __m128d SIMD + invSpacing`)
+
+| Build | Single-Core (`3NJG 1x100k`) | Speedup vs `stock` (`21.69 s`) | Speedup vs `orig2019` (`10.33 s`) | Verification |
+| :--- | ---: | ---: | ---: | :--- |
+| Track A GCC `-O3 -mavx2` | **`9.777 s`** | **`2.22x`** | **`1.06x`** | Golden `PASS`, 3-seed ATOM SHA-256 `EXACT`, `make asan` clean |
+| Track A GCC PGO+LTO (`make cpu-pgo`) | **`9.389 s`** | **`2.31x`** | **`1.10x`** | Golden `PASS` |
+| Track A Intel `icx 2025.3` (`make cpu-icx`) | **`8.993 s`** | **`2.41x`** | **`1.15x`** | Golden `PASS` |
+| `tb_orig2019_exact` (`icx 2025.3`) | **`5.230 s`** | **`4.15x`** | **`1.98x`** | 0 differing ATOM lines vs `orig2019` over 1k steps; ASan clean |
+| `tb_fast1_sc` (`icx 2025.3`) | **`2.791 s`** | **`7.77x`** | **`3.70x`** | ASan clean (all 5 Track B knobs ON) |

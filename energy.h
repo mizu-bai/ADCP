@@ -129,7 +129,16 @@ struct map_state {
 	double *Ypts;
 	double *Zpts;
 	double *ramaprob, *alaprob, *glyprob;
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	/* Host-only interleaved {e, d} grid map populated by gridmap_pack_host()
+	   and reciprocal grid spacing precomputed in gridbox_initialise(). */
+	adcp_map_t *edmap;
+	double invSpacing;
+#endif
 };
+
+void gridmap_pack_host(void);
+void gridmap_free_host(void);
 
 /* per-simulation state: written by the driver in main.c, read by the
    optimisation code in metropolis.c */

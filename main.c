@@ -1061,6 +1061,7 @@ int main(int argc, char *argv[])
 #endif
 
 	fprintf(stderr, "best target energy %g\n", g_sim.targetBest);
+	gridmap_free_host();
 	// free memory in AutoPK
 	if (sim_params.protein_model.external_potential_type == 5) {
 		free(g_map.Xpts);

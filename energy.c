@@ -393,6 +393,10 @@ void gridbox_initialise()
 	g_map.gridMaxX  = g_map.NX - 1;
 	g_map.gridMaxY  = g_map.NY - 1;
 	g_map.gridMaxZ  = g_map.NZ - 1;
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	g_map.invSpacing = 1.0 / g_map.spacing;
+	g_map.edmap = NULL;
+#endif
 	printf("grid box initialise succuss %i %i %i \n", g_map.NX, g_map.NY, g_map.NZ);
 	fclose(gridmap);
 }
@@ -448,6 +452,10 @@ static char   g_gm_name[256] = "";
 static int    g_gm_creator = 0;
 static int    g_gm_ntypes  = 0;
 static size_t g_gm_permap  = 0;
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+static size_t g_gm_extra_off = 0;
+static adcp_map_t *g_packed_alloc = NULL;
+#endif
 
 static uint32_t gm_hash(const char *s)
 {
@@ -506,14 +514,20 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	memset(&st, 0, sizeof(st));
 	if (stat("rigidReceptor.C.map", &st) != 0)
 		memset(&st, 0, sizeof(st));
-	snprintf(key, sizeof(key), "%s|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu|%zu|%s",
+	snprintf(key, sizeof(key), "%s|ed|%d|%d|%d|%.6f|%.6f|%.6f|%.6f|%lld|%lld|%zu|%zu|%s",
 		 cwd, NX, NY, NZ, g_map.centerX, g_map.centerY, g_map.centerZ,
 		 g_map.spacing, (long long)st.st_mtime, (long long)st.st_size,
 		 sizeof(gridmap_shm_hdr), sizeof(adcp_map_t), gridenergy_mode);
 	snprintf(g_gm_name, sizeof(g_gm_name), "/adcp_grid_%08x", gm_hash(key));
 
 	permap = (size_t)NX * NY * NZ;
+	g_gm_permap = permap;
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	g_gm_extra_off = (sizeof(gridmap_shm_hdr) + (size_t)ntypes * permap * sizeof(adcp_map_t) + 63u) & ~(size_t)63u;
+	total = g_gm_extra_off + 2u * permap * sizeof(adcp_map_t);
+#else
 	total  = sizeof(gridmap_shm_hdr) + (size_t)ntypes * permap * sizeof(adcp_map_t);
+#endif
 
 	fd = shm_open(g_gm_name, O_RDWR | O_CREAT | O_EXCL, 0600);
 	if (fd >= 0) {
@@ -590,8 +604,53 @@ int gridmap_shm_init(int ntypes, int NX, int NY, int NZ)
 	return 0;
 }
 
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+void gridmap_pack_host(void)
+{
+	adcp_map_t *packed;
+	int fill;
+	size_t n = (size_t)g_map.gridTotal;
+
+	if (n == 0)
+		return;
+	if (g_gm_base) {
+		packed = (adcp_map_t *)((char *)g_gm_base + g_gm_extra_off);
+		fill = g_gm_creator;
+	} else {
+		g_packed_alloc = (adcp_map_t *)malloc(2u * n * sizeof(adcp_map_t));
+		if (!g_packed_alloc)
+			stop("gridmap_pack_host: Insufficient memory");
+		packed = g_packed_alloc;
+		fill = 1;
+	}
+
+	g_map.edmap = packed;
+	if (!fill)
+		return;
+
+	for (size_t idx = 0; idx < n; idx++) {
+		packed[2 * idx]     = g_map.gridmapvalues[7][idx];
+		packed[2 * idx + 1] = g_map.gridmapvalues[8][idx];
+	}
+}
+
+void gridmap_free_host(void)
+{
+	free(g_packed_alloc);
+	g_packed_alloc = NULL;
+	g_map.edmap = NULL;
+}
+#else
+void gridmap_pack_host(void) {}
+void gridmap_free_host(void) {}
+#endif
+
 void gridmap_shm_publish(void)
 {
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	/* Creators pack before publishing ready; attachers only wire the region. */
+	gridmap_pack_host();
+#endif
 	if (g_gm_base && g_gm_creator)
 		__atomic_store_n(&((gridmap_shm_hdr *)g_gm_base)->ready,
 				 GRIDMAP_SHM_READY, __ATOMIC_RELEASE);
