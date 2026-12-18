@@ -3119,8 +3119,13 @@ ADCP_DEV_INLINE int checkClash(double, double, double, double *, int);
    device, gridenergy() is the two-line adapter onto gridenergy_core(), which
    takes the map explicitly.  Declared here because its definition is far below
    and ADenergyNoClash calls it in between. */
+#if !defined(ADCP_DEVICE)
+static inline double gridenergy_core(const struct map_state *gmp,
+				     double X, double Y, double Z, int i, double charge);
+#else
 ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 				       double X, double Y, double Z, int i, double charge);
+#endif
 #ifdef ADCP_DEVICE
 ADCP_DEV_INLINE double gridenergy(double X, double Y, double Z, int i, double charge)
 {
@@ -3738,6 +3743,7 @@ struct clash_state {
 	int n;		/* real points; the fp32 scan stops here */
 	int n4;		/* padded to a multiple of four for the fp64 vector loop */
 	int valid;
+	double smin[3], smax[3];
 };
 
 /* SoA, branchless.  Caller guarantees cs->valid. */
@@ -3745,6 +3751,11 @@ ADCP_DEV_INLINE int clash_query(const struct clash_state *cs,
 				double x, double y, double z)
 {
 	int i, hit = 0;
+
+	if (x < cs->smin[0] || x > cs->smax[0] ||
+	    y < cs->smin[1] || y > cs->smax[1] ||
+	    z < cs->smin[2] || z > cs->smax[2])
+		return 0;
 
 #ifdef CLASH_F32_STATS
 	/* Diagnostic only (-DCLASH_F32_STATS): what it would cost to test in
@@ -3921,38 +3932,60 @@ ADCP_DEV_INLINE int clash_scan_f32(double x, double y, double z,
 
 /* --- clash testing and the rotamer search, shared ------------------- */
 
-static void clash_soa_build(const double *setCoords, int ind)
+#ifndef ADCP_DEVICE
+static double clash_residue_radius(int nbRot, int nbAtoms, const double *coords, const AA *a)
+{
+	static double rmax_cache[26];
+	static int rmax_ready = 0;
+	if (!rmax_ready) {
+		for (int t = 0; t < 26; t++) rmax_cache[t] = -1.0;
+		rmax_ready = 1;
+	}
+	double *slot = &rmax_cache[a->id - 'A'];
+	if (*slot < 0.0) {
+		double rmax = 0.0;
+		for (int r = 0; r < nbRot; r++)
+			for (int j = 0; j < nbAtoms; j++) {
+				const double *p = coords + (r * nbAtoms + j) * 3;
+				double radius = sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+				if (radius > rmax) rmax = radius;
+			}
+		*slot = rmax + 0.05;
+	}
+	return *slot;
+}
+#endif
+
+static void clash_soa_build(const double *setCoords, int ind, double cax, double cay, double caz, double rmax)
 {
 #ifdef ADCP_DEVICE
 	/* Body excluded, not merely skipped: it reads the host SoA buffers and
 	   an early return would still have to compile them.  A device calls
 	   clash_scan on setCoords where it lies. */
-	(void)setCoords; (void)ind;
+	(void)setCoords; (void)ind; (void)cax; (void)cay; (void)caz; (void)rmax;
 #else
-#ifdef ADCP_DEVICE
-	(void)setCoords; (void)ind;
-	return;
-#endif
-
-#ifdef ADCP_DEVICE
-	/* Host optimisation: it exists so the clash scan can be vectorised,
-	   and a device calls clash_scan on setCoords where it lies. */
-	(void)setCoords; (void)ind;
-	return;
-#endif
-
-	int k, n = ind / 3;
+	int k, n = ind / 3, kept = 0;
+	int cap_need = (n + 3) & ~3;
+	const double cutoff2 = (rmax + 2.21) * (rmax + 2.21);
+	double smin[3] = {DBL_MAX, DBL_MAX, DBL_MAX};
+	double smax[3] = {-DBL_MAX, -DBL_MAX, -DBL_MAX};
 
 	g_svalid = 0;
-	g_sn	 = n;
-	g_sn4	 = (n + 3) & ~3;
-	if (n <= 0)
+	g_sn	 = 0;
+	g_sn4	 = 0;
+	if (n <= 0) {
+		for (k = 0; k < 3; k++) {
+			g_smin[k] = DBL_MAX;
+			g_smax[k] = -DBL_MAX;
+		}
+		g_svalid = 1;
 		return;
-	if (g_sn4 > g_scap) {
+	}
+	if (cap_need > g_scap) {
 		double *nx = NULL, *ny = NULL, *nz = NULL;
-		if (posix_memalign((void **)&nx, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
-		    posix_memalign((void **)&ny, 32, (size_t)g_sn4 * sizeof(double)) != 0 ||
-		    posix_memalign((void **)&nz, 32, (size_t)g_sn4 * sizeof(double)) != 0) {
+		if (posix_memalign((void **)&nx, 32, (size_t)cap_need * sizeof(double)) != 0 ||
+		    posix_memalign((void **)&ny, 32, (size_t)cap_need * sizeof(double)) != 0 ||
+		    posix_memalign((void **)&nz, 32, (size_t)cap_need * sizeof(double)) != 0) {
 			free(nx);
 			free(ny);
 			free(nz);
@@ -3964,17 +3997,41 @@ static void clash_soa_build(const double *setCoords, int ind)
 		g_sx   = nx;
 		g_sy   = ny;
 		g_sz   = nz;
-		g_scap = g_sn4;
+		g_scap = cap_need;
 	}
 	if (!g_sx || !g_sy || !g_sz)
 		return;
 	for (k = 0; k < n; k++) {
-		g_sx[k] = setCoords[3 * k];
-		g_sy[k] = setCoords[3 * k + 1];
-		g_sz[k] = setCoords[3 * k + 2];
+		double px = setCoords[3 * k], py = setCoords[3 * k + 1], pz = setCoords[3 * k + 2];
+		double dx = px - cax, dy = py - cay, dz = pz - caz;
+		if (dx * dx + dy * dy + dz * dz <= cutoff2) {
+			g_sx[kept] = px;
+			g_sy[kept] = py;
+			g_sz[kept] = pz;
+			if (px < smin[0]) smin[0] = px;
+			if (py < smin[1]) smin[1] = py;
+			if (pz < smin[2]) smin[2] = pz;
+			if (px > smax[0]) smax[0] = px;
+			if (py > smax[1]) smax[1] = py;
+			if (pz > smax[2]) smax[2] = pz;
+			kept++;
+		}
 	}
-	for (k = n; k < g_sn4; k++)
+	g_sn = kept;
+	g_sn4 = (kept + 3) & ~3;
+	for (k = kept; k < g_sn4; k++)
 		g_sx[k] = g_sy[k] = g_sz[k] = CLASH_PAD;
+	if (kept > 0) {
+		for (k = 0; k < 3; k++) {
+			g_smin[k] = smin[k] - 2.201;
+			g_smax[k] = smax[k] + 2.201;
+		}
+	} else {
+		for (k = 0; k < 3; k++) {
+			g_smin[k] = DBL_MAX;
+			g_smax[k] = -DBL_MAX;
+		}
+	}
 	g_svalid = 1;
 #endif
 }
@@ -4464,8 +4521,6 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	}
 #endif
 
-	clash_soa_build(setCoords, ind);
-
 	int i, j;
 	double n; /* used to normalized vectors */
 	double sideChainCenter[3], bestSideChainCenter[3];
@@ -4473,15 +4528,33 @@ ADCP_DEV_INLINE ADCP_NOINLINE double scoreSideChainNoClash(int nbRot, int nbAtom
 	float CA[3] = {a->ca[0], a->ca[1], a->ca[2]}; /* coordinates from 1crn.pdb:TYR29:CA */
 	float CB[3] = {a->cb[0], a->cb[1], a->cb[2]}; /* coordinates from 1crn.pdb:TYR29:CB */
 	float v1[3], v2[3], v3[3], mat[3][4];	      /* used to compute xform matrix to align canonical rotamer to amino acid */
-#ifdef ADCP_DEVICE
+#ifndef ADCP_DEVICE
+	double residue_rmax = clash_residue_radius(nbRot, nbAtoms, &coords[0][0], a);
+	double clash_ca[3] = {CA[0], CA[1], CA[2]};
+	clash_soa_build(setCoords, ind, clash_ca[0], clash_ca[1], clash_ca[2], residue_rmax);
+#endif
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	double host_suffix[ADCP_SCRATCH_ATOMS + 1];
+	host_suffix[nbAtoms] = 0.0;
+	for (int nn = nbAtoms - 1; nn >= 0; nn--)
+		host_suffix[nn] = host_suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
+#endif
+#if defined(ADCP_DEVICE)
 	float (*tc)[ADCP_SCRATCH_ATOMS][3] = (float (*)[ADCP_SCRATCH_ATOMS][3])((adcp_chain_env(chain_rng) ? adcp_chain_env(chain_rng)->scratch_f32 : adcp_scratch_f32) + ADCP_SCR_F32_OFF_TC);
 	/* scratch table persists across calls; the original's fresh VLA read finite
 	   stack bytes for unwritten entries, the device pool hands back sNaN
 	   patterns instead.  Zero per call so unwritten entries read 0.0. */
 	for (int z = 0; z < ADCP_SCRATCH_ROT * ADCP_SCRATCH_ATOMS * 3; z++)
 		((float *)tc)[z] = 0.0f;
-#else
+#elif defined(USE_SYCL)
 	float tc[ADCP_SCRATCH_ROT][ADCP_SCRATCH_ATOMS][3];	/* list of transformed coordinates */
+#else
+	/* Host hot path: only the winner's first three transformed atoms are ever
+	   read, so the full table is not materialized.  tcw holds them, recomputed
+	   from the final perturbation's matrix after the scan; the matrix entries
+	   are hoisted here so the inner loop and that recompute share them. */
+	float tcw[3][3] = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}};
+	double m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23;
 #endif
 						      /*
 					   #ifndef ADCP_DEVICE
@@ -4587,26 +4660,69 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			}
 		}
 #else
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+		/* Hoist the transform matrix entries: the products still happen in
+		   double, exactly as mat[a][b] * coords[..] did with the float
+		   promoted per term, so the rounded float coordinates do not move. */
+		m00 = mat[0][0]; m01 = mat[0][1]; m02 = mat[0][2]; m03 = mat[0][3];
+		m10 = mat[1][0]; m11 = mat[1][1]; m12 = mat[1][2]; m13 = mat[1][3];
+		m20 = mat[2][0]; m21 = mat[2][1]; m22 = mat[2][2]; m23 = mat[2][3];
+#endif
 		/* suffix[j] = sum of the lower bounds of atoms j..nbAtoms-1.  A rotamer
 		   whose running score already exceeds bestScore minus that remainder
 		   cannot win, so the scan can stop early without changing any result. */
-#ifdef ADCP_DEVICE
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+		double *suffix = host_suffix;
+#elif defined(ADCP_DEVICE)
 		double *suffix = (adcp_chain_env(chain_rng) ? adcp_chain_env(chain_rng)->scratch_f64 : adcp_scratch_f64) + ADCP_SCR_OFF_SUFFIX;
-#else
-		double suffix[ADCP_SCRATCH_ATOMS + 1];
-#endif
 		suffix[nbAtoms] = 0.0;
 		for (int nn = nbAtoms - 1; nn >= 0; nn--)
 			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
+#else
+		double suffix[ADCP_SCRATCH_ATOMS + 1];
+		suffix[nbAtoms] = 0.0;
+		for (int nn = nbAtoms - 1; nn >= 0; nn--)
+			suffix[nn] = suffix[nn + 1] + gridenergy_lower_bound(atypes[nn], charges[nn]);
+#endif
 
 		for (i = 0; i < nbRot; i++) {
 			score		   = 0.0;
 			clash		   = 0;
 			int pruned = 0;	/* set once the bound proves this rotamer cannot win */
+#if defined(ADCP_DEVICE) || defined(USE_SYCL)
 			sideChainCenter[0] = 0.0;
 			sideChainCenter[1] = 0.0;
 			sideChainCenter[2] = 0.0;
+#endif
 			for (j = 0; j < nbAtoms; j++) {
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+				/* Host hot path: transform one atom at a time and stop this
+				   rotamer as soon as the pruning bound proves it cannot win.
+				   The old table kept writing the remaining atoms of a pruned
+				   rotamer only so tc[a->SCRot] would be complete for the
+				   final switch; tcw now covers that. */
+				const double *cr = coords[(i)*nbAtoms+(j)];
+				float tx = (float)(m00 * cr[0] + m01 * cr[1] + m02 * cr[2] + m03);
+				float ty = (float)(m10 * cr[0] + m11 * cr[1] + m12 * cr[2] + m13);
+				float tz = (float)(m20 * cr[0] + m21 * cr[1] + m22 * cr[2] + m23);
+					if (atypes[j] != 3) { // ignore H atoms when calculating center of side chain
+						clash = checkClash(tx, ty, tz, setCoords, ind);
+						if (clash) {
+							score += 6.5;
+							if (score + suffix[j] >= bestScore) {
+								pruned = 1;
+								break;
+							}
+						}
+					}
+
+
+				score += gridenergy_core(&g_map, tx, ty, tz, atypes[j], charges[j]);
+				if (score + suffix[j + 1] >= bestScore) {
+					pruned = 1;	/* cannot beat the incumbent */
+					break;
+				}
+#else
 				//fprintf(stderr, "test type %i score %g \n", atypes[i], score);
 				tc[i][j][0] = mat[0][0] * coords[(i)*nbAtoms+(j)][0] + mat[0][1] * coords[(i)*nbAtoms+(j)][1] + mat[0][2] * coords[(i)*nbAtoms+(j)][2] + mat[0][3];
 				tc[i][j][1] = mat[1][0] * coords[(i)*nbAtoms+(j)][0] + mat[1][1] * coords[(i)*nbAtoms+(j)][1] + mat[1][2] * coords[(i)*nbAtoms+(j)][2] + mat[1][3];
@@ -4651,6 +4767,7 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 				score += gridenergy(tc[i][j][0], tc[i][j][1], tc[i][j][2], atypes[j], charges[j]);
 				if (score + suffix[j + 1] >= bestScore)
 					pruned = 1;	/* cannot beat the incumbent */
+#endif
 			}
 			//fprintf(stderr, "num %d id %c test nbROT %i type %i score %g \n",a->num,a->id, i, atypes[j], score);
 			//if (clash) break;
@@ -4659,20 +4776,42 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			if (!pruned && score < bestScore) {
 				bestScore	       = score;
 				a->SCRot	       = i;
+#if defined(ADCP_DEVICE) || defined(USE_SYCL)
 				bestSideChainCenter[0] = sideChainCenter[0] / nbHeavyAtoms;
 				bestSideChainCenter[1] = sideChainCenter[1] / nbHeavyAtoms;
 				bestSideChainCenter[2] = sideChainCenter[2] / nbHeavyAtoms;
+#endif
 			}
 		}
 #endif
 	}
 
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+	/* The switch below reads the winner's first three transformed atoms.  With
+	   the tc table gone they are recomputed from the final perturbation's
+	   matrix -- exactly the last value the table would have held, since the
+	   table was overwritten on every perturbation. */
+	if (bestScore <= 90000.0) {
+		for (int jj = 0; jj < 3 && jj < nbAtoms; jj++) {
+			const double *cr = coords[(a->SCRot) * nbAtoms + jj];
+			tcw[jj][0] = (float)(m00 * cr[0] + m01 * cr[1] + m02 * cr[2] + m03);
+			tcw[jj][1] = (float)(m10 * cr[0] + m11 * cr[1] + m12 * cr[2] + m13);
+			tcw[jj][2] = (float)(m20 * cr[0] + m21 * cr[1] + m22 * cr[2] + m23);
+		}
+	}
+#endif
+
 	if (bestScore > 90000)
 		return 10.0;
 
+#if !defined(ADCP_DEVICE) && !defined(USE_SYCL)
+#define ADCP_WIN_TC tcw
+#else
+#define ADCP_WIN_TC tc[a->SCRot]
+#endif
 	switch (a->id) {
 	case 'I':
-		a->g[0]	 = (tc[a->SCRot][0][0] + tc[a->SCRot][1][0]) / 2;
+		a->g[0]	 = (ADCP_WIN_TC[0][0] + ADCP_WIN_TC[1][0]) / 2;
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
@@ -4695,14 +4834,14 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
-		a->g[1]	 = (tc[a->SCRot][0][1] + tc[a->SCRot][1][1]) / 2;
-		a->g[2]	 = (tc[a->SCRot][0][2] + tc[a->SCRot][1][2]) / 2;
-		a->g2[0] = tc[a->SCRot][2][0];
-		a->g2[1] = tc[a->SCRot][2][1];
-		a->g2[2] = tc[a->SCRot][2][2];
+		a->g[1]	 = (ADCP_WIN_TC[0][1] + ADCP_WIN_TC[1][1]) / 2;
+		a->g[2]	 = (ADCP_WIN_TC[0][2] + ADCP_WIN_TC[1][2]) / 2;
+		a->g2[0] = ADCP_WIN_TC[2][0];
+		a->g2[1] = ADCP_WIN_TC[2][1];
+		a->g2[2] = ADCP_WIN_TC[2][2];
 		break;
 	case 'S':
-		a->g[0] = tc[a->SCRot][0][0];
+		a->g[0] = ADCP_WIN_TC[0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
@@ -4725,11 +4864,11 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
+		a->g[1] = ADCP_WIN_TC[0][1];
+		a->g[2] = ADCP_WIN_TC[0][2];
 		break;
 	case 'P':
-		a->g[0] = tc[a->SCRot][0][0];
+		a->g[0] = ADCP_WIN_TC[0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
@@ -4752,27 +4891,27 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
+		a->g[1] = ADCP_WIN_TC[0][1];
+		a->g[2] = ADCP_WIN_TC[0][2];
 		break;
 	case 'T':
-		a->g[0]	 = tc[a->SCRot][1][0];
-		a->g[1]	 = tc[a->SCRot][1][1];
-		a->g[2]	 = tc[a->SCRot][1][2];
-		a->g2[0] = tc[a->SCRot][0][0];
-		a->g2[1] = tc[a->SCRot][0][1];
-		a->g2[2] = tc[a->SCRot][0][2];
+		a->g[0]	 = ADCP_WIN_TC[1][0];
+		a->g[1]	 = ADCP_WIN_TC[1][1];
+		a->g[2]	 = ADCP_WIN_TC[1][2];
+		a->g2[0] = ADCP_WIN_TC[0][0];
+		a->g2[1] = ADCP_WIN_TC[0][1];
+		a->g2[2] = ADCP_WIN_TC[0][2];
 		break;
 	case 'V':
-		a->g[0]	 = tc[a->SCRot][1][0];
-		a->g[1]	 = tc[a->SCRot][1][1];
-		a->g[2]	 = tc[a->SCRot][1][2];
-		a->g2[0] = tc[a->SCRot][0][0];
-		a->g2[1] = tc[a->SCRot][0][1];
-		a->g2[2] = tc[a->SCRot][0][2];
+		a->g[0]	 = ADCP_WIN_TC[1][0];
+		a->g[1]	 = ADCP_WIN_TC[1][1];
+		a->g[2]	 = ADCP_WIN_TC[1][2];
+		a->g2[0] = ADCP_WIN_TC[0][0];
+		a->g2[1] = ADCP_WIN_TC[0][1];
+		a->g2[2] = ADCP_WIN_TC[0][2];
 		break;
 	default:
-		a->g[0] = tc[a->SCRot][0][0];
+		a->g[0] = ADCP_WIN_TC[0][0];
 #ifdef ADCP_SIDECHAIN_GUARD
 #ifdef ADCP_DEVICE
 		if (adcp_snap != NULL && adcp_nan != NULL && *adcp_nan < 0 && adcp_snap[173] == 0
@@ -4795,14 +4934,15 @@ printf("  %c %f %f %f\n",VAL.atypes[j], VAL.coords[(i)*nbAtoms+(j)][0],
 			adcp_snap[173] += 1;	/* the clamp fired */
 		}
 #endif
-		a->g[1] = tc[a->SCRot][0][1];
-		a->g[2] = tc[a->SCRot][0][2];
+		a->g[1] = ADCP_WIN_TC[0][1];
+		a->g[2] = ADCP_WIN_TC[0][2];
 		//a->g[0] = bestSideChainCenter[0];
 		//a->g[1] = bestSideChainCenter[1];
 		//a->g[2] = bestSideChainCenter[2];
 		break;
 	}
 
+#undef ADCP_WIN_TC
 	//fprintf(stderr, "score %g \n", bestScore);
 	//free(tc),free(v1),free(v2),free(v3),free(mat);
 
@@ -4819,8 +4959,16 @@ ADCP_DEV_INLINE int checkClash(double x, double y, double z, double *setCoords, 
 
 	cs.sx = g_sx; cs.sy = g_sy; cs.sz = g_sz;
 	cs.n = g_sn; cs.n4 = g_sn4; cs.valid = g_svalid;
+	for (int c = 0; c < 3; c++) {
+		cs.smin[c] = g_smin[c];
+		cs.smax[c] = g_smax[c];
+	}
 	if (cs.valid) {
 #ifdef CLASH_F32_CPU
+		if (x < cs.smin[0] || x > cs.smax[0] ||
+		    y < cs.smin[1] || y > cs.smax[1] ||
+		    z < cs.smin[2] || z > cs.smax[2])
+			return 0;
 		/* Measured 1.63x SLOWER than the fp64 scan on a 40-core Xeon node
 		   (15.2 s -> 24.7 s over 50,000 steps, bit-identical output), so it
 		   is off by default.  A CPU issues fp64 and fp32 at the same rate
@@ -4867,37 +5015,9 @@ ADCP_DEV_INLINE double gridenergy_core(const struct map_state *gmp,
 
 	double abscharge = (charge >= 0. ? charge : -charge);
 	//charge = 0.;
-	int lowGridX		= (int)exactGridX,
-	    lowGridY		= (int)exactGridY,
-	    lowGridZ		= (int)exactGridZ;
-	/* adcp_ge_t is double unless -DADCP_F32_GE asks for the interpolation's
-	   arithmetic in float as well; the conversions then happen here, once per
-	   coordinate, rather than at every map read */
-	adcp_ge_t highFracX	= exactGridX - lowGridX,
-		  highFracY	= exactGridY - lowGridY,
-		  highFracZ	= exactGridZ - lowGridZ;
-	adcp_ge_t lowFracX	= 1. - highFracX,
-		  lowFracY	= 1. - highFracY,
-		  lowFracZ	= 1. - highFracZ;
-	adcp_ge_t lowLowLowFrac	= lowFracX * lowFracY * lowFracZ,
-	       lowLowHighFrac	= lowFracX * lowFracY * highFracZ,
-	       lowHighLowFrac	= lowFracX * highFracY * lowFracZ,
-	       lowHighHighFrac	= lowFracX * highFracY * highFracZ,
-	       highLowLowFrac	= highFracX * lowFracY * lowFracZ,
-	       highLowHighFrac	= highFracX * lowFracY * highFracZ,
-	       highHighLowFrac	= highFracX * highFracY * lowFracZ,
-	       highHighHighFrac = highFracX * highFracY * highFracZ;
-
-	int lowLowLowIndex = getindex_core(gmp, exactGridX, exactGridY, exactGridZ);
+	int lowLowLowIndex = getindex_core(gmp, (int)exactGridX, (int)exactGridY, (int)exactGridZ);
 	if (lowLowLowIndex < 0 || lowLowLowIndex > gmp->gridTotal)
 		return 0;
-	int lowLowHighIndex   = lowLowLowIndex + gmp->planeXY,
-	    lowHighLowIndex   = lowLowLowIndex + gmp->NX,
-	    lowHighHighIndex  = lowLowHighIndex + gmp->NX,
-	    highLowLowIndex   = lowLowLowIndex + 1,
-	    highLowHighIndex  = lowLowHighIndex + 1,
-	    highHighLowIndex  = lowHighLowIndex + 1,
-	    highHighHighIndex = lowHighHighIndex + 1;
 
 	int outofBox	   = 0;
 	double outofBoxPen = 0.0;
@@ -4937,6 +5057,34 @@ fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 	//if (outofBox)
 	//fprintf(stderr, "X %g Y %g Z %g Erg %g \n", exactGridX, exactGridY, exactGridZ, outofBoxPen);
 	if (!outofBox) {
+		int lowGridX	     = (int)exactGridX,
+		    lowGridY	     = (int)exactGridY,
+		    lowGridZ	     = (int)exactGridZ;
+		/* adcp_ge_t is double unless -DADCP_F32_GE asks for the interpolation's
+		   arithmetic in float as well; the conversions then happen here, once per
+		   coordinate, rather than at every map read */
+		adcp_ge_t highFracX = exactGridX - lowGridX,
+			  highFracY = exactGridY - lowGridY,
+			  highFracZ = exactGridZ - lowGridZ;
+		adcp_ge_t lowFracX	= 1. - highFracX,
+			  lowFracY	= 1. - highFracY,
+			  lowFracZ	= 1. - highFracZ;
+		adcp_ge_t lowLowLowFrac = lowFracX * lowFracY * lowFracZ,
+			   lowLowHighFrac = lowFracX * lowFracY * highFracZ,
+			   lowHighLowFrac = lowFracX * highFracY * lowFracZ,
+			   lowHighHighFrac = lowFracX * highFracY * highFracZ,
+			   highLowLowFrac = highFracX * lowFracY * lowFracZ,
+			   highLowHighFrac = highFracX * lowFracY * highFracZ,
+			   highHighLowFrac = highFracX * highFracY * lowFracZ,
+			   highHighHighFrac = highFracX * highFracY * highFracZ;
+
+		int lowLowHighIndex   = lowLowLowIndex + gmp->planeXY,
+		    lowHighLowIndex   = lowLowLowIndex + gmp->NX,
+		    lowHighHighIndex  = lowLowHighIndex + gmp->NX,
+		    highLowLowIndex   = lowLowLowIndex + 1,
+		    highLowHighIndex  = lowLowHighIndex + 1,
+		    highHighLowIndex  = lowHighLowIndex + 1,
+		    highHighHighIndex = lowHighHighIndex + 1;
 #ifdef ADCP_F32_GE
 		/* one cast per map read, but the sum itself is float: this is the
 		   arithmetic the fp64 pipe on Ada is made of */
@@ -4979,22 +5127,22 @@ fprintf(stderr, "X %g Y %g zZ %g Erg %g \n", exactGridX, exactGridY, exactGridZ,
 			      highLowHighFrac * mapvalue[highLowHighIndex] +
 			      highHighLowFrac * mapvalue[highHighLowIndex] +
 			      highHighHighFrac * mapvalue[highHighHighIndex];
-		eStatic	    = charge * (lowLowLowFrac * emapvalue[lowLowLowIndex] +
-					lowLowHighFrac * emapvalue[lowLowHighIndex] +
-					lowHighLowFrac * emapvalue[lowHighLowIndex] +
-					lowHighHighFrac * emapvalue[lowHighHighIndex] +
-					highLowLowFrac * emapvalue[highLowLowIndex] +
-					highLowHighFrac * emapvalue[highLowHighIndex] +
-					highHighLowFrac * emapvalue[highHighLowIndex] +
-					highHighHighFrac * emapvalue[highHighHighIndex]);
-		deSolv	    = abscharge * (lowLowLowFrac * dmapvalue[lowLowLowIndex] +
-					   lowLowHighFrac * dmapvalue[lowLowHighIndex] +
-					   lowHighLowFrac * dmapvalue[lowHighLowIndex] +
-					   lowHighHighFrac * dmapvalue[lowHighHighIndex] +
-					   highLowLowFrac * dmapvalue[highLowLowIndex] +
-					   highLowHighFrac * dmapvalue[highLowHighIndex] +
-					   highHighLowFrac * dmapvalue[highHighLowIndex] +
-					   highHighHighFrac * dmapvalue[highHighHighIndex]);
+		eStatic = charge * (lowLowLowFrac * emapvalue[lowLowLowIndex] +
+				    lowLowHighFrac * emapvalue[lowLowHighIndex] +
+				    lowHighLowFrac * emapvalue[lowHighLowIndex] +
+				    lowHighHighFrac * emapvalue[lowHighHighIndex] +
+				    highLowLowFrac * emapvalue[highLowLowIndex] +
+				    highLowHighFrac * emapvalue[highLowHighIndex] +
+				    highHighLowFrac * emapvalue[highHighLowIndex] +
+				    highHighHighFrac * emapvalue[highHighHighIndex]);
+		deSolv = abscharge * (lowLowLowFrac * dmapvalue[lowLowLowIndex] +
+				      lowLowHighFrac * dmapvalue[lowLowHighIndex] +
+				      lowHighLowFrac * dmapvalue[lowHighLowIndex] +
+				      lowHighHighFrac * dmapvalue[lowHighHighIndex] +
+				      highLowLowFrac * dmapvalue[highLowLowIndex] +
+				      highLowHighFrac * dmapvalue[highLowHighIndex] +
+				      highHighLowFrac * dmapvalue[highHighLowIndex] +
+				      highHighHighFrac * dmapvalue[highHighHighIndex]);
 #endif /* ADCP_F32_GE */
 
 		erg = perAtomtype + deSolv + eStatic;
@@ -5013,13 +5161,14 @@ fprintf(stderr, "index %i exenergy %g atom %g estatic %g des %g \n", i, erg, per
 #endif
 		if (perAtomtype != 0) {
 			#ifndef ADCP_DEVICE
-fprintf(stderr, "exenergy %g atom %g estatic %g des %g %g %g %g %g \n",
-				mapvalue[lowLowLowIndex], mapvalue[lowLowHighIndex],
-				mapvalue[lowHighLowIndex], mapvalue[lowHighHighIndex],
-				mapvalue[highLowLowIndex], mapvalue[highLowHighIndex],
-				mapvalue[highHighLowIndex], mapvalue[highHighHighIndex]);
-#endif
-			#ifndef ADCP_DEVICE
+			int llh = lowLowLowIndex + gmp->planeXY;
+			int lhl = lowLowLowIndex + gmp->NX;
+			int lhh = llh + gmp->NX;
+			fprintf(stderr, "exenergy %g atom %g estatic %g des %g %g %g %g %g \n",
+				mapvalue[lowLowLowIndex], mapvalue[llh],
+				mapvalue[lhl], mapvalue[lhh],
+				mapvalue[lowLowLowIndex + 1], mapvalue[llh + 1],
+				mapvalue[lhl + 1], mapvalue[lhh + 1]);
 fprintf(stderr, "X %g Y %g Z %g \n", exactGridX, exactGridY, exactGridZ);
 #endif
 			#ifndef ADCP_DEVICE

@@ -914,6 +914,7 @@ void ramaprob_initialise()
    header and the device branch never reaches them. */
 static double *g_sx = NULL, *g_sy = NULL, *g_sz = NULL;
 static int g_sn = 0, g_sn4 = 0, g_scap = 0, g_svalid = 0;
+static double g_smin[3], g_smax[3];
 
 #include "energy_device.h"
 
