@@ -73,10 +73,15 @@ struct AcPhiloxRng {
 		}
 	}
 
-	inline void generate()
+	/* One Philox-4x32-10 block for an explicit (key, 64-bit counter) with the
+	   stream salt words fixed to zero.  Shared by generate() and the M4 parallel
+	   tape fill so both emit bit-identical words on every backend. */
+	static inline void philox4x32_block(uint32_t k0, uint32_t k1, uint64_t ctr,
+	                                    uint32_t out[4])
 	{
-		uint32_t c[4] = {ctr[0], ctr[1], ctr[2], ctr[3]};
-		uint32_t k[2] = {key[0], key[1]};
+		uint32_t c[4] = {static_cast<uint32_t>(ctr),
+		                 static_cast<uint32_t>(ctr >> 32), 0u, 0u};
+		uint32_t k[2] = {k0, k1};
 		for (int i = 0; i < 10; ++i) {
 			round(c, k);
 			k[0] += 0x9E3779B9u;
@@ -86,6 +91,12 @@ struct AcPhiloxRng {
 		out[1] = c[1];
 		out[2] = c[2];
 		out[3] = c[3];
+	}
+
+	inline void generate()
+	{
+		const uint64_t counter = (static_cast<uint64_t>(ctr[1]) << 32) | ctr[0];
+		philox4x32_block(key[0], key[1], counter, out);
 		idx = 0;
 		bump();
 	}

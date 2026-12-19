@@ -2,9 +2,11 @@
  *
  * Loads the receptor + peptide through the C99 host bridge, uploads every
  * pointer-free POD table once, and runs the resident chunked MC engine with
- * zero host<->device state copies between chunks.  Auto-selects RepsPerWg=4
- * (WG=128) on a GPU with 32-lane sub-groups and RepsPerWg=1 (WG=32) on the CPU
- * host path.  Supports exact FP64 and pure-FP32 (mode 3) scoring.
+ * zero host<->device state copies between chunks.  Defaults to RepsPerWg=1
+ * (WG=32, one warp = one replica = one work-group with tight loop bounds and 4x
+ * less shared memory) on every device; --wg 128 selects RepsPerWg=4 (WG=128) on
+ * a GPU with 32-lane sub-groups for A/B comparison.  Supports exact FP64 and
+ * pure-FP32 (mode 3) scoring.
  */
 #include <sycl/sycl.hpp>
 
@@ -193,7 +195,8 @@ int main(int argc, char **argv)
 	int sg_size = sg_sizes.empty() ? 0 : (int)sg_sizes.back();
 	for (int s : sg_sizes) if (s == 32) sg_size = 32;
 
-	int reps_per_wg = (gpu && sg_size == 32) ? 4 : 1;
+	int reps_per_wg = 1; /* default: 1 warp = 1 replica = 1 work-group (tight loops, 4x less SMEM) */
+	if (gpu && sg_size == 32 && o.wg == 128) reps_per_wg = 4; /* A/B comparison: --wg 128 */
 	if (o.wg == 32) reps_per_wg = 1;
 	if (!gpu) reps_per_wg = 1; /* CPU host path: one replica per work-group */
 	const int wg = ACPP_MC_LANES * reps_per_wg;

@@ -30,10 +30,13 @@
  *     whole 32-lane sub-group, so divergent MC branches never synchronize
  *     across replicas.  sm_len[0] is fixed once at kernel entry to NAA-1 so
  *     every external evaluation runs an identical sub-group barrier sequence.
- *   - RepsPerWg == 1 (CPU OpenMP / SSCP host, sub-group size < 32, WG = 32):
- *     all 32 lanes belong to the SAME replica, so sycl::group_barrier(group)
- *     is always deadlock-free.  Lane 0 refreshes sm_len[0] = end-start+1 before
- *     the barrier preceding each external evaluation.
+ *   - RepsPerWg == 1 (CPU OpenMP / SSCP host, or GPU with 1 warp = 1 replica =
+ *     1 work-group, WG = 32): all 32 lanes belong to the SAME replica, so
+ *     sycl::group_barrier(group) is always deadlock-free and the external search
+ *     uses tight exact loop bounds (dir < ndir, pert < num_rand, step < len).
+ *     Lane 0 refreshes sm_len[0] = end-start+1 before the barrier preceding each
+ *     external evaluation.  On a 32-lane GPU sub-group this still uses hardware
+ *     warp shuffles and 4x less shared memory than RepsPerWg = 4.
  *
  * Authentic ADCP physics (Opt=1, 0.25, 0.75, 0.0; external=5, non-cyclic):
  *   allowed() Metropolis, move() control flow, transmove()/transopt()/
@@ -88,6 +91,15 @@ struct AcReplicaWork {
 	   the M4a-2 exact-parity replay to reproduce the upstream indMoved() bug. */
 	double ergt[ACPP_MAX_NAA * ACPP_MAX_NAA];
 	AcAA chaint_aa[ACPP_MAX_NAA];
+	/* Opt 1: trial internal-energy matrix captured by mc_internal_delta_team
+	   during the already-parallel 32-lane delta loop and reused verbatim by the
+	   PH_CRANK accept commit.  Global memory, never a stack array across a
+	   barrier (the CBS 24-byte rule). */
+	double trial_erg[ACPP_MAX_NAA][ACPP_MAX_NAA];
+	/* Opt 4: lane-0 Philox tape-batch snapshot consumed by the parallel fill. */
+	uint64_t philox_ctr;
+	uint32_t philox_k0, philox_k1;
+	int philox_need;
 };
 
 /* Verbatim mirror of energy_device.h indMoved(): when start >= end (a
@@ -134,12 +146,6 @@ struct AcPhiloxMoveRng {
 
 template <typename Rng> struct McRngTraits { static constexpr bool is_tape = false; };
 template <> struct McRngTraits<AcMoveTapeRng> { static constexpr bool is_tape = true; };
-
-inline void mc_fill_tape(AcPhiloxMoveRng &rng, int32_t *buf, int n)
-{
-	for (int i = 0; i < n; ++i) buf[i] = rng.p->next_rand31();
-}
-inline void mc_fill_tape(AcMoveTapeRng &, int32_t *, int) { /* tape is rng.draws */ }
 
 /* Direction draw for mod==0: for Philox, consume from move stream; for a shared
    CPU rand() tape (M4a-2), peek draws[cursor] without advancing because
@@ -193,10 +199,23 @@ inline void mc_prep_task(AcReplicaWork &w, const AcAA *src_aa, int naa, int ncha
 	w.task.direction = direction;
 	if constexpr (RepsPerWg == 1) L.sm_len[0] = end - start + 1;
 	if constexpr (!McRngTraits<Rng>::is_tape) {
+		/* Opt 4: exact draw budget (both directions for mod>=1, 3 jitters for
+		   mod=1).  Lane 0 reserves ceil(need/4) whole Philox blocks and flushes
+		   idx so the move stream resumes cleanly after the batch; all 32 lanes
+		   fill w.task.draws in parallel inside the flat phase loop. */
+		const int ndir = (mod == 0) ? 1 : 2;
 		const int nrand = (mod == 1) ? 3 : 1;
-		int need = (end - start + 1) * nrand * 24 + 8;
+		int need = ndir * (end - start + 1) * nrand * 24 + 8;
 		if (need > ACPP_M2_MAX_DRAWS) need = ACPP_M2_MAX_DRAWS;
-		mc_fill_tape(rng, w.task.draws, need);
+		w.philox_need = need;
+		w.philox_k0 = rng.p->key[0];
+		w.philox_k1 = rng.p->key[1];
+		const uint64_t ctr0 = (static_cast<uint64_t>(rng.p->ctr[1]) << 32) | rng.p->ctr[0];
+		w.philox_ctr = ctr0;
+		const uint64_t next = ctr0 + static_cast<uint64_t>((need + 3) / 4);
+		rng.p->ctr[0] = static_cast<uint32_t>(next);
+		rng.p->ctr[1] = static_cast<uint32_t>(next >> 32);
+		rng.p->idx = 4;
 	}
 }
 
@@ -212,6 +231,46 @@ inline void mc_fold_winner(AcReplicaWork &w, AcAA *dst_aa, int start, int end)
 	}
 }
 
+/* Opt 3: bounded copies that touch only the live 0..naa-1 rows/cols (and
+   0..nchains chain-start frames) instead of the full 33-slot blocks.  Every
+   downstream reader (allowed(), mc_recompute_totals, the PDB writer, the M2/M4
+   verifiers) is bounded by naa, so the stale tail is never observed. */
+inline void mc_copy_m3_bounded(AcM3State &dst, const AcM3State &src, int naa, int nchains)
+{
+	dst.NAA = src.NAA;
+	dst.Nchains = src.Nchains;
+	for (int k = 0; k < naa; ++k) dst.aa[k] = src.aa[k];
+	for (int k = 0; k < naa; ++k)
+		for (int a = 0; a < 3; ++a)
+			for (int b = 0; b < 3; ++b) dst.xaa[k][a][b] = src.xaa[k][a][b];
+	for (int c = 0; c <= nchains && c < ACPP_MAX_NAA; ++c)
+		for (int a = 0; a < 3; ++a)
+			for (int b = 0; b < 3; ++b) dst.xaa_prev[c][a][b] = src.xaa_prev[c][a][b];
+	for (int j = 0; j < naa; ++j) dst.erg0[j] = src.erg0[j];
+}
+
+inline void mc_copy_state_bounded(AcPeptideState &dst, const AcPeptideState &src, int naa)
+{
+	dst.NAA = src.NAA;
+	dst.Nchains = src.Nchains;
+	for (int k = 0; k < naa; ++k) dst.aa[k] = src.aa[k];
+	for (int i = 0; i < naa; ++i)
+		for (int j = 0; j < naa; ++j) dst.erg[i][j] = src.erg[i][j];
+	dst.tot_internal = src.tot_internal;
+	dst.loc_energy = src.loc_energy;
+}
+
+inline void mc_copy_frames_bounded(AcReplicaFrames &dst, const AcReplicaFrames &src,
+                                   int naa, int nchains)
+{
+	for (int k = 0; k < naa; ++k)
+		for (int a = 0; a < 3; ++a)
+			for (int b = 0; b < 3; ++b) dst.xaa[k][a][b] = src.xaa[k][a][b];
+	for (int c = 0; c <= nchains && c < ACPP_MAX_NAA; ++c)
+		for (int a = 0; a < 3; ++a)
+			for (int b = 0; b < 3; ++b) dst.xaa_prev[c][a][b] = src.xaa_prev[c][a][b];
+}
+
 /* ---------------------------------------------------- internal delta --- */
 
 /* Trial-minus-current internal energy over the moved segment [start..end],
@@ -220,10 +279,15 @@ inline void mc_fold_winner(AcReplicaWork &w, AcAA *dst_aa, int start, int end)
    pairs, and moved-moved pairs counted once (j > i).  No loop-carried barrier:
    the term loop is barrier-free, so replicas with different segment lengths
    never deadlock on the GPU shuffle path.  Non-crank phases pass start=1/end=0
-   so zero terms are computed while the reduction still runs uniformly. */
-template <typename Real, int RepsPerWg>
+   so zero terms are computed while the reduction still runs uniformly.
+   Opt 1: each computed e1/e2 is also stored into trial_erg (Real precision,
+   widened to double) so the PH_CRANK accept commit reuses it instead of a
+   serial lane-0 double re-evaluation.  The BugCompatIndMoved parity path keeps
+   its own w.ergt semantics and skips these writes. */
+template <typename Real, int RepsPerWg, bool BugCompatIndMoved>
 inline Real mc_internal_delta_team(const AcAA *cur_aa, const AcAA *trial_aa,
                                    const double (*cur_erg)[ACPP_MAX_NAA],
+                                   double (*trial_erg)[ACPP_MAX_NAA],
                                    const AcInternalParams &p, const AcRamaTables &rama,
                                    int naa, int start, int end,
                                    sycl::nd_item<1> it, int rep, int lane, Real *sm_loc)
@@ -244,6 +308,7 @@ inline Real mc_internal_delta_team(const AcAA *cur_aa, const AcAA *trial_aa,
 				Real e1 = energy1_eval<Real>(trial_aa[i], p, vc);
 				if (i >= 2 && i <= naa - 2)
 					e1 += ramabias_eval<Real>(trial_aa[i - 1], trial_aa[i], trial_aa[i + 1], rama);
+				if constexpr (!BugCompatIndMoved) trial_erg[i][i] = static_cast<double>(e1);
 				part += e1 - static_cast<Real>(cur_erg[i][i]);
 			}
 		} else {
@@ -260,6 +325,10 @@ inline Real mc_internal_delta_team(const AcAA *cur_aa, const AcAA *trial_aa,
 				const AcAA &a = ri;
 				const AcAA &b = rj;
 				const Real e2 = energy2_pair_eval<Real>(a, b, p, vc, rama);
+				if constexpr (!BugCompatIndMoved) {
+					trial_erg[i][j] = static_cast<double>(e2);
+					if (mj && j > i) trial_erg[j][i] = static_cast<double>(e2);
+				}
 				part += e2 - static_cast<Real>(cur_erg[i][j]);
 			}
 		}
@@ -327,8 +396,9 @@ inline double mc_rmsd(const AcPeptideState &a, const AcPeptideState &b)
 inline void mc_pool_store(AcReplicaState &r, const AcReplicaFrames &fr, int k,
                           double S, double T)
 {
-	r.pool[k].state = r.cur;
-	r.pool[k].frames = fr;
+	const int naa = r.cur.NAA;
+	mc_copy_state_bounded(r.pool[k].state, r.cur, naa);
+	mc_copy_frames_bounded(r.pool[k].frames, fr, naa, r.cur.Nchains);
 	r.pool[k].rank_s = S;
 	r.pool[k].tot_e = T;
 	r.pool[k].ext_e = r.cur_ext_e;
@@ -338,8 +408,9 @@ inline void mc_pool_store(AcReplicaState &r, const AcReplicaFrames &fr, int k,
 /* copybetween(cur, pool[k]): restore pose + frames + energies from slot k. */
 inline void mc_pool_load(AcReplicaState &r, AcReplicaFrames &fr, int k)
 {
-	r.cur = r.pool[k].state;
-	fr = r.pool[k].frames;
+	const int naa = r.pool[k].state.NAA;
+	mc_copy_state_bounded(r.cur, r.pool[k].state, naa);
+	mc_copy_frames_bounded(fr, r.pool[k].frames, naa, r.pool[k].state.Nchains);
 	mc_recompute_totals(r);
 }
 
@@ -477,7 +548,7 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 			for (int a = 0; a < 3; ++a)
 				for (int b = 0; b < 3; ++b) w.m3in.xaa_prev[c][a][b] = fr.xaa_prev[c][a][b];
 		for (int j = 0; j < naa; ++j) w.m3in.erg0[j] = r.cur.erg[0][j];
-		w.m3trial = w.m3in;
+		mc_copy_m3_bounded(w.m3trial, w.m3in, naa, r.cur.Nchains);
 	};
 
 	/* Enter a Solis-Wets transopt run (lane 0).  next: 4 = recompute S + good
@@ -537,6 +608,24 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 		end = mc_bcast_int(end, shuffle, sg, group, rep, lane, L.sm_bcast);
 		is_crank = mc_bcast_int(is_crank, shuffle, sg, group, rep, lane, L.sm_bcast);
 
+		/* Opt 4: fill the rotamer tape in parallel across all 32 lanes from the
+		   lane-0 Philox snapshot published by the barrier above, then barrier so
+		   lane 0's tape reads see every lane's writes.  Tape replay (parity) skips
+		   this entirely, keeping its barrier sequence unchanged. */
+		if constexpr (!McRngTraits<Rng>::is_tape) {
+			const int need = w.philox_need;
+			const uint64_t ctr0 = w.philox_ctr;
+			const uint32_t pk0 = w.philox_k0, pk1 = w.philox_k1;
+			for (int blk = lane; blk * 4 < need; blk += ACPP_MC_LANES) {
+				uint32_t words[4];
+				AcPhiloxRng::philox4x32_block(pk0, pk1, ctr0 + static_cast<uint64_t>(blk), words);
+				const int base = blk * 4;
+				for (int t = 0; t < 4 && base + t < need; ++t)
+					w.task.draws[base + t] = static_cast<int32_t>(words[t] & 0x7fffffffu);
+			}
+			m2_barrier(shuffle, sg, group);
+		}
+
 		/* ONE unconditional external evaluation. */
 		const int32_t *tape;
 		if constexpr (McRngTraits<Rng>::is_tape) { tape = rng.draws + rng.cursor; }
@@ -560,8 +649,8 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 		/* ONE unconditional internal delta (zero terms for non-crank phases). */
 		const int d_start = is_crank ? start : 1;
 		const int d_end = is_crank ? end : 0;
-		const Real d_int = mc_internal_delta_team<Real, RepsPerWg>(
-			r.cur.aa, w.m3trial.aa, r.cur.erg, p, rama, naa, d_start, d_end,
+		const Real d_int = mc_internal_delta_team<Real, RepsPerWg, BugCompatIndMoved>(
+			r.cur.aa, w.m3trial.aa, r.cur.erg, w.trial_erg, p, rama, naa, d_start, d_end,
 			it, rep, lane, L.sm_loc);
 
 		/* ---- lane-0 result processing + phase advance (no barriers) ---- */
@@ -602,19 +691,17 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 								r.cur.erg[j][i] = q;
 							}
 					} else {
-						const VdwConsts<double> vcd = make_vdw_consts<double>(p);
+						/* Opt 1: reuse the energies mc_internal_delta_team already
+						   computed in parallel across the 32 lanes (Real precision,
+						   captured in w.trial_erg).  No serial lane-0 double
+						   re-evaluation of energy1/ramabias/energy2 here. */
 						for (int k = start; k <= end; ++k) {
-							double e1 = energy1_eval<double>(r.cur.aa[k], p, vcd);
-							if (k >= 2 && k <= naa - 2)
-								e1 += ramabias_eval<double>(r.cur.aa[k - 1], r.cur.aa[k], r.cur.aa[k + 1], rama);
-							r.cur.erg[k][k] = e1;
+							r.cur.erg[k][k] = w.trial_erg[k][k];
 							for (int j = 1; j < naa; ++j) {
 								if (j == k) continue;
 								const bool mj = (j >= start && j <= end);
 								if (mj && j < k) continue; /* counted at (j,k) */
-								const AcAA &a = r.cur.aa[k];
-								const AcAA &b = r.cur.aa[j];
-								const double e2 = energy2_pair_eval<double>(a, b, p, vcd, rama);
+								const double e2 = w.trial_erg[k][j];
 								r.cur.erg[k][j] = e2;
 								r.cur.erg[j][k] = e2;
 							}
@@ -816,7 +903,15 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 							if (r.pool[r.swap_ind].rank_s != 9999.0)
 								r.swap_ind = mc_tournament(r, rng);
 							/* demote the old best slot into the chosen slot. */
-							r.pool[r.swap_ind] = r.pool[ACPP_POOL_SLOTS - 1];
+							AcPoolSlot &dst = r.pool[r.swap_ind];
+							const AcPoolSlot &src = r.pool[ACPP_POOL_SLOTS - 1];
+							const int naa = src.state.NAA;
+							mc_copy_state_bounded(dst.state, src.state, naa);
+							mc_copy_frames_bounded(dst.frames, src.frames, naa, src.state.Nchains);
+							dst.rank_s = src.rank_s;
+							dst.tot_e = src.tot_e;
+							dst.ext_e = src.ext_e;
+							dst.valid = src.valid;
 						}
 						r.target_best = S;
 						r.best_rank_s = S;

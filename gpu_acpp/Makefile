@@ -285,7 +285,7 @@ $(BUILD)/m4_engine_asan.a: $(M4_C_SRCS) $(M4_HEADERS) | $(BUILD)
 $(BUILD)/m4_omp: adcp_acpp_mc.cpp $(M4_HEADERS) $(BUILD)/m4_engine.a | $(BUILD)
 	@t0=$$(date +%s%N); \
 	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off \
-	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@; \
+	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m4-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m4-omp: $(BUILD)/m4_omp
@@ -293,7 +293,7 @@ m4-omp: $(BUILD)/m4_omp
 $(BUILD)/m4_generic: adcp_acpp_mc.cpp $(M4_HEADERS) $(BUILD)/m4_engine.a | $(BUILD)
 	@t0=$$(date +%s%N); \
 	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off \
-	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@; \
+	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m4-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m4-generic: $(BUILD)/m4_generic

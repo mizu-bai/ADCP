@@ -9,11 +9,15 @@
  * shuffles when the sub-group is a full wavefront and with a flat two-barrier
  * local-memory reduction otherwise.
  *
- * Every sycl::group_barrier() below sits at work-group-uniform control flow:
- * the perturbation loop always runs kM2MaxPerts iterations and the residue
- * step loop always runs the work-group's longest range, so replicas with a
- * different mod, num_rand, amino-acid identity or residue count cannot
- * deadlock against each other.
+ * Every sycl::group_barrier() below sits at work-group-uniform control flow.
+ * For RepsPerWg > 1 the perturbation loop always runs kM2MaxPerts iterations,
+ * the direction loop always runs 2, and the residue step loop always runs the
+ * work-group's longest range, so replicas with a different mod, num_rand,
+ * amino-acid identity or residue count cannot deadlock against each other.
+ * For RepsPerWg == 1 all 32 lanes drive the SAME replica, so the loops use tight
+ * exact bounds (dir < ndir, pert < num_rand, step < len): do_score / num_rand /
+ * ndir are uniform across the team, keeping every barrier uniform while skipping
+ * the provably inactive iterations.
  */
 
 #include <sycl/sycl.hpp>
@@ -187,7 +191,7 @@ inline void m2_build_align_matrix_pro(const float N[3], const float CA[3], const
  *   rot[rep]   - SCRot after the call, -1 when no rotamer beat the incumbent
  *   gflag[rep] - 1 when the reference switch ran and g/g2 were written
  *   aux[ab+0..2] - g, aux[ab+3..5] - g2                                   */
-template <typename MapT, typename Real, bool F32Mode, typename Rng>
+template <typename MapT, typename Real, bool F32Mode, bool ExactLoops, typename Rng>
 inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl,
 		     const AcAA &a, int num_rand, bool do_score, Real *coords, int n_coords,
 		     Rng rng, sycl::nd_item<1> it, int rep, int lane,
@@ -225,7 +229,11 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 	}
 	m2_barrier(shuffle, sg, group);
 
-	for (int pert = 0; pert < kM2MaxPerts; ++pert) {
+	/* Opt 2: with one replica per work-group every lane shares do_score/num_rand,
+	   so the exact perturbation count keeps all barriers uniform while skipping
+	   the inactive (and, for G/A/C/PRO-with-do_score-false, all) iterations. */
+	const int max_pert = ExactLoops ? (do_score ? num_rand : 0) : kM2MaxPerts;
+	for (int pert = 0; pert < max_pert; ++pert) {
 		const bool active = do_score && (pert < num_rand);
 
 		/* Lane 0 lays out this perturbation: 3 jitter draws (not for the
@@ -588,8 +596,12 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 		prev_h[rep] = static_cast<Real>(0);
 		prev_cb[rep] = static_cast<Real>(0);
 		if (case_active) {
-			result.state = task.input;
-			for (int k = 0; k < ACPP_MAX_NAA; ++k) {
+			/* Opt 3: copy only the live 0..naa-1 atoms (the erg/sum tail of the
+			   33-slot block is never read by mc_fold_winner or the verifiers). */
+			result.state.NAA = naa;
+			result.state.Nchains = task.input.Nchains;
+			for (int k = 0; k < naa; ++k) result.state.aa[k] = task.input.aa[k];
+			for (int k = 0; k < naa; ++k) {
 				result.ade[k] = 0.0;
 			}
 			result.ext_sum = 0.0;
@@ -647,7 +659,10 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 
 	const int steps = sm_len[0];
 
-	for (int m = 0; m < 2; ++m) {
+	/* Opt 2: one replica per work-group -> exactly ndir directions; otherwise
+	   keep the uniform 2 so divergent replicas share an identical barrier count. */
+	const int max_dir = (RepsPerWg == 1) ? ndir : 2;
+	for (int m = 0; m < max_dir; ++m) {
 		const bool dir_active = case_active && (m < ndir);
 		if (lane == 0) {
 			sm_ind[rep] = sm_fixed[rep];
@@ -668,7 +683,7 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 				&& a.id != 'A' && a.id != 'G' && a.id != 'C';
 			const int n_coords = sm_ind[rep];
 
-			m2_score<MapT, Real, F32Mode>(
+			m2_score<MapT, Real, F32Mode, (RepsPerWg == 1)>(
 				grid, tbl, a, is_pro ? 1 : nrand, do_sc, coord_set, n_coords,
 				rng, it, rep, lane, indices, aux, scores, ords, best, rot,
 				win, last, center, cursor, gflag);
