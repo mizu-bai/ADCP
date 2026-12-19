@@ -245,6 +245,24 @@ int main(int argc, char **argv)
 	grid_f64.upload(q, meta, maps);
 	grid_f32.upload(q, meta, maps);
 
+	/* Mode 3 all-float grid view: same f32 map buffers, float geometry. */
+	adcp_acpp::DeviceGridViewF32 view_f32{};
+	view_f32.NX = meta.NX; view_f32.NY = meta.NY; view_f32.NZ = meta.NZ;
+	view_f32.planeXY = meta.planeXY;
+	view_f32.gridTotal = meta.gridTotal;
+	view_f32.centerX = static_cast<float>(meta.centerX);
+	view_f32.centerY = static_cast<float>(meta.centerY);
+	view_f32.centerZ = static_cast<float>(meta.centerZ);
+	view_f32.invSpacing = static_cast<float>(meta.invSpacing);
+	view_f32.gridHalfX = static_cast<float>(meta.gridHalfX);
+	view_f32.gridHalfY = static_cast<float>(meta.gridHalfY);
+	view_f32.gridHalfZ = static_cast<float>(meta.gridHalfZ);
+	view_f32.gridMaxX = static_cast<float>(meta.gridMaxX);
+	view_f32.gridMaxY = static_cast<float>(meta.gridMaxY);
+	view_f32.gridMaxZ = static_cast<float>(meta.gridMaxZ);
+	for (int t = 0; t < ACPP_NUM_ATOM_MAPS; ++t) view_f32.atom_maps[t] = grid_f32.atom_buf[t];
+	view_f32.ed_map = grid_f32.ed_buf;
+
 	AcRotamerTable *d_tbl = sycl::malloc_device<AcRotamerTable>(1, q);
 	AcSideChainTask *d_tasks = sycl::malloc_device<AcSideChainTask>(tasks.size(), q);
 	AcSideChainResult *d_res = sycl::malloc_device<AcSideChainResult>(tasks.size(), q);
@@ -304,6 +322,27 @@ int main(int argc, char **argv)
 		print_stats(tag_names[t], evaluate_parity(tasks, ref_results, got.data(), 5e-3, 1e-4, t));
 	}
 
+	/* --- Mode 3: Pure FP32 (zero double ops in the inner rotamer loop, WG=128) --- */
+	std::memset(got.data(), 0, got.size() * sizeof(AcSideChainResult));
+	adcp_acpp::launch_score_sidechain_f32_phase0<4>(
+		q, view_f32, d_tbl, d_tasks, d_res, hdr.num_tasks).wait();
+	q.memcpy(got.data(), d_res, got.size() * sizeof(AcSideChainResult)).wait();
+
+	std::printf("\n[Mode 3] Pure-FP32 (f32 grid coords/trilinear/clash/score, WG=128) vs CPU fp64:\n");
+	auto st3 = evaluate_parity(tasks, ref_results, got.data(), 5e-3, 1e-4);
+	print_stats("ALL TASKS", st3);
+	for (int t = 0; t < 4; ++t) {
+		print_stats(tag_names[t], evaluate_parity(tasks, ref_results, got.data(), 5e-3, 1e-4, t));
+	}
+	if (st3.rot_mismatch != 0 || st3.score_fail != 0 || st3.coord_fail != 0) {
+		std::printf("  >>> FAIL: Pure-FP32 parity failed (rot=%d, score=%d, coord=%d)\n",
+		            st3.rot_mismatch, st3.score_fail, st3.coord_fail);
+		overall_exit = 1;
+	} else {
+		std::printf("  >>> PASS: 100.00%% rotamer agreement, score_max=%.3e < 5e-3, coord_max=%.3e < 1e-4\n",
+		            st3.max_score_err, st3.max_coord_err);
+	}
+
 	/* --- Throughput Micro-Benchmark (tiled to R=256 and R=512 replicas) --- */
 	if (bench_iters > 0) {
 		std::printf("\n[Benchmark] Throughput (%d iterations per batch size, Mode 2 FP32 WG=128):\n", bench_iters);
@@ -323,6 +362,39 @@ int main(int argc, char **argv)
 			for (int it = 0; it < bench_iters; ++it) {
 				adcp_acpp::launch_score_sidechain_phase0<float, float, true, true, 4>(
 					q, grid_f32.view, d_tbl, d_bt, d_br, bs);
+			}
+			q.wait();
+			auto t1 = std::chrono::steady_clock::now();
+			const double sec = std::chrono::duration<double>(t1 - t0).count();
+			const double evals_per_sec = (static_cast<double>(bs) * bench_iters) / sec;
+			const double us_per_batch = (sec * 1e6) / bench_iters;
+			std::printf("  R=%4d : %8.1f us/batch | %10.1f residue-evals/s (total %.3f s)\n",
+			            bs, us_per_batch, evals_per_sec, sec);
+
+			sycl::free(d_bt, q);
+			sycl::free(d_br, q);
+		}
+	}
+
+	/* --- Mode 3 Pure-FP32 Throughput Micro-Benchmark (tiled R=64/256/512) --- */
+	if (bench_iters > 0) {
+		std::printf("\n[Benchmark] Throughput (%d iterations per batch size, Mode 3 Pure-FP32 WG=128):\n", bench_iters);
+		const int batch_sizes[3] = {64, 256, 512};
+		for (int bs : batch_sizes) {
+			std::vector<AcSideChainTask> tiled(static_cast<size_t>(bs));
+			for (int k = 0; k < bs; ++k) tiled[k] = tasks[static_cast<size_t>(k) % tasks.size()];
+			AcSideChainTask *d_bt = sycl::malloc_device<AcSideChainTask>(bs, q);
+			AcSideChainResult *d_br = sycl::malloc_device<AcSideChainResult>(bs, q);
+			q.memcpy(d_bt, tiled.data(), static_cast<size_t>(bs) * sizeof(AcSideChainTask)).wait();
+
+			/* Warmup */
+			adcp_acpp::launch_score_sidechain_f32_phase0<4>(
+				q, view_f32, d_tbl, d_bt, d_br, bs).wait();
+
+			auto t0 = std::chrono::steady_clock::now();
+			for (int it = 0; it < bench_iters; ++it) {
+				adcp_acpp::launch_score_sidechain_f32_phase0<4>(
+					q, view_f32, d_tbl, d_bt, d_br, bs);
 			}
 			q.wait();
 			auto t1 = std::chrono::steady_clock::now();
