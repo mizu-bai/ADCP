@@ -47,10 +47,26 @@ typedef struct AcHostDocking {
 	char seq[256];
 } AcHostDocking;
 
+/* Per-replica initial pose and frames (independent seed + r initialization,
+   matching launching R independent CPU ADCP runs with -s (seed + r)). */
+typedef struct AcReplicaInit {
+	AcPeptideState start;
+	AcReplicaFrames frames;
+	double ext_energy;
+	double tot_internal;
+} AcReplicaInit;
+
 /* Initialize the docking environment from a prepared receptor directory.
    Returns 0 on success, nonzero on failure (message on stderr). */
 int acpp_host_init_docking(const char *testdir, const char *seq, unsigned seed,
                            AcHostDocking *out);
+
+/* Initialize the docking environment once (receptor maps, rotamers, tables)
+   and generate n_replicas independent starting poses with seeds seed + r
+   (r = 0..n_replicas-1).  Also populates out->start/frames from replica 0. */
+int acpp_host_init_docking_multi(const char *testdir, const char *seq,
+                                 unsigned seed, int n_replicas,
+                                 AcHostDocking *out, AcReplicaInit *reps_out);
 
 /* Release heap resources owned by the docking environment. */
 void acpp_host_free_docking(AcHostDocking *d);

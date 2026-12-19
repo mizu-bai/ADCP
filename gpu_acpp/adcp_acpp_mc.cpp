@@ -39,6 +39,7 @@ struct Options {
 	int wg = 0;
 	std::string out;
 	bool bench = false;
+	bool same_init = false;
 };
 
 Options parse(int argc, char **argv)
@@ -58,6 +59,7 @@ Options parse(int argc, char **argv)
 		else if (a == "--wg") o.wg = std::atoi(next().c_str());
 		else if (a == "--out") o.out = next();
 		else if (a == "--bench") o.bench = true;
+		else if (a == "--same-init") o.same_init = true;
 		else { std::fprintf(stderr, "unknown option: %s\n", a.c_str()); std::exit(2); }
 	}
 	return o;
@@ -70,7 +72,8 @@ struct RunResult {
 };
 
 template <typename MapT, typename Real, bool F32Mode, int RepsPerWg>
-RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfig cfg,
+RunResult run_engine(sycl::queue &q, const AcHostDocking &init,
+                     const std::vector<AcReplicaInit> &rep_inits, int R, AcMcConfig cfg,
                      unsigned seed, std::vector<AcReplicaState> &reps_out)
 {
 	RunResult rr;
@@ -81,28 +84,31 @@ RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfi
 	   Built in FP64 then packed once to the device precision (identity for FP64). */
 	std::vector<typename T::ReplicaState> reps;
 	reps.reserve(R);
-	std::vector<typename T::Frames> frames(R, acpp_pack_frames<Real>(init.frames));
+	std::vector<typename T::Frames> frames;
+	frames.reserve(R);
 	std::vector<AcReplicaWorkT<Real>> work(R);
-	const double T0 = init.tot_internal + init.ext_energy;
-	const double S0 = 0.25 * T0 + 0.75 * init.ext_energy;
 	for (int r = 0; r < R; ++r) {
-		AcReplicaState s{init.start, init.start, AcPhiloxRng(seed, (uint32_t)r),
-		                 init.tot_internal, init.ext_energy, {0},
+		const AcReplicaInit &ri = rep_inits[rep_inits.size() == (size_t)R ? (size_t)r : 0];
+		const double T0 = ri.tot_internal + ri.ext_energy;
+		const double S0 = 0.25 * T0 + 0.75 * ri.ext_energy;
+		AcReplicaState s{ri.start, ri.start, AcPhiloxRng(seed, (uint32_t)r),
+		                 ri.tot_internal, ri.ext_energy, {0},
 		                 0, 0, 0, 0, {0}, ACPP_POOL_EMPTY,
 		                 cfg.ext_k_start, cfg.ext_k_end, ACPP_POOL_EMPTY, S0,
 		                 0, 0, 0, 0, 0, 0, 0, 0, 0};
-		for (int j = 0; j < ACPP_MAX_NAA; ++j) s.cur_ade[j] = init.start.erg[0][j];
+		for (int j = 0; j < ACPP_MAX_NAA; ++j) s.cur_ade[j] = ri.start.erg[0][j];
 		/* All 11 slots start empty (rank_s = 9999) holding the init pose+frames,
 		   exactly like adcp_mc_loop's swapChains/swapEnergy initialization. */
 		for (int k = 0; k < ACPP_POOL_SLOTS; ++k) {
-			s.pool[k].state = init.start;
-			s.pool[k].frames = init.frames;
+			s.pool[k].state = ri.start;
+			s.pool[k].frames = ri.frames;
 			s.pool[k].rank_s = ACPP_POOL_EMPTY;
 			s.pool[k].tot_e = 0.0;
 			s.pool[k].ext_e = 0.0;
 			s.pool[k].valid = 0;
 		}
 		reps.push_back(acpp_pack_replica<Real>(s));
+		frames.push_back(acpp_pack_frames<Real>(ri.frames));
 	}
 
 	/* Device uploads (one time). */
@@ -203,7 +209,10 @@ int main(int argc, char **argv)
 	}
 
 	AcHostDocking init;
-	if (acpp_host_init_docking(o.dir.c_str(), o.seq.c_str(), o.seed, &init) != 0) {
+	const int n_init = o.same_init ? 1 : o.replicas;
+	std::vector<AcReplicaInit> rep_inits((size_t)n_init);
+	if (acpp_host_init_docking_multi(o.dir.c_str(), o.seq.c_str(), o.seed,
+	                                 n_init, &init, rep_inits.data()) != 0) {
 		std::fprintf(stderr, "host init failed\n");
 		return 1;
 	}
@@ -239,11 +248,11 @@ int main(int argc, char **argv)
 	std::vector<AcReplicaState> reps;
 	RunResult rr;
 	if (fp32) {
-		if (reps_per_wg == 4) rr = run_engine<float, float, true, 4>(q, init, o.replicas, cfg, o.seed, reps);
-		else rr = run_engine<float, float, true, 1>(q, init, o.replicas, cfg, o.seed, reps);
+		if (reps_per_wg == 4) rr = run_engine<float, float, true, 4>(q, init, rep_inits, o.replicas, cfg, o.seed, reps);
+		else rr = run_engine<float, float, true, 1>(q, init, rep_inits, o.replicas, cfg, o.seed, reps);
 	} else {
-		if (reps_per_wg == 4) rr = run_engine<double, double, false, 4>(q, init, o.replicas, cfg, o.seed, reps);
-		else rr = run_engine<double, double, false, 1>(q, init, o.replicas, cfg, o.seed, reps);
+		if (reps_per_wg == 4) rr = run_engine<double, double, false, 4>(q, init, rep_inits, o.replicas, cfg, o.seed, reps);
+		else rr = run_engine<double, double, false, 1>(q, init, rep_inits, o.replicas, cfg, o.seed, reps);
 	}
 
 	/* Aggregate statistics. */

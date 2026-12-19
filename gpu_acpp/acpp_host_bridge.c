@@ -11,6 +11,7 @@
 #undef main
 
 #include "../metropolis.h"
+#include <fcntl.h>
 #include "acpp_host_bridge.h"
 
 /* crankshaft() is defined in the engine but not exposed in a public header. */
@@ -155,9 +156,32 @@ static void ac_aa_to_aa(AA *d, const AcAA *s)
 /* Initialization                                                      */
 /* ------------------------------------------------------------------ */
 
-int acpp_host_init_docking(const char *testdir, const char *seq, unsigned seed,
-                           AcHostDocking *out)
+static void pack_chain_init(const Chain *chain, AcReplicaInit *dst)
 {
+	memset(dst, 0, sizeof(*dst));
+	dst->start.NAA = chain->NAA;
+	dst->start.Nchains = chain->Nchains;
+	for (int i = 0; i < chain->NAA && i < ACPP_MAX_NAA; i++)
+		pack_aa_bridge(&dst->start.aa[i], &chain->aa[i]);
+	for (int i = 0; i < chain->NAA && i < ACPP_MAX_NAA; i++)
+		for (int j = 0; j < chain->NAA && j < ACPP_MAX_NAA; j++)
+			dst->start.erg[i][j] = chain->erg[i * chain->NAA + j];
+	dst->ext_energy = chain->erg[0];
+	dst->tot_internal = totenergy((Chain *)chain) - extenergy((Chain *)chain)
+	                    - chain->erg[(chain->NAA - 1) * chain->NAA + 0];
+	dst->start.tot_internal = dst->tot_internal;
+	dst->start.loc_energy = locenergy((Chain *)chain);
+	for (int i = 0; i < chain->NAA && i < ACPP_MAX_NAA; i++)
+		memcpy(dst->frames.xaa[i], chain->xaa[i], sizeof(dst->frames.xaa[i]));
+	for (int c = 0; c <= chain->Nchains && c < ACPP_MAX_NAA; c++)
+		memcpy(dst->frames.xaa_prev[c], chain->xaa_prev[c], sizeof(dst->frames.xaa_prev[c]));
+}
+
+int acpp_host_init_docking_multi(const char *testdir, const char *seq,
+                                 unsigned seed, int n_replicas,
+                                 AcHostDocking *out, AcReplicaInit *reps_out)
+{
+	if (n_replicas < 1) return 1;
 	memset(out, 0, sizeof(*out));
 	if (chdir(testdir) != 0) { perror("chdir(testdir)"); return 1; }
 
@@ -212,72 +236,79 @@ int acpp_host_init_docking(const char *testdir, const char *seq, unsigned seed,
 	out->grid.gridHalfX = g_map.gridHalfX; out->grid.gridHalfY = g_map.gridHalfY; out->grid.gridHalfZ = g_map.gridHalfZ;
 	out->grid.gridMaxX = g_map.gridMaxX; out->grid.gridMaxY = g_map.gridMaxY; out->grid.gridMaxZ = g_map.gridMaxZ;
 
-	/* Build the peptide from the sequence with ADCP's own builder. */
-	Chain chain; memset(&chain, 0, sizeof(chain));
-	Chaint chaint; memset(&chaint, 0, sizeof(chaint));
-	Biasmap biasmap; memset(&biasmap, 0, sizeof(biasmap));
-	build_base(&chain, &chaint, &sim, seq, seed);
-	finish_chain_setup(&chain, &sim, &biasmap);
-	initialize(&chain, &chaint, &sim);
-	srand(seed);
-	energy_matrix_calculate(&chain, &biasmap, &sim.protein_model);
-
-	out->move.use_gamma_atoms = sim.protein_model.use_gamma_atoms;
-	out->move.fix_chi_angles = sim.protein_model.fix_chi_angles;
-	out->move.fix_CA_atoms = sim.protein_model.fix_CA_atoms;
-	out->move.external_type = sim.protein_model.external_potential_type;
-	out->move.ampl = sim.amplitude;
-
-	/* Populate the crankshaft segment lookup table on a throwaway move,
-	   saving and restoring the live chain so the starting pose is intact. */
+	/* Populate the crankshaft segment lookup table once on a throwaway chain
+	   so per-replica RNG streams below are never disturbed by srand(1). */
 	{
-		AA saved_aa[ACPP_MAX_NAA];
-		double saved_xaa[ACPP_MAX_NAA][3][3];
-		double saved_xprev[ACPP_MAX_NAA][3][3];
-		double saved_erg[ACPP_MAX_NAA * ACPP_MAX_NAA];
-		memcpy(saved_aa, chain.aa, (size_t)chain.NAA * sizeof(AA));
-		memcpy(saved_xaa, chain.xaa, (size_t)chain.NAA * sizeof(triplet));
-		memcpy(saved_xprev, chain.xaa_prev, (size_t)(chain.Nchains + 1) * sizeof(triplet));
-		memcpy(saved_erg, chain.erg, (size_t)(chain.NAA * chain.NAA) * sizeof(double));
+		Chain tmp_c; memset(&tmp_c, 0, sizeof(tmp_c));
+		Chaint tmp_t; memset(&tmp_t, 0, sizeof(tmp_t));
+		Biasmap tmp_b; memset(&tmp_b, 0, sizeof(tmp_b));
+		build_base(&tmp_c, &tmp_t, &sim, seq, seed);
+		finish_chain_setup(&tmp_c, &sim, &tmp_b);
+		initialize(&tmp_c, &tmp_t, &sim);
+		energy_matrix_calculate(&tmp_c, &tmp_b, &sim.protein_model);
+		out->naa = tmp_c.NAA;
+		out->nchains = tmp_c.Nchains;
+		out->n_res = tmp_c.NAA - 1;
+		out->move.use_gamma_atoms = sim.protein_model.use_gamma_atoms;
+		out->move.fix_chi_angles = sim.protein_model.fix_chi_angles;
+		out->move.fix_CA_atoms = sim.protein_model.fix_CA_atoms;
+		out->move.external_type = sim.protein_model.external_potential_type;
+		out->move.ampl = sim.amplitude;
 		sim.MC_lookup_table_filled = 0;
-		precopy_chaint(&chain, &chaint);
+		precopy_chaint(&tmp_c, &tmp_t);
 		srand(1);
 		double currE = 0.0;
-		crankshaft(&chain, &chaint, &biasmap, 0.5, 0.0, &currE, &sim);
-		const int N = (chain.NAA - 1) + chain.Nchains;
+		crankshaft(&tmp_c, &tmp_t, &tmp_b, 0.5, 0.0, &currE, &sim);
+		const int N = (tmp_c.NAA - 1) + tmp_c.Nchains;
 		memcpy(out->move.mc_table, sim.MC_lookup_table, (size_t)(4 * N) * sizeof(int32_t));
 		memcpy(out->move.mc_table_n, sim.MC_lookup_table_n, sizeof(out->move.mc_table_n));
-		memcpy(chain.aa, saved_aa, (size_t)chain.NAA * sizeof(AA));
-		memcpy(chain.xaa, saved_xaa, (size_t)chain.NAA * sizeof(triplet));
-		memcpy(chain.xaa_prev, saved_xprev, (size_t)(chain.Nchains + 1) * sizeof(triplet));
-		memcpy(chain.erg, saved_erg, (size_t)(chain.NAA * chain.NAA) * sizeof(double));
+		freemem_chain(&tmp_c);
+		freemem_chaint(&tmp_t);
+		if (tmp_b.distb) free(tmp_b.distb);
 	}
 
-	/* Initial transmutate places the peptide into the binding pocket. */
-	precopy_chaint(&chain, &chaint);
-	double temp = 0.0;
-	transmutate(&chain, &chaint, &biasmap, 0, 0, &temp, &sim);
-
-	/* Pack the starting pose and frames. */
-	out->naa = chain.NAA;
-	out->nchains = chain.Nchains;
-	out->n_res = chain.NAA - 1;
-	out->start.NAA = chain.NAA;
-	out->start.Nchains = chain.Nchains;
-	for (int i = 0; i < chain.NAA && i < ACPP_MAX_NAA; i++)
-		pack_aa_bridge(&out->start.aa[i], &chain.aa[i]);
-	for (int i = 0; i < chain.NAA && i < ACPP_MAX_NAA; i++)
-		for (int j = 0; j < chain.NAA && j < ACPP_MAX_NAA; j++)
-			out->start.erg[i][j] = chain.erg[i * chain.NAA + j];
-	out->ext_energy = chain.erg[0];
-	out->tot_internal = totenergy(&chain) - extenergy(&chain)
-	                    - chain.erg[(chain.NAA - 1) * chain.NAA + 0];
-	out->start.tot_internal = out->tot_internal;
-	out->start.loc_energy = locenergy(&chain);
-	for (int i = 0; i < chain.NAA && i < ACPP_MAX_NAA; i++)
-		memcpy(out->frames.xaa[i], chain.xaa[i], sizeof(out->frames.xaa[i]));
-	for (int c = 0; c <= chain.Nchains && c < ACPP_MAX_NAA; c++)
-		memcpy(out->frames.xaa_prev[c], chain.xaa_prev[c], sizeof(out->frames.xaa_prev[c]));
+	/* Generate independent starting conformations and transmutate placements
+	   for each replica using seed + r (matching independent CPU ADCP runs). */
+	int saved_stderr = -1;
+	int devnull_fd = -1;
+	for (int r = 0; r < n_replicas; r++) {
+		if (r == 1 && n_replicas > 1) {
+			fflush(stderr);
+			saved_stderr = dup(STDERR_FILENO);
+			devnull_fd = open("/dev/null", O_WRONLY);
+			if (saved_stderr >= 0 && devnull_fd >= 0) dup2(devnull_fd, STDERR_FILENO);
+		}
+		const unsigned rseed = seed + (unsigned)r;
+		Chain chain; memset(&chain, 0, sizeof(chain));
+		Chaint chaint; memset(&chaint, 0, sizeof(chaint));
+		Biasmap biasmap; memset(&biasmap, 0, sizeof(biasmap));
+		build_base(&chain, &chaint, &sim, seq, rseed);
+		finish_chain_setup(&chain, &sim, &biasmap);
+		initialize(&chain, &chaint, &sim);
+		srand(rseed);
+		energy_matrix_calculate(&chain, &biasmap, &sim.protein_model);
+		precopy_chaint(&chain, &chaint);
+		double temp = 0.0;
+		transmutate(&chain, &chaint, &biasmap, 0, 0, &temp, &sim);
+		AcReplicaInit ri;
+		pack_chain_init(&chain, &ri);
+		if (reps_out) reps_out[r] = ri;
+		if (r == 0) {
+			out->start = ri.start;
+			out->frames = ri.frames;
+			out->ext_energy = ri.ext_energy;
+			out->tot_internal = ri.tot_internal;
+		}
+		freemem_chain(&chain);
+		freemem_chaint(&chaint);
+		if (biasmap.distb) free(biasmap.distb);
+	}
+	if (saved_stderr >= 0) {
+		fflush(stderr);
+		dup2(saved_stderr, STDERR_FILENO);
+		close(saved_stderr);
+	}
+	if (devnull_fd >= 0) close(devnull_fd);
 
 	/* Copy the nine transformed maps for device upload. */
 	size_t npts = (size_t)g_map.NX * g_map.NY * g_map.NZ;
@@ -290,14 +321,17 @@ int acpp_host_init_docking(const char *testdir, const char *seq, unsigned seed,
 
 	g_pdb_model = sim.protein_model;
 
-	freemem_chain(&chain);
-	freemem_chaint(&chaint);
-	if (biasmap.distb) free(biasmap.distb);
 	free(sim.prm);
 	gridmap_free_host();
 	return 0;
 }
 
+int acpp_host_init_docking(const char *testdir, const char *seq, unsigned seed,
+                           AcHostDocking *out)
+{
+	AcReplicaInit ri;
+	return acpp_host_init_docking_multi(testdir, seq, seed, 1, out, &ri);
+}
 void acpp_host_free_docking(AcHostDocking *d)
 {
 	if (d->maps) { free(d->maps); d->maps = NULL; }
