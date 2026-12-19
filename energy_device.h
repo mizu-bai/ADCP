@@ -3104,7 +3104,19 @@ ADCP_DEV_INLINE int reModNum(int a, int mod)
 /* Leaf of reModNum(), moved after it. */
 ADCP_DEV_INLINE int indMoved(int ind, int start, int end)
 {
-	if (start >= end) {
+	if (start == end) {
+		/* Single-residue move: a terminal pivot with len == 0 (the start++
+		   or end-- pivot adjustment collapses the interval) or a len == 0
+		   chain-break pivot.  Only the pivot residue itself moves.  The old
+		   code folded this into the start >= end wraparound branch below,
+		   whose complement test (ind > end && ind < start) is empty when
+		   start == end -- so it reported EVERY residue as moved.  allowed()
+		   then skipped the (start, j) pairs in loss and committed stale
+		   chaint->ergt over chain->erg, and ADenergyNoClash() dropped the
+		   unmoved residues' CB/G1/G2 atoms from coordsSet. */
+		return ind == start ? 1 : 0;
+	} else if (start > end) {
+		/* Cyclic wraparound: moved set is [start..NAA-1] U [1..end]. */
 		if (ind > end && ind < start)
 			return 0;
 		else
@@ -5633,15 +5645,26 @@ ADCP_DEV_INLINE ADCP_NOINLINE int allowed(Chain *chain, Chaint *chaint, Biasmap 
 						q += ramabias(chaint->aat + chain->NAA - 1, chaint->aat + 1, chaint->aat + 2);
 					else if (j == 1 && linked)
 						q += ramabias(chaint->aat + chain->NAA - 1, chaint->aat + 1, chain->aa + 2);
-					else if (j == 1)
+					else if (j == 1 && indMoved(2, start, reModNum(end, chain->NAA - 1)))
 						q += ramabias(chain->aa + chain->NAA - 1, chaint->aat + 1, chaint->aat + 2);
+					else if (j == 1)
+						/* residue 2 unmoved (single-residue N-terminal pivot): read the
+					   committed neighbor, not the stale trial copy. */
+						q += ramabias(chain->aa + chain->NAA - 1, chaint->aat + 1, chain->aa + 2);
 					else if (j == chain->NAA - 1 && indMoved(chain->NAA - 1, start, reModNum(end, chain->NAA - 1)) && linked)
 						q += ramabias(chaint->aat + j - 1, chaint->aat + j, chaint->aat + 1);
 					else if (j == chain->NAA - 1 && linked)
 						q += ramabias(chain->aa + j - 1, chaint->aat + j, chaint->aat + 1);
-					else
+					else if (indMoved(chain->NAA - 2, start, reModNum(end, chain->NAA - 1)))
 						q += ramabias(chaint->aat + j - 1, chaint->aat + j, chain->aa + 1);
-				} else if (i == start)
+					else
+						/* residue NAA-2 unmoved (single-residue C-terminal pivot): read
+					   the committed neighbor, not the stale trial copy. */
+						q += ramabias(chain->aa + j - 1, chaint->aat + j, chain->aa + 1);
+				} else if (i == start && i == end)
+					/* interior single-residue move: both neighbors are unmoved. */
+					q += ramabias(chain->aa + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chain->aa + reModNum(i + 1, chain->NAA - 1));
+				else if (i == start)
 					q += ramabias(chain->aa + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chaint->aat + reModNum(i + 1, chain->NAA - 1));
 				else if (i == end)
 					q += ramabias(chaint->aat + reModNum(i - 1, chain->NAA - 1), chaint->aat + reModNum(i, chain->NAA - 1), chain->aa + reModNum(i + 1, chain->NAA - 1));
@@ -6856,8 +6879,14 @@ ADCP_DEV_INLINE ADCP_NOINLINE int crankshaftcyclic(Chain *chain, Chaint *chaint,
 	toss = adcp_rand(chain);
 	/* segment length */
 	len = toss & 0x3; /* segment length minus one */
-	if (len > chain->NAA - 2)
-		len = chain->NAA - 2;
+	/* A segment of len+1 == NAA-1 bonds wraps the moved interval onto its own
+	   start (reModNum(end, NAA-1) == start), which makes the rotation axis
+	   CA(start)-CA(start) zero and the whole trial NaN.  Cap the segment so the
+	   interval stays representable; this only binds for NAA <= 5. */
+	if (len > chain->NAA - 3)
+		len = chain->NAA - 3;
+	if (len < 0)
+		len = 0;
 
 	/* segment start */
 	start = reModNum(adcp_rand(chain), chain->NAA - 1);
