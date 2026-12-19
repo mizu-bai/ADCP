@@ -103,14 +103,14 @@ ref-m1: $(BUILD)/m1_cases.bin
 
 $(BUILD)/m1_omp: m1_acpp.cpp $(M1_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
-	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m1_acpp.cpp -o $@; \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m1_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m1-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m1-omp: $(BUILD)/m1_omp
 
 $(BUILD)/m1_generic: m1_acpp.cpp $(M1_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
-	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m1_acpp.cpp -o $@; \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m1_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m1-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m1-generic: $(BUILD)/m1_generic
@@ -144,7 +144,7 @@ M2_HEADERS  := acpp_energy_external.hpp acpp_energy_external_types.h \
 $(BUILD)/m2_ref: m2_ref.c $(M2_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
 	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 $(M2_REF_SRCS) -Wl,--wrap=rand \
-		-lm -lrt -o $@; \
+		-lm -lrt -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m2-ref compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 $(BUILD)/m2_cases.bin: $(BUILD)/m2_ref
@@ -155,14 +155,14 @@ ref-m2: $(BUILD)/m2_cases.bin
 $(BUILD)/m2_omp: m2_acpp.cpp $(M2_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
 	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off \
-		m2_acpp.cpp -o $@; \
+		m2_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m2-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m2-omp: $(BUILD)/m2_omp
 
 $(BUILD)/m2_generic: m2_acpp.cpp $(M2_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
-	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m2_acpp.cpp -o $@; \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m2_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m2-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m2-generic: $(BUILD)/m2_generic
@@ -210,7 +210,7 @@ $(BUILD)/energy_m3.o: ../energy.c ../energy_device.h | $(BUILD)
 $(BUILD)/m3_ref: m3_ref.c $(M3_HEADERS) $(BUILD)/energy_m3.o | $(BUILD)
 	@t0=$$(date +%s%N); \
 	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 $(M3_REF_SRCS) $(BUILD)/energy_m3.o \
-		-Wl,--wrap=rand -Wl,--wrap=rand16 -lm -lrt -o $@; \
+		-Wl,--wrap=rand -Wl,--wrap=rand16 -lm -lrt -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m3-ref compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 $(BUILD)/m3_cases.bin: $(BUILD)/m3_ref
@@ -220,14 +220,14 @@ ref-m3: $(BUILD)/m3_cases.bin
 
 $(BUILD)/m3_omp: m3_acpp.cpp $(M3_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
-	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m3_acpp.cpp -o $@; \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m3_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m3-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m3-omp: $(BUILD)/m3_omp
 
 $(BUILD)/m3_generic: m3_acpp.cpp $(M3_HEADERS) | $(BUILD)
 	@t0=$$(date +%s%N); \
-	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m3_acpp.cpp -o $@; \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m3_acpp.cpp -o $@ || exit 1; \
 	t1=$$(date +%s%N); echo "m3-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
 
 m3-generic: $(BUILD)/m3_generic
@@ -261,6 +261,7 @@ M4_C_SRCS := acpp_host_bridge.c ../energy.c ../canonicalAA.c ../vec3.c ../error.
              ../flex.c ../probe.c ../metropolis.c ../nested.c ../random16.c \
              ../checkpoint_io.c
 M4_HEADERS := acpp_mc_engine_types.h acpp_mc_engine.hpp acpp_host_bridge.h \
+              acpp_fp32_types.hpp \
               acpp_energy_internal.hpp acpp_energy_external.hpp acpp_mc_moves.hpp \
               acpp_rng.hpp acpp_peptide_types.h acpp_mc_moves_types.h acpp_types.h \
               acpp_score_kernel.hpp acpp_energy_external_types.h
@@ -351,6 +352,7 @@ M4P_ENGINE_SRCS := ../canonicalAA.c ../vec3.c ../error.c ../peptide.c ../params.
                    ../aadict.c ../vdw.c ../rotation.c ../flex.c ../probe.c \
                    ../metropolis.c ../nested.c ../random16.c ../checkpoint_io.c
 M4P_HEADERS := m4_parity_types.h acpp_mc_engine.hpp acpp_mc_engine_types.h \
+               acpp_fp32_types.hpp \
                acpp_energy_internal.hpp acpp_energy_external.hpp acpp_mc_moves.hpp \
                acpp_rng.hpp acpp_peptide_types.h acpp_mc_moves_types.h acpp_types.h \
                acpp_score_kernel.hpp acpp_energy_external_types.h
@@ -429,3 +431,20 @@ asan-m4: ref-m4 $(BUILD)/m4_parity_asan
 	@echo "=== [M4a-2 ASan+UBSan] orig2019 + fast ==="
 	timeout 120 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
 	  OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m4_parity_asan $(BUILD)/m4_parity_orig.bin $(BUILD)/m4_parity_fast.bin
+# ---------------------------------------------------------------------
+# v3: native-FP32 1,000,000-step geometry drift gate (host-only, no SYCL)
+# ---------------------------------------------------------------------
+CXX ?= g++
+
+.PHONY: check-fp32-drift
+
+$(BUILD)/test_fp32_drift: test_fp32_drift.cpp acpp_fp32_types.hpp acpp_mc_moves.hpp \
+                         acpp_rng.hpp $(M4_HEADERS) $(BUILD)/m4_engine.a | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(CXX) -std=c++17 -O2 -DACPP_HOST_ONLY -I. test_fp32_drift.cpp \
+	  $(BUILD)/m4_engine.a -lm -lrt -o $@ || exit 1; \
+	t1=$$(date +%s%N); echo "fp32-drift compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+check-fp32-drift: $(BUILD)/test_fp32_drift
+	@echo "=== [FP32 drift] 1,000,000 consecutive crankshaft rotations ==="
+	timeout 120 ./$(BUILD)/test_fp32_drift $(TESTDIR)

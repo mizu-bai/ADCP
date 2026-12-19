@@ -30,6 +30,14 @@ struct DeviceGridView {
 	double gridHalfX, gridHalfY, gridHalfZ;
 	double gridMaxX, gridMaxY, gridMaxZ;
 
+	/* Float mirrors of the grid geometry, cast once at host upload so the
+	   pure-FP32 grid lookup (m2_grid float overload) performs zero
+	   cvt.rn.f32.f64 conversions.  Unused by the FP64 path. */
+	float centerX_f, centerY_f, centerZ_f;
+	float invSpacing_f;
+	float gridHalfX_f, gridHalfY_f, gridHalfZ_f;
+	float gridMaxX_f, gridMaxY_f, gridMaxZ_f;
+
 	const MapT   *atom_maps[ACPP_NUM_ATOM_MAPS];
 	const EdPair *ed_map;
 };

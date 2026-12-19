@@ -43,8 +43,8 @@ struct Vec3 {
 	Real x, y, z;
 };
 
-template <typename Real>
-inline Vec3<Real> v3load(const double v[3])
+template <typename Real, typename T>
+inline Vec3<Real> v3load(const T v[3])
 {
 	return Vec3<Real>{static_cast<Real>(v[0]), static_cast<Real>(v[1]), static_cast<Real>(v[2])};
 }
@@ -204,8 +204,8 @@ struct VdwConsts {
 	int potential;
 };
 
-template <typename Real>
-inline VdwConsts<Real> make_vdw_consts(const AcInternalParams &p)
+template <typename Real, typename ParamT = AcInternalParams>
+inline VdwConsts<Real> make_vdw_consts(const ParamT &p)
 {
 	VdwConsts<Real> c;
 	c.rca = static_cast<Real>(p.rca); c.rcb = static_cast<Real>(p.rcb);
@@ -256,8 +256,8 @@ inline VdwConsts<Real> make_vdw_consts(const AcInternalParams &p)
 }
 
 /* Side-chain gamma vdW radius / depth-sqrt lookups (aadict keyed). */
-template <typename Real>
-inline Real sc_vdw_radius(const AcInternalParams &p, char id, int which)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_vdw_radius(const ParamT &p, char id, int which)
 {
 	const int i = m1_aa_index(id);
 	if (i < 0) return static_cast<Real>(0);
@@ -265,8 +265,8 @@ inline Real sc_vdw_radius(const AcInternalParams &p, char id, int which)
 	                                    : p.sc[i].sidechain_vdw_radius2);
 }
 
-template <typename Real>
-inline Real sc_vdw_depth_sqrt(const AcInternalParams &p, char id, int which)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_vdw_depth_sqrt(const ParamT &p, char id, int which)
 {
 	const int i = m1_aa_index(id);
 	if (i < 0) return static_cast<Real>(0);
@@ -275,8 +275,8 @@ inline Real sc_vdw_depth_sqrt(const AcInternalParams &p, char id, int which)
 }
 
 /* HHvDW (energy_device.h): Pro skip, d2 >= 9 cutoff, no lower guard. */
-template <typename Real>
-inline Real HHvDW_eval(const AcAA &a, const AcAA &b)
+template <typename Real, typename AAT = AcAA>
+inline Real HHvDW_eval(const AAT &a, const AAT &b)
 {
 	if (a.id == 'P' || b.id == 'P')
 		return static_cast<Real>(0);
@@ -298,8 +298,8 @@ struct GammaSet {
 	Real eps_a, eps2_a, eps_b, eps2_b;
 };
 
-template <typename Real>
-inline GammaSet<Real> collect_gamma(const AcInternalParams &p, const AcAA &a, const AcAA &b)
+template <typename Real, typename ParamT = AcInternalParams, typename AAT = AcAA>
+inline GammaSet<Real> collect_gamma(const ParamT &p, const AAT &a, const AAT &b)
 {
 	GammaSet<Real> g;
 	g.rg_a = g.rg2_a = g.rg_b = g.rg2_b = static_cast<Real>(0);
@@ -326,9 +326,9 @@ inline GammaSet<Real> collect_gamma(const AcInternalParams &p, const AcAA &a, co
 /* ---------------------------------------------------------------------
    exclude(): non-neighbor vdW, exact stage order and source quirks.
    --------------------------------------------------------------------- */
-template <typename Real>
-inline Real exclude_eval(const AcInternalParams &p, const VdwConsts<Real> &c,
-                         const AcAA &a, const AcAA &b, Real d2)
+template <typename Real, typename ParamT = AcInternalParams, typename AAT = AcAA>
+inline Real exclude_eval(const ParamT &p, const VdwConsts<Real> &c,
+                         const AAT &a, const AAT &b, Real d2)
 {
 	Real erg = static_cast<Real>(0);
 	erg += HHvDW_eval<Real>(a, b);
@@ -546,9 +546,9 @@ inline Real exclude_eval(const AcInternalParams &p, const VdwConsts<Real> &c,
 /* ---------------------------------------------------------------------
    exclude_neighbor(): seqdist +-1 vdW, exact source pair order.
    --------------------------------------------------------------------- */
-template <typename Real>
-inline Real exclude_neighbor_eval(const AcInternalParams &p, const VdwConsts<Real> &c,
-                                  const AcAA &a, const AcAA &b)
+template <typename Real, typename ParamT = AcInternalParams, typename AAT = AcAA>
+inline Real exclude_neighbor_eval(const ParamT &p, const VdwConsts<Real> &c,
+                                  const AAT &a, const AAT &b)
 {
 	Real erg = static_cast<Real>(0);
 	erg += HHvDW_eval<Real>(a, b);
@@ -715,10 +715,10 @@ inline Real exclude_neighbor_eval(const AcInternalParams &p, const VdwConsts<Rea
 /* ---------------------------------------------------------------------
    Backbone hydrogen bond (hstrength / hbond, fact = 1 in this config).
    --------------------------------------------------------------------- */
-template <typename Real>
+template <typename Real, typename ParamT = AcInternalParams>
 inline Real hstrength_eval(const Vec3<Real> &N, const Vec3<Real> &H,
                            const Vec3<Real> &O, const Vec3<Real> &C,
-                           const AcInternalParams &p)
+                           const ParamT &p)
 {
 	Real ans = static_cast<Real>(1);
 	const Vec3<Real> oh = v3sub(H, O);
@@ -747,8 +747,8 @@ inline Real hstrength_eval(const Vec3<Real> &N, const Vec3<Real> &H,
 	return ans;
 }
 
-template <typename Real>
-inline Real hbond_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real hbond_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	const Real fact = static_cast<Real>(1);
 	const Real hbs = static_cast<Real>(p.hbs);
@@ -779,8 +779,8 @@ inline Real hydrophobic_low_eval(Real distance, Real contact_cutoff, Real range)
 	return (distance - contact_cutoff) / range;
 }
 
-template <typename Real>
-inline Real sc_hydrophobic_radius(const AcInternalParams &p, char id, int atom)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_hydrophobic_radius(const ParamT &p, char id, int atom)
 {
 	const int i = m1_aa_index(id);
 	if (i < 0) return static_cast<Real>(0);
@@ -790,7 +790,8 @@ inline Real sc_hydrophobic_radius(const AcInternalParams &p, char id, int atom)
 	return static_cast<Real>(0);
 }
 
-inline int hydrophobic_intensity_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline int hydrophobic_intensity_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	const int d = a.num - b.num;
 	const int ad = (d < 0) ? -d : d;
@@ -805,8 +806,8 @@ inline int hydrophobic_intensity_eval(const AcAA &a, const AcAA &b, const AcInte
 }
 
 /* contact(): inactive NO_GAMMA branch leaf, kept for completeness. */
-template <typename Real>
-inline int contact_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline int contact_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	const Real part = static_cast<Real>(p.part);
 	const Vec3<Real> aca = v3load<Real>(a.ca), acb = v3load<Real>(a.cb);
@@ -827,8 +828,8 @@ inline int contact_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
 	return 1;
 }
 
-template <typename Real>
-inline Real hydrophobic_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real hydrophobic_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	const Real kauzmann = static_cast<Real>(p.kauzmann_param);
 	if (kauzmann == static_cast<Real>(0))
@@ -885,15 +886,15 @@ inline Real hydrophobic_eval(const AcAA &a, const AcAA &b, const AcInternalParam
    H-bond (zero here: all strengths / decay width zero, angle cutoff -1).
    Both implemented faithfully so the evaluation order is preserved.
    --------------------------------------------------------------------- */
-template <typename Real>
-inline Real sc_charge(const AcInternalParams &p, char id)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_charge(const ParamT &p, char id)
 {
 	const int i = m1_aa_index(id);
 	return (i < 0) ? static_cast<Real>(0) : static_cast<Real>(p.sc[i].charged_atom_charge);
 }
 
-template <typename Real>
-inline Real electrostatic_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real electrostatic_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	if (p.use_gamma_atoms != 0) {
 		const Real recip = static_cast<Real>(p.recip_dielectric_param);
@@ -930,34 +931,36 @@ inline Real linear_decay_eval(Real distance, Real contact_cutoff, Real decay_wid
 	return static_cast<Real>(1) - (distance - contact_cutoff) / decay_width;
 }
 
-inline int sc_hbond_donor(const AcInternalParams &p, char id, int atom)
+template <typename ParamT = AcInternalParams>
+inline int sc_hbond_donor(const ParamT &p, char id, int atom)
 {
 	const int i = m1_aa_index(id);
 	return (i >= 0 && (p.sc[i].hydrogen_bond_donor_atoms & atom)) ? 1 : 0;
 }
 
-inline int sc_hbond_acceptor(const AcInternalParams &p, char id, int atom)
+template <typename ParamT = AcInternalParams>
+inline int sc_hbond_acceptor(const ParamT &p, char id, int atom)
 {
 	const int i = m1_aa_index(id);
 	return (i >= 0 && (p.sc[i].hydrogen_bond_acceptor_atoms & atom)) ? 1 : 0;
 }
 
-template <typename Real>
-inline Real sc_hbond_donor_radius(const AcInternalParams &p, char id)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_hbond_donor_radius(const ParamT &p, char id)
 {
 	const int i = m1_aa_index(id);
 	return (i < 0) ? static_cast<Real>(0) : static_cast<Real>(p.sc[i].hydrogen_bond_donor_radius);
 }
 
-template <typename Real>
-inline Real sc_hbond_acceptor_radius(const AcInternalParams &p, char id)
+template <typename Real, typename ParamT = AcInternalParams>
+inline Real sc_hbond_acceptor_radius(const ParamT &p, char id)
 {
 	const int i = m1_aa_index(id);
 	return (i < 0) ? static_cast<Real>(0) : static_cast<Real>(p.sc[i].hydrogen_bond_acceptor_radius);
 }
 
-template <typename Real>
-inline Real sidechain_hbond_eval(const AcAA &a, const AcAA &b, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real sidechain_hbond_eval(const AAT &a, const AAT &b, const ParamT &p)
 {
 	Real erg = static_cast<Real>(0);
 	const int d = a.num - b.num;
@@ -1052,8 +1055,8 @@ inline Real sidechain_hbond_eval(const AcAA &a, const AcAA &b, const AcInternalP
 }
 
 /* Proline phi restraint: only for directly sequential pairs, b = Pro. */
-template <typename Real>
-inline Real proline_eval(const AcAA &a, const AcAA &b)
+template <typename Real, typename AAT = AcAA>
+inline Real proline_eval(const AAT &a, const AAT &b)
 {
 	if (b.id != 'P')
 		return static_cast<Real>(0);
@@ -1066,8 +1069,8 @@ inline Real proline_eval(const AcAA &a, const AcAA &b)
 /* ---------------------------------------------------------------------
    Single-residue terms: stress, intramolecular clash, energy1, ramabias.
    --------------------------------------------------------------------- */
-template <typename Real>
-inline Real stress_eval(const AcAA &a, const AcInternalParams &p)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real stress_eval(const AAT &a, const ParamT &p)
 {
 	const Vec3<Real> nca = v3sub(v3load<Real>(a.ca), v3load<Real>(a.n));
 	const Vec3<Real> cac = v3sub(v3load<Real>(a.c), v3load<Real>(a.ca));
@@ -1075,8 +1078,8 @@ inline Real stress_eval(const AcAA &a, const AcInternalParams &p)
 	return static_cast<Real>(p.stress_k) * beta * beta;
 }
 
-template <typename Real>
-inline Real clash_eval(const AcAA &a, const AcInternalParams &p, const VdwConsts<Real> &c)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real clash_eval(const AAT &a, const ParamT &p, const VdwConsts<Real> &c)
 {
 	Real erg = static_cast<Real>(0);
 	if (p.use_gamma_atoms != 0) {
@@ -1104,8 +1107,8 @@ inline Real clash_eval(const AcAA &a, const AcInternalParams &p, const VdwConsts
 	return erg;
 }
 
-template <typename Real>
-inline Real energy1_eval(const AcAA &a, const AcInternalParams &p, const VdwConsts<Real> &c)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams>
+inline Real energy1_eval(const AAT &a, const ParamT &p, const VdwConsts<Real> &c)
 {
 	const Real s1 = stress_eval<Real>(a, p);
 	const Real c1 = clash_eval(a, p, c);
@@ -1115,9 +1118,9 @@ inline Real energy1_eval(const AcAA &a, const AcInternalParams &p, const VdwCons
 /* ramabias(): exact 2-degree bins, truncating cast, no clamp (release).
    The reference dumper guarantees in-range indices; the device guard only
    protects against malformed input and never fires on the verified suite. */
-template <typename Real>
-inline Real ramabias_eval(const AcAA &prev, const AcAA &a, const AcAA &next,
-                          const AcRamaTables &rama)
+template <typename Real, typename AAT = AcAA, typename RamaT = AcRamaTables>
+inline Real ramabias_eval(const AAT &prev, const AAT &a, const AAT &next,
+                          const RamaT &rama)
 {
 	const Real phi = dihedral_rama_eval(v3load<Real>(prev.c), v3load<Real>(a.n),
 	                                    v3load<Real>(a.ca), v3load<Real>(a.c),
@@ -1131,7 +1134,7 @@ inline Real ramabias_eval(const AcAA &prev, const AcAA &a, const AcAA &next,
 	const int ind = segphi * 180 + segpsi;
 	if (ind < 0 || ind >= ACPP_RAMA_TABLE_LEN)
 		return static_cast<Real>(0);
-	double tab;
+	auto tab = rama.alaprob[ind];
 	switch (a.id) {
 	case 'A': tab = rama.alaprob[ind]; break;
 	case 'G': tab = rama.glyprob[ind]; break;
@@ -1145,10 +1148,10 @@ inline Real ramabias_eval(const AcAA &prev, const AcAA &a, const AcAA &next,
    b the lower (matching energy_matrix_calculate's energy2(aa+i, aa+j)).
    Bias=NULL -> the Go-bias term is identically zero and omitted.
    --------------------------------------------------------------------- */
-template <typename Real>
-inline Real energy2_pair_eval(const AcAA &a, const AcAA &b,
-                              const AcInternalParams &p, const VdwConsts<Real> &c,
-                              const AcRamaTables &rama)
+template <typename Real, typename AAT = AcAA, typename ParamT = AcInternalParams, typename RamaT = AcRamaTables>
+inline Real energy2_pair_eval(const AAT &a, const AAT &b,
+                              const ParamT &p, const VdwConsts<Real> &c,
+                              const RamaT &rama)
 {
 	(void)rama;
 	Real retval = static_cast<Real>(0);

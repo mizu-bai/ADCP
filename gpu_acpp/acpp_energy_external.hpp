@@ -72,15 +72,11 @@ template <typename MapT>
 inline float m2_grid(const DeviceGridView<MapT> &g, float x, float y, float z,
 		     int atype, float charge)
 {
-	const float gx = (x - static_cast<float>(g.centerX)) * static_cast<float>(g.invSpacing)
-	               + static_cast<float>(g.gridHalfX);
-	const float gy = (y - static_cast<float>(g.centerY)) * static_cast<float>(g.invSpacing)
-	               + static_cast<float>(g.gridHalfY);
-	const float gz = (z - static_cast<float>(g.centerZ)) * static_cast<float>(g.invSpacing)
-	               + static_cast<float>(g.gridHalfZ);
+	const float gx = (x - g.centerX_f) * g.invSpacing_f + g.gridHalfX_f;
+	const float gy = (y - g.centerY_f) * g.invSpacing_f + g.gridHalfY_f;
+	const float gz = (z - g.centerZ_f) * g.invSpacing_f + g.gridHalfZ_f;
 	const float v[3] = {gx, gy, gz};
-	const float mx[3] = {static_cast<float>(g.gridMaxX), static_cast<float>(g.gridMaxY),
-			     static_cast<float>(g.gridMaxZ)};
+	const float mx[3] = {g.gridMaxX_f, g.gridMaxY_f, g.gridMaxZ_f};
 
 	float pen = 0.f;
 	bool out = false;
@@ -191,12 +187,12 @@ inline void m2_build_align_matrix_pro(const float N[3], const float CA[3], const
  *   rot[rep]   - SCRot after the call, -1 when no rotamer beat the incumbent
  *   gflag[rep] - 1 when the reference switch ran and g/g2 were written
  *   aux[ab+0..2] - g, aux[ab+3..5] - g2                                   */
-template <typename MapT, typename Real, bool F32Mode, bool ExactLoops, typename Rng>
+template <typename MapT, typename Real, bool F32Mode, bool ExactLoops, typename AAT, typename Rng>
 inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl,
-		     const AcAA &a, int num_rand, bool do_score, Real *coords, int n_coords,
+		     const AAT &a, int num_rand, bool do_score, Real *coords, int n_coords,
 		     Rng rng, sycl::nd_item<1> it, int rep, int lane,
 		     int *indices, Real *aux, Real *scores, int *ords, Real *best,
-		     int *rot, float *win, float *last, double *center, int *cursor,
+		     int *rot, float *win, float *last, Real *center, int *cursor,
 		     int *gflag)
 {
 	const auto sg = it.get_sub_group();
@@ -241,9 +237,16 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 		if (active && lane == 0) {
 			AcTapeRng tape{rng.draws, cursor[rep]};
 			for (int d = 0; d < 3; ++d) {
-				aux[ab + pert * 3 + d] =
-					(pert == 0) ? static_cast<Real>(0)
-						    : static_cast<Real>(0.5 * tape.next_int() / kM2RandMax);
+				if (pert == 0) {
+					aux[ab + pert * 3 + d] = static_cast<Real>(0);
+				} else if constexpr (F32Mode) {
+					aux[ab + pert * 3 + d] =
+						static_cast<Real>(0.5) * static_cast<Real>(tape.next_int())
+						/ static_cast<Real>(kM2RandMax);
+				} else {
+					aux[ab + pert * 3 + d] =
+						static_cast<Real>(0.5 * tape.next_int() / kM2RandMax);
+				}
 			}
 			int n_eval_p = nb_rot;
 			if (nb_rot > kM2RotamerCap) {
@@ -280,13 +283,24 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 		if (active) {
 			float N[3], CA[3], CB[3];
 			for (int d = 0; d < 3; ++d) {
-				N[d] = static_cast<float>(pert == 0
-					? a.n[d]
-					: a.n[d] + static_cast<double>(aux[ab + pert * 3 + d]) - 0.25);
+				if constexpr (F32Mode) {
+					N[d] = (pert == 0)
+						? static_cast<float>(a.n[d])
+						: static_cast<float>(a.n[d]) + aux[ab + pert * 3 + d] - 0.25f;
+				} else {
+					N[d] = static_cast<float>(pert == 0
+						? a.n[d]
+						: a.n[d] + static_cast<double>(aux[ab + pert * 3 + d]) - 0.25);
+				}
 				CA[d] = static_cast<float>(a.ca[d]);
 				CB[d] = static_cast<float>(a.cb[d]);
 			}
-			if (pro) { m2_build_align_matrix_pro(N, CA, CB, mat); } else { build_align_matrix(N, CA, CB, mat); }
+			if (pro) {
+				if constexpr (F32Mode) { build_align_matrix_f32(N, CA, CB, mat); }
+				else { m2_build_align_matrix_pro(N, CA, CB, mat); }
+			} else {
+				build_align_matrix(N, CA, CB, mat);
+			}
 			if (shuffle) {
 				for (int k = 0; k < 12; ++k) {
 					reinterpret_cast<float *>(last_mat)[k] =
@@ -377,9 +391,8 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 							   + mat[1][2] * cz + mat[1][3];
 							tz = mat[2][0] * cx + mat[2][1] * cy
 							   + mat[2][2] * cz + mat[2][3];
-							fscore = static_cast<float>(fscore + static_cast<double>(
-								m2_grid(grid, tx, ty, tz, atype,
-									tbl->charges_f32[ao + j])));
+							fscore += m2_grid(grid, tx, ty, tz, atype,
+								tbl->charges_f32[ao + j]);
 						}
 					}
 					score = static_cast<Real>(fscore);
@@ -518,7 +531,7 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 		break;
 	default: {
 		/* ADCP_SC_CENTER: heavy-atom centroid, winning perturbation frame. */
-		double cx = 0.0, cy = 0.0, cz = 0.0;
+		Real cx = static_cast<Real>(0), cy = static_cast<Real>(0), cz = static_cast<Real>(0);
 		for (int j = 0; j < nb_atoms; ++j) {
 			if (tbl->atypes[ao + j] == 3) {
 				continue;
@@ -540,19 +553,19 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 				const float px = tbl->coords_f32[rb + j][0];
 				const float py = tbl->coords_f32[rb + j][1];
 				const float pz = tbl->coords_f32[rb + j][2];
-				cx += static_cast<double>(win_mat[0][0] * px + win_mat[0][1] * py
-							  + win_mat[0][2] * pz + win_mat[0][3]);
-				cy += static_cast<double>(win_mat[1][0] * px + win_mat[1][1] * py
-							  + win_mat[1][2] * pz + win_mat[1][3]);
-				cz += static_cast<double>(win_mat[2][0] * px + win_mat[2][1] * py
-							  + win_mat[2][2] * pz + win_mat[2][3]);
+				cx += win_mat[0][0] * px + win_mat[0][1] * py
+					  + win_mat[0][2] * pz + win_mat[0][3];
+				cy += win_mat[1][0] * px + win_mat[1][1] * py
+					  + win_mat[1][2] * pz + win_mat[1][3];
+				cz += win_mat[2][0] * px + win_mat[2][1] * py
+					  + win_mat[2][2] * pz + win_mat[2][3];
 			}
 		}
 		const int nb_heavy = tbl->nbHeavy[lib];
-		const double nh = static_cast<double>(nb_heavy);
-		center[rep * 3 + 0] = nb_heavy > 0 ? cx / nh : 0.0;
-		center[rep * 3 + 1] = nb_heavy > 0 ? cy / nh : 0.0;
-		center[rep * 3 + 2] = nb_heavy > 0 ? cz / nh : 0.0;
+		const Real nh = static_cast<Real>(nb_heavy);
+		center[rep * 3 + 0] = nb_heavy > 0 ? cx / nh : static_cast<Real>(0);
+		center[rep * 3 + 1] = nb_heavy > 0 ? cy / nh : static_cast<Real>(0);
+		center[rep * 3 + 2] = nb_heavy > 0 ? cz / nh : static_cast<Real>(0);
 		for (int d = 0; d < 3; ++d) {
 			aux[ab + d] = static_cast<Real>(center[rep * 3 + d]);
 		}
@@ -564,14 +577,14 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 
 /* ------------------------------------------------------- team entry --- */
 
-template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, typename Rng>
+template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, typename TaskT, typename ResT, typename Rng>
 inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
-				   const AcRotamerTable *tbl, const AcM2Case &task,
-				   bool case_active, AcM2Result &result, Rng rng,
+				   const AcRotamerTable *tbl, const TaskT &task,
+				   bool case_active, ResT &result, Rng rng,
 				   sycl::nd_item<1> it, int rep, int lane, Real *coords,
 				   Real *ef, Real *eb, int *indices, Real *aux, Real *scores,
 				   int *ords, Real *best, int *rot, float *win, float *last,
-				   double *center, int *cursor, int *sm_fixed, int *sm_ind,
+				   Real *center, int *cursor, int *sm_fixed, int *sm_ind,
 				   int *sm_len, Real *prev_h, Real *prev_cb, int *gflag)
 {
 	const auto sg = it.get_sub_group();
@@ -618,7 +631,7 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 			   residue outside the mobile window, in reference order. */
 			int ind = 0;
 			for (int i = 1; i < naa; ++i) {
-				const AcAA &a = task.input.aa[i];
+				const auto &a = task.input.aa[i];
 				const bool is_moved = (start >= end)
 					? !(i > mend && i < start)
 					: (i >= start && i <= end);
@@ -642,7 +655,8 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 						++ind;
 					}
 				}
-				const double *bb[4] = {a.ca, a.c, a.n, a.o};
+				using CoordT = std::remove_reference_t<decltype(a.ca[0])>;
+				const CoordT *bb[4] = {a.ca, a.c, a.n, a.o};
 				for (int k = 0; k < 4; ++k) {
 					for (int d = 0; d < 3; ++d) {
 						coord_set[3 * ind + d] = static_cast<Real>(bb[k][d]);
@@ -677,7 +691,7 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 			/* Inactive backward steps push i <= 0, where (i - 1) % (naa - 1)
 			   is negative in C++; clamp those lanes to residue 1. */
 			const int ri = residue_active ? (i - 1) % (naa - 1) + 1 : 1;
-			const AcAA &a = task.input.aa[ri];
+			const auto &a = task.input.aa[ri];
 			const bool is_pro = (a.id == 'P');
 			const bool do_sc = residue_active && acpp_aa_id_to_lib(a.id) >= 0
 				&& a.id != 'A' && a.id != 'G' && a.id != 'C';
@@ -769,16 +783,16 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 				result.ade[i] = static_cast<double>(cursor[rep]) + 1000.0 * static_cast<double>(rot[rep]);
 #endif
 
-				AcAA &dst = result.state.aa[ri];
+				auto &dst = result.state.aa[ri];
 				if (do_sc && rot[rep] >= 0) {
 					dst.SCRot = rot[rep];
 					if (gflag[rep]) {
 						for (int d = 0; d < 3; ++d) {
-							dst.g[d] = static_cast<double>(aux[ab + d]);
+							dst.g[d] = aux[ab + d];
 						}
 						if (a.id == 'I' || a.id == 'T' || a.id == 'V') {
 							for (int d = 0; d < 3; ++d) {
-								dst.g2[d] = static_cast<double>(aux[ab + 3 + d]);
+								dst.g2[d] = aux[ab + 3 + d];
 							}
 						}
 					}
@@ -810,16 +824,15 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 	}
 
 	if (lane == 0 && case_active) {
-		double te1 = 0.0, te2 = 0.0;
+		Real te1 = static_cast<Real>(0), te2 = static_cast<Real>(0);
 		for (int j = start; j <= end; ++j) {
-			te1 += static_cast<double>(fwd[j - start]);
-			te2 += static_cast<double>(bwd[j - start]);
+			te1 += fwd[j - start];
+			te2 += bwd[j - start];
 		}
 		const bool forward = (te1 < te2);
 #ifndef M2_DEBUG
 		for (int j = start; j <= end; ++j) {
-			result.ade[j] = static_cast<double>(
-				forward ? fwd[j - start] : bwd[j - start]);
+			result.ade[j] = forward ? fwd[j - start] : bwd[j - start];
 		}
 #endif
 		result.ext_sum = forward ? te1 : te2;
@@ -830,10 +843,11 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 template <typename MapT, typename Real, bool F32Mode, int RepsPerWg>
 class ExternalEnergyKernel;
 
-template <typename MapT, typename Real, bool F32Mode, int RepsPerWg = 1>
+template <typename MapT, typename Real, bool F32Mode, int RepsPerWg = 1,
+          typename TaskT = AcM2Case, typename ResT = AcM2Result>
 sycl::event launch_external_energy_m2(sycl::queue &q, const DeviceGridView<MapT> &grid,
-				      const AcRotamerTable *tbl, const AcM2Case *tasks,
-				      AcM2Result *results, int n)
+				      const AcRotamerTable *tbl, const TaskT *tasks,
+				      ResT *results, int n)
 {
 	constexpr int wg = kM2Lanes * RepsPerWg;
 	const int nw = (n + RepsPerWg - 1) / RepsPerWg;
@@ -856,7 +870,7 @@ sycl::event launch_external_energy_m2(sycl::queue &q, const DeviceGridView<MapT>
 		sycl::local_accessor<Real, 1> prev_cb(sycl::range<1>(RepsPerWg), h);
 		sycl::local_accessor<float, 1> win(sycl::range<1>(RepsPerWg * 12), h);
 		sycl::local_accessor<float, 1> last(sycl::range<1>(RepsPerWg * 12), h);
-		sycl::local_accessor<double, 1> center(sycl::range<1>(RepsPerWg * 3), h);
+		sycl::local_accessor<Real, 1> center(sycl::range<1>(RepsPerWg * 3), h);
 		sycl::local_accessor<int, 1> sm_fixed(sycl::range<1>(RepsPerWg), h);
 		sycl::local_accessor<int, 1> sm_ind(sycl::range<1>(RepsPerWg), h);
 		sycl::local_accessor<int, 1> sm_len(sycl::range<1>(1), h);
@@ -869,7 +883,7 @@ sycl::event launch_external_energy_m2(sycl::queue &q, const DeviceGridView<MapT>
 				const int lane = lid % kM2Lanes;
 				const int idx = static_cast<int>(it.get_group(0)) * RepsPerWg + rep;
 				const bool active = (idx < n);
-				const AcM2Case &task = tasks[active ? idx : 0];
+				const TaskT &task = tasks[active ? idx : 0];
 				AcTapeRng rng{task.draws, 0};
 
 				if (lane == 0) {

@@ -75,12 +75,14 @@ RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfi
 {
 	RunResult rr;
 	rr.reps_per_wg = RepsPerWg;
+	using T = AcTypes<Real>;
 
-	/* Host-side resident state (aggregate init: AcPhiloxRng has no default ctor). */
-	std::vector<AcReplicaState> reps;
+	/* Host-side resident state (aggregate init: AcPhiloxRng has no default ctor).
+	   Built in FP64 then packed once to the device precision (identity for FP64). */
+	std::vector<typename T::ReplicaState> reps;
 	reps.reserve(R);
-	std::vector<AcReplicaFrames> frames(R, init.frames);
-	std::vector<AcReplicaWork> work(R);
+	std::vector<typename T::Frames> frames(R, acpp_pack_frames<Real>(init.frames));
+	std::vector<AcReplicaWorkT<Real>> work(R);
 	const double T0 = init.tot_internal + init.ext_energy;
 	const double S0 = 0.25 * T0 + 0.75 * init.ext_energy;
 	for (int r = 0; r < R; ++r) {
@@ -100,7 +102,7 @@ RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfi
 			s.pool[k].ext_e = 0.0;
 			s.pool[k].valid = 0;
 		}
-		reps.push_back(s);
+		reps.push_back(acpp_pack_replica<Real>(s));
 	}
 
 	/* Device uploads (one time). */
@@ -124,27 +126,42 @@ RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfi
 	grid.invSpacing = init.grid.invSpacing;
 	grid.gridHalfX = init.grid.gridHalfX; grid.gridHalfY = init.grid.gridHalfY; grid.gridHalfZ = init.grid.gridHalfZ;
 	grid.gridMaxX = init.grid.gridMaxX; grid.gridMaxY = init.grid.gridMaxY; grid.gridMaxZ = init.grid.gridMaxZ;
+	grid.centerX_f = static_cast<float>(init.grid.centerX);
+	grid.centerY_f = static_cast<float>(init.grid.centerY);
+	grid.centerZ_f = static_cast<float>(init.grid.centerZ);
+	grid.invSpacing_f = static_cast<float>(init.grid.invSpacing);
+	grid.gridHalfX_f = static_cast<float>(init.grid.gridHalfX);
+	grid.gridHalfY_f = static_cast<float>(init.grid.gridHalfY);
+	grid.gridHalfZ_f = static_cast<float>(init.grid.gridHalfZ);
+	grid.gridMaxX_f = static_cast<float>(init.grid.gridMaxX);
+	grid.gridMaxY_f = static_cast<float>(init.grid.gridMaxY);
+	grid.gridMaxZ_f = static_cast<float>(init.grid.gridMaxZ);
 	for (int t = 0; t < ACPP_NUM_ATOM_MAPS; ++t) grid.atom_maps[t] = dm + (size_t)t * npts;
 	grid.ed_map = de;
 
+	const typename T::Params h_params = acpp_pack_params<Real>(init.params);
+	const typename T::Rama h_rama = acpp_pack_rama<Real>(init.rama);
+	const typename T::Geom h_geom = acpp_pack_geom<Real>(init.geom);
+	const typename T::TransPts h_transpts = acpp_pack_transpts<Real>(init.transpts);
+
 	AcRotamerTable *dt = sycl::malloc_device<AcRotamerTable>(1, q);
-	AcInternalParams *dp = sycl::malloc_device<AcInternalParams>(1, q);
-	AcRamaTables *dr = sycl::malloc_device<AcRamaTables>(1, q);
-	AcGeomConsts *dg = sycl::malloc_device<AcGeomConsts>(1, q);
+	typename T::Params *dp = sycl::malloc_device<typename T::Params>(1, q);
+	typename T::Rama *dr = sycl::malloc_device<typename T::Rama>(1, q);
+	typename T::Geom *dg = sycl::malloc_device<typename T::Geom>(1, q);
 	AcMcMoveParams *dmove = sycl::malloc_device<AcMcMoveParams>(1, q);
-	AcTransPts *dtranspts = sycl::malloc_device<AcTransPts>(1, q);
-	AcReplicaState *dreps = sycl::malloc_device<AcReplicaState>(R, q);
-	AcReplicaFrames *dframes = sycl::malloc_device<AcReplicaFrames>(R, q);
-	AcReplicaWork *dwork = sycl::malloc_device<AcReplicaWork>(R, q);
+	typename T::TransPts *dtranspts = sycl::malloc_device<typename T::TransPts>(1, q);
+	typename T::ReplicaState *dreps = sycl::malloc_device<typename T::ReplicaState>(R, q);
+	typename T::Frames *dframes = sycl::malloc_device<typename T::Frames>(R, q);
+	AcReplicaWorkT<Real> *dwork = sycl::malloc_device<AcReplicaWorkT<Real>>(R, q);
 	q.memcpy(dt, &init.rot, sizeof(init.rot));
-	q.memcpy(dp, &init.params, sizeof(init.params));
-	q.memcpy(dr, &init.rama, sizeof(init.rama));
-	q.memcpy(dg, &init.geom, sizeof(init.geom));
+	q.memcpy(dp, &h_params, sizeof(h_params));
+	q.memcpy(dr, &h_rama, sizeof(h_rama));
+	q.memcpy(dg, &h_geom, sizeof(h_geom));
 	q.memcpy(dmove, &init.move, sizeof(init.move));
-	q.memcpy(dtranspts, &init.transpts, sizeof(init.transpts));
-	q.memcpy(dreps, reps.data(), (size_t)R * sizeof(AcReplicaState));
-	q.memcpy(dframes, frames.data(), (size_t)R * sizeof(AcReplicaFrames));
-	q.memcpy(dwork, work.data(), (size_t)R * sizeof(AcReplicaWork));
+	q.memcpy(dtranspts, &h_transpts, sizeof(h_transpts));
+	q.memcpy(dreps, reps.data(), (size_t)R * sizeof(typename T::ReplicaState));
+	q.memcpy(dframes, frames.data(), (size_t)R * sizeof(typename T::Frames));
+	q.memcpy(dwork, work.data(), (size_t)R * sizeof(AcReplicaWorkT<Real>));
 	q.wait();
 
 	/* Resident chunked run: state never leaves the device between chunks. */
@@ -159,8 +176,11 @@ RunResult run_engine(sycl::queue &q, const AcHostDocking &init, int R, AcMcConfi
 	const auto t1 = std::chrono::steady_clock::now();
 	rr.wall_sec = std::chrono::duration<double>(t1 - t0).count();
 
-	q.memcpy(reps.data(), dreps, (size_t)R * sizeof(AcReplicaState)).wait();
-	reps_out = reps;
+	q.memcpy(reps.data(), dreps, (size_t)R * sizeof(typename T::ReplicaState)).wait();
+	std::vector<AcReplicaState> out;
+	out.reserve(R);
+	for (int r = 0; r < R; ++r) out.push_back(acpp_unpack_replica<Real>(reps[r]));
+	reps_out = std::move(out);
 
 	sycl::free(dm, q); sycl::free(de, q); sycl::free(dt, q); sycl::free(dp, q);
 	sycl::free(dr, q); sycl::free(dg, q); sycl::free(dmove, q); sycl::free(dtranspts, q);

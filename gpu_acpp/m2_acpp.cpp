@@ -181,6 +181,16 @@ int main(int argc, char **argv)
 	grid.gridMaxX = h.grid.gridMaxX;
 	grid.gridMaxY = h.grid.gridMaxY;
 	grid.gridMaxZ = h.grid.gridMaxZ;
+	grid.centerX_f = static_cast<float>(h.grid.centerX);
+	grid.centerY_f = static_cast<float>(h.grid.centerY);
+	grid.centerZ_f = static_cast<float>(h.grid.centerZ);
+	grid.invSpacing_f = static_cast<float>(h.grid.invSpacing);
+	grid.gridHalfX_f = static_cast<float>(h.grid.gridHalfX);
+	grid.gridHalfY_f = static_cast<float>(h.grid.gridHalfY);
+	grid.gridHalfZ_f = static_cast<float>(h.grid.gridHalfZ);
+	grid.gridMaxX_f = static_cast<float>(h.grid.gridMaxX);
+	grid.gridMaxY_f = static_cast<float>(h.grid.gridMaxY);
+	grid.gridMaxZ_f = static_cast<float>(h.grid.gridMaxZ);
 
 	double *dm = sycl::malloc_device<double>(maps.size(), q);
 	q.memcpy(dm, maps.data(), maps.size() * sizeof(double));
