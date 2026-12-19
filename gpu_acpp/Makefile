@@ -5,6 +5,9 @@
 #   make -C gpu_acpp ref-m1     Build & run the M1 CPU reference dumper
 #   make -C gpu_acpp check-m1   M1 parity on omp.accelerated and generic (SSCP)
 #   make -C gpu_acpp asan-m1    M1 under ASan + UBSan
+#   make -C gpu_acpp ref-m2     Build & run the M2 CPU reference dumper
+#   make -C gpu_acpp check-m2   M2 external energy parity on omp.accelerated and generic (SSCP)
+#   make -C gpu_acpp asan-m2    M2 under ASan + UBSan
 #   make -C gpu_acpp clean      Remove build artifacts
 
 ACPP      ?= /home/jh-li/miniforge3/envs/acpp-env/bin/acpp
@@ -23,7 +26,8 @@ REF_FLAGS := -std=c99 -O3 -mavx2 -ffp-contract=off \
              -DADCP_FIX_OUTOFBOX -DADCP_LOWER_E10 -DADCP_SC_CENTER
 
 .PHONY: all ref omp generic asan check clean \
-        ref-m1 m1-omp m1-generic m1-asan check-m1 asan-m1
+        ref-m1 m1-omp m1-generic m1-asan check-m1 asan-m1 \
+        ref-m2 m2-omp m2-generic m2-asan check-m2 asan-m2
 
 all: ref omp generic
 
@@ -121,6 +125,61 @@ check-m1: ref-m1 m1-omp m1-generic
 asan-m1: ref-m1 $(BUILD)/m1_asan
 	@echo "=== [M1 ASan+UBSan] ==="
 	ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m1_asan $(BUILD)/m1_cases.bin 0
+
+# ---------------------------------------------------------------------
+# M2: ADenergyNoClash external grid energy parity
+# ---------------------------------------------------------------------
+
+M2_REF_SRCS := m2_ref.c ../energy.c ../canonicalAA.c ../vec3.c ../error.c \
+               ../peptide.c ../params.c ../aadict.c ../vdw.c ../rotation.c \
+               ../flex.c ../probe.c ../metropolis.c ../nested.c ../random16.c \
+               ../checkpoint_io.c
+M2_HEADERS  := acpp_energy_external.hpp acpp_energy_external_types.h \
+               acpp_peptide_types.h acpp_types.h acpp_score_kernel.hpp
+
+$(BUILD)/m2_ref: m2_ref.c $(M2_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 $(M2_REF_SRCS) -Wl,--wrap=rand \
+		-lm -lrt -o $@; \
+	t1=$$(date +%s%N); echo "m2-ref compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+$(BUILD)/m2_cases.bin: $(BUILD)/m2_ref
+	timeout 300 ./$(BUILD)/m2_ref $(TESTDIR) $(CURDIR)/$@ 2>$(BUILD)/m2_ref.log
+
+ref-m2: $(BUILD)/m2_cases.bin
+
+$(BUILD)/m2_omp: m2_acpp.cpp $(M2_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off \
+		m2_acpp.cpp -o $@; \
+	t1=$$(date +%s%N); echo "m2-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m2-omp: $(BUILD)/m2_omp
+
+$(BUILD)/m2_generic: m2_acpp.cpp $(M2_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m2_acpp.cpp -o $@; \
+	t1=$$(date +%s%N); echo "m2-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m2-generic: $(BUILD)/m2_generic
+
+$(BUILD)/m2_asan: m2_acpp.cpp $(M2_HEADERS) | $(BUILD)
+	$(ACPP) --acpp-targets=omp.library-only --acpp-cpu-cxx=$(CLANG) \
+		-O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+		m2_acpp.cpp -o $@
+
+check-m2: ref-m2 m2-omp m2-generic
+	@echo "=== [M2 omp.accelerated] ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+		./$(BUILD)/m2_omp $(BUILD)/m2_cases.bin $(BENCH_ITERS)
+	@echo "=== [M2 generic SSCP] ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+		./$(BUILD)/m2_generic $(BUILD)/m2_cases.bin $(BENCH_ITERS)
+
+asan-m2: ref-m2 $(BUILD)/m2_asan
+	@echo "=== [M2 ASan+UBSan] ==="
+	timeout 300 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
+		OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m2_asan $(BUILD)/m2_cases.bin 0
 
 clean:
 	rm -rf $(BUILD)
