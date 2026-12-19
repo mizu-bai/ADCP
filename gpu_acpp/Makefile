@@ -249,3 +249,89 @@ asan-m3: ref-m3 $(BUILD)/m3_asan
 	@echo "=== [M3 ASan+UBSan] ==="
 	timeout 60 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
 		OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m3_asan $(BUILD)/m3_cases.bin 0
+# ---------------------------------------------------------------------
+# M4a-1: resident multi-replica SYCL MC engine + C99 host bridge
+#
+# The C99 bridge links the real ADCP engine objects (release flags +
+# ADCP_ROTAMER_CAP=20) into a static library; the SYCL CLI links that lib.
+# ---------------------------------------------------------------------
+
+M4_C_SRCS := acpp_host_bridge.c ../energy.c ../canonicalAA.c ../vec3.c ../error.c \
+             ../peptide.c ../params.c ../aadict.c ../vdw.c ../rotation.c \
+             ../flex.c ../probe.c ../metropolis.c ../nested.c ../random16.c \
+             ../checkpoint_io.c
+M4_HEADERS := acpp_mc_engine_types.h acpp_mc_engine.hpp acpp_host_bridge.h \
+              acpp_energy_internal.hpp acpp_energy_external.hpp acpp_mc_moves.hpp \
+              acpp_rng.hpp acpp_peptide_types.h acpp_mc_moves_types.h acpp_types.h \
+              acpp_score_kernel.hpp acpp_energy_external_types.h
+
+.PHONY: m4-omp m4-generic m4-asan check-m4-e2e asan-m4-e2e
+
+$(BUILD)/m4_engine.a: $(M4_C_SRCS) $(M4_HEADERS) | $(BUILD)
+	@for src in $(M4_C_SRCS); do \
+	  obj=$(BUILD)/m4_$$(basename $$src .c).o; \
+	  $(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 -c $$src -o $$obj || exit 1; \
+	done
+	ar rcs $@ $(BUILD)/m4_*.o
+
+$(BUILD)/m4_engine_asan.a: $(M4_C_SRCS) $(M4_HEADERS) | $(BUILD)
+	@for src in $(M4_C_SRCS); do \
+	  obj=$(BUILD)/m4as_$$(basename $$src .c).o; \
+	  $(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 -O2 -g -fsanitize=address,undefined \
+	    -fno-omit-frame-pointer -c $$src -o $$obj || exit 1; \
+	done
+	ar rcs $@ $(BUILD)/m4as_*.o
+
+$(BUILD)/m4_omp: adcp_acpp_mc.cpp $(M4_HEADERS) $(BUILD)/m4_engine.a | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off \
+	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@; \
+	t1=$$(date +%s%N); echo "m4-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m4-omp: $(BUILD)/m4_omp
+
+$(BUILD)/m4_generic: adcp_acpp_mc.cpp $(M4_HEADERS) $(BUILD)/m4_engine.a | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off \
+	  adcp_acpp_mc.cpp $(BUILD)/m4_engine.a -lm -lrt -o $@; \
+	t1=$$(date +%s%N); echo "m4-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m4-generic: $(BUILD)/m4_generic
+
+$(BUILD)/m4_asan: adcp_acpp_mc.cpp $(M4_HEADERS) $(BUILD)/m4_engine_asan.a | $(BUILD)
+	$(ACPP) --acpp-targets=omp.library-only --acpp-cpu-cxx=$(CLANG) \
+	  -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	  adcp_acpp_mc.cpp $(BUILD)/m4_engine_asan.a -lm -lrt -o $@
+
+m4-asan: $(BUILD)/m4_asan
+
+check-m4-e2e: m4-omp m4-generic
+	@mkdir -p /tmp/m4_e2e_pdb
+	@echo "=== [M4 omp.accelerated] fp32 fast R16 x 10000 ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_omp --dir $(TESTDIR) --seq pqiinrp --replicas 16 --steps 10000 \
+	  --mode fast --precision fp32 --out /tmp/m4_e2e_pdb/omp_fp32
+	@echo "=== [M4 generic SSCP] fp32 fast R16 x 10000 ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_generic --dir $(TESTDIR) --seq pqiinrp --replicas 16 --steps 10000 \
+	  --mode fast --precision fp32 --out /tmp/m4_e2e_pdb/generic_fp32
+	@echo "=== [M4 omp.accelerated] fp64 orig2019 smoke R4 x 2000 ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_omp --dir $(TESTDIR) --seq pqiinrp --replicas 4 --steps 2000 \
+	  --mode orig2019 --precision fp64 --out /tmp/m4_e2e_pdb/omp_fp64
+	@echo "=== [M4 generic SSCP] fp64 orig2019 smoke R4 x 2000 ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_generic --dir $(TESTDIR) --seq pqiinrp --replicas 4 --steps 2000 \
+	  --mode orig2019 --precision fp64 --out /tmp/m4_e2e_pdb/generic_fp64
+	@echo "=== [M4 PDB validation] ==="
+	@for f in /tmp/m4_e2e_pdb/*.pdb; do \
+	  m=$$(grep -c '^MODEL' $$f); a=$$(grep -c '^ATOM' $$f); \
+	  echo "  $$f MODEL=$$m ATOM=$$a"; \
+	  if [ "$$m" -lt 1 ] || [ "$$a" -lt 1 ]; then echo "  FAIL: empty PDB"; exit 1; fi; \
+	done
+
+asan-m4-e2e: $(BUILD)/m4_asan
+	@echo "=== [M4 ASan+UBSan] fp32 fast R4 x 500 ==="
+	timeout 120 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
+	  OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m4_asan --dir $(TESTDIR) --seq pqiinrp \
+	  --replicas 4 --steps 500 --mode fast --precision fp32
