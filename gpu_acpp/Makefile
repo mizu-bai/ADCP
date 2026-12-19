@@ -8,6 +8,9 @@
 #   make -C gpu_acpp ref-m2     Build & run the M2 CPU reference dumper
 #   make -C gpu_acpp check-m2   M2 external energy parity on omp.accelerated and generic (SSCP)
 #   make -C gpu_acpp asan-m2    M2 under ASan + UBSan
+#   make -C gpu_acpp ref-m3     Build & run the M3 CPU reference dumper
+#   make -C gpu_acpp check-m3   M3 geometry-move parity on omp.accelerated and generic (SSCP)
+#   make -C gpu_acpp asan-m3    M3 under ASan + UBSan
 #   make -C gpu_acpp clean      Remove build artifacts
 
 ACPP      ?= /home/jh-li/miniforge3/envs/acpp-env/bin/acpp
@@ -27,7 +30,8 @@ REF_FLAGS := -std=c99 -O3 -mavx2 -ffp-contract=off \
 
 .PHONY: all ref omp generic asan check clean \
         ref-m1 m1-omp m1-generic m1-asan check-m1 asan-m1 \
-        ref-m2 m2-omp m2-generic m2-asan check-m2 asan-m2
+        ref-m2 m2-omp m2-generic m2-asan check-m2 asan-m2 \
+        ref-m3 m3-omp m3-generic m3-asan check-m3 asan-m3
 
 all: ref omp generic
 
@@ -183,3 +187,65 @@ asan-m2: ref-m2 $(BUILD)/m2_asan
 
 clean:
 	rm -rf $(BUILD)
+
+# ---------------------------------------------------------------------
+# M3: on-device MC geometry moves + Philox-4x32 RNG parity
+#
+# Link seam: energy.c is compiled with -fno-inline and its allowed /
+# ADenergyNoClash definitions are weakened, so m3_ref.c's strong capture
+# stubs intercept the move machinery without touching any engine source.
+# ---------------------------------------------------------------------
+
+M3_REF_SRCS := m3_ref.c ../canonicalAA.c ../vec3.c ../error.c \
+               ../peptide.c ../params.c ../aadict.c ../vdw.c ../rotation.c \
+               ../flex.c ../probe.c ../metropolis.c ../nested.c ../random16.c \
+               ../checkpoint_io.c
+M3_HEADERS  := acpp_mc_moves_types.h acpp_mc_moves.hpp acpp_rng.hpp \
+               acpp_peptide_types.h
+
+$(BUILD)/energy_m3.o: ../energy.c ../energy_device.h | $(BUILD)
+	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 -fno-inline -c ../energy.c -o $@
+	objcopy --weaken-symbol=allowed --weaken-symbol=ADenergyNoClash $@
+
+$(BUILD)/m3_ref: m3_ref.c $(M3_HEADERS) $(BUILD)/energy_m3.o | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 $(M3_REF_SRCS) $(BUILD)/energy_m3.o \
+		-Wl,--wrap=rand -Wl,--wrap=rand16 -lm -lrt -o $@; \
+	t1=$$(date +%s%N); echo "m3-ref compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+$(BUILD)/m3_cases.bin: $(BUILD)/m3_ref
+	timeout 300 ./$(BUILD)/m3_ref $(TESTDIR) $(CURDIR)/$@ 2>$(BUILD)/m3_ref.log
+
+ref-m3: $(BUILD)/m3_cases.bin
+
+$(BUILD)/m3_omp: m3_acpp.cpp $(M3_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m3_acpp.cpp -o $@; \
+	t1=$$(date +%s%N); echo "m3-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m3-omp: $(BUILD)/m3_omp
+
+$(BUILD)/m3_generic: m3_acpp.cpp $(M3_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m3_acpp.cpp -o $@; \
+	t1=$$(date +%s%N); echo "m3-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m3-generic: $(BUILD)/m3_generic
+
+$(BUILD)/m3_asan: m3_acpp.cpp $(M3_HEADERS) | $(BUILD)
+	$(ACPP) --acpp-targets=omp.library-only --acpp-cpu-cxx=$(CLANG) \
+		-O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+		m3_acpp.cpp -o $@
+
+check-m3: ref-m3 m3-omp m3-generic
+	@echo "=== [M3 omp.accelerated] ==="
+	timeout 60 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+		./$(BUILD)/m3_omp $(BUILD)/m3_cases.bin $(BENCH_ITERS)
+	@echo "=== [M3 generic SSCP] ==="
+	timeout 60 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+		./$(BUILD)/m3_generic $(BUILD)/m3_cases.bin $(BENCH_ITERS)
+
+asan-m3: ref-m3 $(BUILD)/m3_asan
+	@echo "=== [M3 ASan+UBSan] ==="
+	timeout 60 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
+		OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m3_asan $(BUILD)/m3_cases.bin 0
