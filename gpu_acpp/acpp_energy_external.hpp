@@ -577,7 +577,7 @@ inline void m2_score(const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl
 
 /* ------------------------------------------------------- team entry --- */
 
-template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, typename TaskT, typename ResT, typename Rng>
+template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, bool BugCompatIndMoved = true, typename TaskT, typename ResT, typename Rng>
 inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 				   const AcRotamerTable *tbl, const TaskT &task,
 				   bool case_active, ResT &result, Rng rng,
@@ -632,9 +632,10 @@ inline void ad_energy_noclash_team(const DeviceGridView<MapT> &grid,
 			int ind = 0;
 			for (int i = 1; i < naa; ++i) {
 				const auto &a = task.input.aa[i];
-				const bool is_moved = (start >= end)
-					? !(i > mend && i < start)
-					: (i >= start && i <= end);
+				const bool is_moved = BugCompatIndMoved
+					? ((start >= end) ? !(i > mend && i < start) : (i >= start && i <= end))
+					: ((start == end) ? (i == start)
+					   : ((start > end) ? !(i > mend && i < start) : (i >= start && i <= end)));
 				if (!is_moved) {
 					if (a.id != 'G') {
 						for (int d = 0; d < 3; ++d) {

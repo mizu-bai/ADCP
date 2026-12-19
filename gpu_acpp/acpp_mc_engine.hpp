@@ -602,7 +602,7 @@ inline void acpp_mc_step_device(typename AcTypes<Real>::ReplicaState &r,
 		const int32_t *tape;
 		if constexpr (McRngTraits<Rng>::is_tape) { tape = rng.draws + rng.cursor; }
 		else { tape = w.task.draws; }
-		ad_energy_noclash_team<MapT, Real, F32Mode, RepsPerWg>(
+		ad_energy_noclash_team<MapT, Real, F32Mode, RepsPerWg, BugCompatIndMoved>(
 			grid, tbl, w.task, true, w.res, AcTapeRng{tape, 0}, it, rep, lane,
 			L.coords, L.ef, L.eb, L.indices, L.aux, L.scores, L.ords, L.best, L.rot,
 			L.win, L.last, L.center, L.cursor, L.sm_fixed, L.sm_ind, L.sm_len,
