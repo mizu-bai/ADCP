@@ -83,7 +83,23 @@ struct AcReplicaWork {
 	AcM2Result res;
 	double best_ade[ACPP_MAX_NAA];
 	double opt_mv[3];
+	/* BugCompatIndMoved parity scratch (global memory, never a double[3] across
+	   a barrier): persistent chaint->ergt and chaint->aat mirrors used only by
+	   the M4a-2 exact-parity replay to reproduce the upstream indMoved() bug. */
+	double ergt[ACPP_MAX_NAA * ACPP_MAX_NAA];
+	AcAA chaint_aa[ACPP_MAX_NAA];
 };
+
+/* Verbatim mirror of energy_device.h indMoved(): when start >= end (a
+   one-residue terminal pivot) the guard (ind > end && ind < start) is always
+   false, so EVERY residue reports "moved".  The production engine never uses
+   this; only the BugCompatIndMoved parity path does. */
+inline int mc_ind_moved(int ind, int start, int end)
+{
+	if (start >= end)
+		return (ind > end && ind < start) ? 0 : 1;
+	return (ind >= start && ind <= end) ? 1 : 0;
+}
 
 /* Local-memory pointers shared by the team helpers (layout matches M2). */
 template <typename Real>
@@ -239,8 +255,10 @@ inline Real mc_internal_delta_team(const AcAA *cur_aa, const AcAA *trial_aa,
 			if (mi && j != i && (!mj || j > i)) {
 				const AcAA &ri = mi ? trial_aa[i] : cur_aa[i];
 				const AcAA &rj = mj ? trial_aa[j] : cur_aa[j];
-				const AcAA &a = (i > j) ? ri : rj;
-				const AcAA &b = (i > j) ? rj : ri;
+				/* allowed() evaluates energy2(chaint[i], ...[j]) with a = the
+				   moved residue i (order-asymmetric terms), not the higher index. */
+				const AcAA &a = ri;
+				const AcAA &b = rj;
 				const Real e2 = energy2_pair_eval<Real>(a, b, p, vc, rama);
 				part += e2 - static_cast<Real>(cur_erg[i][j]);
 			}
@@ -357,7 +375,74 @@ inline int mc_tournament(AcReplicaState &r, Rng &rng)
 
 /* ---------------------------------------------------------- one MC step --- */
 
-template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, typename Rng>
+/* BugCompatIndMoved: lane-0 verbatim mirror of allowed()'s internal loop
+   (energy_device.h:5623-5684).  Returns internalloss and writes the persistent
+   w.ergt exactly as the CPU does, including the indMoved() start>=end bug that
+   skips j<i pairs (leaving stale ergt) for one-residue terminal pivots.  chaint
+   residues read w.chaint_aa; unmoved partners read r.cur.aa. */
+template <typename Real>
+inline double mc_allowed_bug_internal(AcReplicaState &r, AcReplicaWork &w,
+                                      const AcInternalParams &p, const AcRamaTables &rama,
+                                      int naa, int start, int end)
+{
+	const VdwConsts<Real> vc = make_vdw_consts<Real>(p);
+	double loss = 0.0;
+	for (int i = start; i <= end; ++i) {
+		for (int j = 1; j < naa; ++j) {
+			double q;
+			if (j == i) {
+				q = energy1_eval<Real>(w.chaint_aa[i], p, vc);
+				if (i == 1 || i == naa - 1) {
+					/* non-cyclic termini: q += 0 */
+				} else if (i == start) {
+					q += ramabias_eval<Real>(r.cur.aa[i - 1], w.chaint_aa[i], w.chaint_aa[i + 1], rama);
+				} else if (i == end) {
+					q += ramabias_eval<Real>(w.chaint_aa[i - 1], w.chaint_aa[i], r.cur.aa[i + 1], rama);
+				} else {
+					q += ramabias_eval<Real>(w.chaint_aa[i - 1], w.chaint_aa[i], w.chaint_aa[i + 1], rama);
+				}
+			} else if (mc_ind_moved(j, start, end)) {
+				if (j > i) {
+					q = energy2_pair_eval<Real>(w.chaint_aa[i], w.chaint_aa[j], p, vc, rama);
+					w.ergt[(j - start) * naa + i] = q;
+				} else {
+					continue; /* CPU skips j<i "moved" pairs: stale ergt survives */
+				}
+			} else {
+				q = energy2_pair_eval<Real>(w.chaint_aa[i], r.cur.aa[j], p, vc, rama);
+			}
+			w.ergt[(i - start) * naa + j] = q;
+			loss += r.cur.erg[i][j] - q;
+		}
+	}
+	return loss;
+}
+
+/* Mirror crankshaft()'s chaint->aat refresh: etc/num/id/chainid/SCRot copied
+   from chain for every residue, chi from the trial chi sub-event, coordinates
+   rebuilt only over [start..end] (outside stays persistent/stale). */
+inline void mc_chaint_refresh_crank(AcReplicaState &r, AcReplicaWork &w, int naa, int start, int end)
+{
+	for (int i = 1; i < naa; ++i) {
+		w.chaint_aa[i].etc = r.cur.aa[i].etc;
+		w.chaint_aa[i].num = r.cur.aa[i].num;
+		w.chaint_aa[i].id = r.cur.aa[i].id;
+		w.chaint_aa[i].chainid = r.cur.aa[i].chainid;
+		w.chaint_aa[i].SCRot = r.cur.aa[i].SCRot;
+		w.chaint_aa[i].chi1 = w.m3trial.aa[i].chi1;
+		w.chaint_aa[i].chi2 = w.m3trial.aa[i].chi2;
+	}
+	for (int i = start; i <= end; ++i) w.chaint_aa[i] = w.m3trial.aa[i];
+}
+
+/* transmove/transopt/transmutate refresh chaint fully at entry and commit
+   chain = chaint, so afterwards chaint == chain. */
+inline void mc_chaint_full(AcReplicaState &r, AcReplicaWork &w, int naa)
+{
+	for (int i = 1; i < naa; ++i) w.chaint_aa[i] = r.cur.aa[i];
+}
+
+template <typename MapT, typename Real, bool F32Mode, int RepsPerWg, typename Rng, bool BugCompatIndMoved = false>
 inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplicaWork &w,
                                 const DeviceGridView<MapT> &grid, const AcRotamerTable *tbl,
                                 const AcInternalParams &p, const AcRamaTables &rama,
@@ -465,6 +550,10 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 		if (lane == 0) {
 			mc_fold_winner(w, w.m3trial.aa, start, end);
 			if constexpr (McRngTraits<Rng>::is_tape) rng.cursor += L.cursor[rep];
+			/* allowed() reads chaint AFTER ADenergyNoClash writes the winning
+			   rotamers, so refresh chaint_aa from the post-fold trial here. */
+			if constexpr (BugCompatIndMoved)
+				if (is_crank) mc_chaint_refresh_crank(r, w, naa, start, end);
 		}
 		m2_barrier(shuffle, sg, group);
 
@@ -484,7 +573,11 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 				double externalloss = 0.0;
 				for (int j = start; j <= end; ++j)
 					externalloss += r.cur.erg[0][j] - w.res.ade[j];
-				const double internalloss = -static_cast<double>(d_int);
+				double internalloss;
+				if constexpr (BugCompatIndMoved)
+					internalloss = mc_allowed_bug_internal<double>(r, w, p, rama, naa, start, end);
+				else
+					internalloss = -static_cast<double>(d_int);
 				const double loss = internalloss + externalloss; /* SSloss=0 */
 				double ek = r.cur_ext_k;
 				if (loss < -10.0) ek *= 0.15;
@@ -496,22 +589,35 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 					          >= static_cast<double>(rng.next_int())) ? 1 : 0;
 				}
 				if (accept) {
-					const VdwConsts<double> vcd = make_vdw_consts<double>(p);
-					for (int k = start; k <= end; ++k) {
-						r.cur.aa[k] = w.m3trial.aa[k];
-						double e1 = energy1_eval<double>(r.cur.aa[k], p, vcd);
-						if (k >= 2 && k <= naa - 2)
-							e1 += ramabias_eval<double>(r.cur.aa[k - 1], r.cur.aa[k], r.cur.aa[k + 1], rama);
-						r.cur.erg[k][k] = e1;
-						for (int j = 1; j < naa; ++j) {
-							if (j == k) continue;
-							const bool mj = (j >= start && j <= end);
-							if (mj && j < k) continue; /* counted at (j,k) */
-							const AcAA &a = (k > j) ? r.cur.aa[k] : r.cur.aa[j];
-							const AcAA &b = (k > j) ? r.cur.aa[j] : r.cur.aa[k];
-							const double e2 = energy2_pair_eval<double>(a, b, p, vcd, rama);
-							r.cur.erg[k][j] = e2;
-							r.cur.erg[j][k] = e2;
+					/* Commit the whole moved segment coordinates first. */
+					for (int k = start; k <= end; ++k) r.cur.aa[k] = w.m3trial.aa[k];
+					if constexpr (BugCompatIndMoved) {
+						/* allowed() commits erg[i][j] = erg[j][i] = chaint->ergt
+						   (energy_device.h:5796-5798), including stale entries the
+						   indMoved() bug left untouched for terminal pivots. */
+						for (int i = start; i <= end; ++i)
+							for (int j = 1; j < naa; ++j) {
+								const double q = w.ergt[(i - start) * naa + j];
+								r.cur.erg[i][j] = q;
+								r.cur.erg[j][i] = q;
+							}
+					} else {
+						const VdwConsts<double> vcd = make_vdw_consts<double>(p);
+						for (int k = start; k <= end; ++k) {
+							double e1 = energy1_eval<double>(r.cur.aa[k], p, vcd);
+							if (k >= 2 && k <= naa - 2)
+								e1 += ramabias_eval<double>(r.cur.aa[k - 1], r.cur.aa[k], r.cur.aa[k + 1], rama);
+							r.cur.erg[k][k] = e1;
+							for (int j = 1; j < naa; ++j) {
+								if (j == k) continue;
+								const bool mj = (j >= start && j <= end);
+								if (mj && j < k) continue; /* counted at (j,k) */
+								const AcAA &a = r.cur.aa[k];
+								const AcAA &b = r.cur.aa[j];
+								const double e2 = energy2_pair_eval<double>(a, b, p, vcd, rama);
+								r.cur.erg[k][j] = e2;
+								r.cur.erg[j][k] = e2;
+							}
 						}
 					}
 					/* crankshaft frame commit: xaa[start-1] or xaa_prev, xaa[start..end]. */
@@ -579,6 +685,7 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 					mc_refresh_ext(r);
 					++r.accept_trans;
 					moved = 1;
+					if constexpr (BugCompatIndMoved) mc_chaint_full(r, w, naa);
 				}
 				glue = 0; /* post-move gate */
 			} else if (phase == PH_TRANSOPT_0 || phase == PH_TRANSOPT_1) {
@@ -612,6 +719,7 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 						for (int j = 1; j < naa; ++j) { r.cur.erg[0][j] = w.best_ade[j]; sum += w.best_ade[j]; }
 						r.cur.erg[0][0] = sum;
 						mc_refresh_ext(r);
+						if constexpr (BugCompatIndMoved) mc_chaint_full(r, w, naa);
 					}
 					if (opt_next == 4) glue = 4;       /* recompute S, good gate */
 					else if (opt_next == 1) glue = 1;  /* recompute S, then bookkeep */
@@ -624,14 +732,21 @@ inline void acpp_mc_step_device(AcReplicaState &r, AcReplicaFrames &fr, AcReplic
 				for (int j = 1; j < naa; ++j) { r.cur.erg[0][j] = w.res.ade[j]; sum += w.res.ade[j]; }
 				r.cur.erg[0][0] = sum;
 				mc_refresh_ext(r);
+				if constexpr (BugCompatIndMoved) mc_chaint_full(r, w, naa);
 				enter_opt(PH_TRANSOPT_1, 2); /* post-mutate transopt, then done */
 			}
+
+			/* move() persistence: adcp_mc_loop assigns rep->moved = move()
+			   only on the normal path; the i==1 changeamp=-1 reset path leaves
+			   rep->moved at its prior value (0 for a fresh replica), so the 1%
+			   post-move transopt gate below skips its draw on step 1. */
+			if (global_step != 0) r.moved = moved;
 
 			/* ---- lane-0 glue (no barriers): post-move gate / S / bookkeeping ---- */
 			while (glue >= 0) {
 				if (glue == 0) {
 					/* post-move 1% transopt gate (evaluated once, after move()). */
-					if (moved && rng.next_int() % 1000 < 10) {
+					if (r.moved && rng.next_int() % 1000 < 10) {
 						enter_opt(PH_TRANSOPT_0, 4);
 						glue = -1;
 						break;

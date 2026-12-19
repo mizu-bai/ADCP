@@ -335,3 +335,97 @@ asan-m4-e2e: $(BUILD)/m4_asan
 	timeout 120 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
 	  OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m4_asan --dir $(TESTDIR) --seq pqiinrp \
 	  --replicas 4 --steps 500 --mode fast --precision fp32
+
+# ---------------------------------------------------------------------
+# M4a-2: exact 50-step consecutive MC trajectory parity
+#
+# The CPU reference links the live engine (energy.c built -fno-inline so
+# move/crankshaft/transmove/transopt/transmutate stay wrappable) and records
+# the exact rand() tape plus per-step checkpoints via --wrap seams.  The SYCL
+# replay drives acpp_mc_step_device<double,double,false,1,AcMoveTapeRng> over
+# that tape and compares every step.  No engine source is modified.
+# ---------------------------------------------------------------------
+
+M4_SEED ?= 9
+M4P_ENGINE_SRCS := ../canonicalAA.c ../vec3.c ../error.c ../peptide.c ../params.c \
+                   ../aadict.c ../vdw.c ../rotation.c ../flex.c ../probe.c \
+                   ../metropolis.c ../nested.c ../random16.c ../checkpoint_io.c
+M4P_HEADERS := m4_parity_types.h acpp_mc_engine.hpp acpp_mc_engine_types.h \
+               acpp_energy_internal.hpp acpp_energy_external.hpp acpp_mc_moves.hpp \
+               acpp_rng.hpp acpp_peptide_types.h acpp_mc_moves_types.h acpp_types.h \
+               acpp_score_kernel.hpp acpp_energy_external_types.h
+M4P_WRAPS := -Wl,--wrap=rand
+# move/crankshaft/transmove/transopt/transmutate are defined in the same
+# energy.o as their callers, so --wrap cannot intercept the intra-object calls.
+# Instead: weaken each symbol (the strong wrappers in m4_parity_ref.c then
+# override them for every caller) and add a __real_<sym> alias at the original
+# function's .text offset so the wrapper can still call the authentic body.
+M4P_WEAKEN = @for sym in move crankshaft transmove transopt transmutate; do \
+	  off=$$(nm $(1) | awk -v s=$$sym '$$3==s{print $$1}'); \
+	  objcopy --weaken-symbol=$$sym --add-symbol __real_$$sym=.text:0x$$off,function $(1) || exit 1; \
+	  objcopy --globalize-symbol=__real_$$sym $(1) || exit 1; \
+	done
+
+.PHONY: ref-m4 m4-parity-omp m4-parity-generic m4-parity-asan check-m4 asan-m4
+
+$(BUILD)/m4_parity_ref_orig: m4_parity_ref.c m4_parity_types.h acpp_host_bridge.c $(M4P_HEADERS) | $(BUILD)
+	@for src in ../energy.c $(M4P_ENGINE_SRCS); do \
+	  obj=$(BUILD)/m4p_orig_$$(basename $$src .c).o; \
+	  extra=""; if [ "$$src" = "../energy.c" ]; then extra="-fno-inline"; fi; \
+	  $(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 $$extra -c $$src -o $$obj || exit 1; \
+	done
+	$(call M4P_WEAKEN,$(BUILD)/m4p_orig_energy.o)
+	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 m4_parity_ref.c $(BUILD)/m4p_orig_*.o \
+	  $(M4P_WRAPS) -lm -lrt -o $@
+
+$(BUILD)/m4_parity_ref_fast: m4_parity_ref.c m4_parity_types.h acpp_host_bridge.c $(M4P_HEADERS) | $(BUILD)
+	@for src in ../energy.c $(M4P_ENGINE_SRCS); do \
+	  obj=$(BUILD)/m4p_fast_$$(basename $$src .c).o; \
+	  extra=""; if [ "$$src" = "../energy.c" ]; then extra="-fno-inline"; fi; \
+	  $(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 -DADCP_TRANSOPT_FAST=1 $$extra -c $$src -o $$obj || exit 1; \
+	done
+	$(call M4P_WEAKEN,$(BUILD)/m4p_fast_energy.o)
+	$(CC) $(REF_FLAGS) -DADCP_ROTAMER_CAP=20 -DADCP_TRANSOPT_FAST=1 m4_parity_ref.c $(BUILD)/m4p_fast_*.o \
+	  $(M4P_WRAPS) -lm -lrt -o $@
+
+$(BUILD)/m4_parity_orig.bin: $(BUILD)/m4_parity_ref_orig
+	timeout 120 ./$(BUILD)/m4_parity_ref_orig $(TESTDIR) $(CURDIR)/$@ $(M4_SEED)
+
+$(BUILD)/m4_parity_fast.bin: $(BUILD)/m4_parity_ref_fast
+	timeout 120 ./$(BUILD)/m4_parity_ref_fast $(TESTDIR) $(CURDIR)/$@ $(M4_SEED)
+
+ref-m4: $(BUILD)/m4_parity_orig.bin $(BUILD)/m4_parity_fast.bin
+
+$(BUILD)/m4_parity_omp: m4_parity_acpp.cpp $(M4P_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=omp.accelerated -O3 -mavx2 -ffp-contract=off m4_parity_acpp.cpp -o $@ || exit 1; \
+	t1=$$(date +%s%N); echo "m4-parity-omp compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m4-parity-omp: $(BUILD)/m4_parity_omp
+
+$(BUILD)/m4_parity_generic: m4_parity_acpp.cpp $(M4P_HEADERS) | $(BUILD)
+	@t0=$$(date +%s%N); \
+	$(ACPP) --acpp-targets=generic -O3 -ffp-contract=off m4_parity_acpp.cpp -o $@ || exit 1; \
+	t1=$$(date +%s%N); echo "m4-parity-generic compile time: $$(( (t1 - t0) / 1000000 )) ms"
+
+m4-parity-generic: $(BUILD)/m4_parity_generic
+
+$(BUILD)/m4_parity_asan: m4_parity_acpp.cpp $(M4P_HEADERS) | $(BUILD)
+	$(ACPP) --acpp-targets=omp.library-only --acpp-cpu-cxx=$(CLANG) \
+	  -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	  m4_parity_acpp.cpp -o $@
+
+m4-parity-asan: $(BUILD)/m4_parity_asan
+
+check-m4: ref-m4 m4-parity-omp m4-parity-generic
+	@echo "=== [M4a-2 omp.accelerated] orig2019 + fast ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_parity_omp $(BUILD)/m4_parity_orig.bin $(BUILD)/m4_parity_fast.bin
+	@echo "=== [M4a-2 generic SSCP] orig2019 + fast ==="
+	timeout 120 env ACPP_VISIBILITY_MASK=omp OMP_NUM_THREADS=$(OMP_THREADS) \
+	  ./$(BUILD)/m4_parity_generic $(BUILD)/m4_parity_orig.bin $(BUILD)/m4_parity_fast.bin
+
+asan-m4: ref-m4 $(BUILD)/m4_parity_asan
+	@echo "=== [M4a-2 ASan+UBSan] orig2019 + fast ==="
+	timeout 120 env ASAN_OPTIONS=detect_leaks=0 ACPP_VISIBILITY_MASK=omp \
+	  OMP_NUM_THREADS=$(OMP_THREADS) ./$(BUILD)/m4_parity_asan $(BUILD)/m4_parity_orig.bin $(BUILD)/m4_parity_fast.bin
